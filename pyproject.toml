@@ -6,6 +6,7 @@ readme = "README.md"
 authors = [{ name = "Andrew Asmar" }]
 requires-python = ">=3.12,<3.14"
 dependencies = [
+    "orjson>=3.13,<4",
     "websockets>=17.4,<18",
 ]
 

@@ -306,3 +306,123 @@ def test_amain_end_to_end_builds_a_json_summary(monkeypatch):
     assert summary["steady_state"]["window_seconds"] >= 1
     assert "book" in summary["events_by_type"]
     assert summary["resources"]["max_rss_mb"] > 0
+    assert summary["resources"]["cpu_share_of_one_core_while_capturing"] is not None
+    assert "per_token" in summary["sequence_numbers"]
+    assert isinstance(summary["events_per_minute"], list)
+    assert summary["connections"]["negotiated_extensions"] == {"(none)": 3}
+
+
+# --- additions for the evening run: seq/epoch, lifecycle ids, tiers, wire bytes ---------
+
+
+def test_seq_tracker_classifies_each_update():
+    tracker = measure.SeqTracker()
+    tracker.update("a", 1, 10)  # first sighting
+    tracker.update("a", 1, 11)  # in order
+    tracker.update("a", 1, 11)  # repeat
+    tracker.update("a", 1, 15)  # gap: 12, 13, 14 missing
+    tracker.update("a", 1, 14)  # backwards: does not move the high-water mark
+    tracker.update("a", 1, 16)  # in order again
+    tracker.update("a", 2, 1)  # new epoch restarts the count
+    tracker.update("a", "x", 2)  # unparsable
+    summary = tracker.summary()
+    assert summary["counts"] == {
+        "first_seen": 1,
+        "in_order": 2,
+        "repeat": 1,
+        "gap": 1,
+        "backwards": 1,
+        "new_epoch": 1,
+        "unparsable": 1,
+    }
+    assert summary["missing_seq_numbers"] == 3
+    assert summary["in_order_share"] == 0.4
+
+
+def test_seq_tracker_snapshots_set_the_baseline():
+    tracker = measure.SeqTracker()
+    tracker.snapshot("a", 1, 100)
+    tracker.update("a", 1, 101)
+    tracker.snapshot("a", 1, 105)  # a book that jumped ahead of the updates seen
+    tracker.update("a", 1, 106)
+    counts = tracker.summary()["counts"]
+    assert counts["snapshot_first"] == 1
+    assert counts["snapshot_ahead"] == 1
+    assert counts["in_order"] == 2
+
+
+def test_record_tracks_seq_per_token_and_per_market_and_unique_new_markets():
+    stats = Stats()
+    conn = make_conn()
+    now = time.time()
+    for seq in (7, 8, 10):
+        event = {
+            "event_type": "price_change",
+            "market": "0xm",
+            "timestamp": str(int(now * 1000)),
+            "price_changes": [
+                {"asset_id": "a1", "price": "0.5", "size": "1", "seq": seq, "epoch": 3},
+                {"asset_id": "a2", "price": "0.5", "size": "1", "seq": seq, "epoch": 3},
+            ],
+        }
+        stats.record(conn, json.dumps(event), now)
+    new_market = {"event_type": "new_market", "id": "m9", "timestamp": "1"}
+    stats.record(conn, json.dumps(new_market), now)
+    stats.record(conn, json.dumps(new_market), now)  # broadcast to every connection
+    per_token = stats.seq_by_asset.summary()
+    assert per_token["counts"] == {"first_seen": 2, "in_order": 2, "gap": 2}
+    assert per_token["missing_seq_numbers"] == 2
+    assert stats.seq_by_market.summary()["counts"] == {"first_seen": 1, "in_order": 1, "gap": 1}
+    assert stats.markets_created == 2
+    assert len(stats.new_market_ids) == 1
+
+
+def test_activity_by_market_volume_tier():
+    stats = Stats()
+    stats.asset_events.update({"big": 9, "small": 1})
+    universe = Universe(
+        tokens=["big", "small", "quiet"],
+        token_category={},
+        token_market={},
+        market_slug={},
+        token_volume={"big": 2e6, "small": 2_000, "quiet": 50_000},
+    )
+    tiers = {t["tier"]: t for t in stats.activity(universe)["by_market_volume_tier"]}
+    assert tiers[">= $1M"]["share_of_updates"] == 0.9
+    assert tiers["$1k-10k"]["share_of_updates"] == 0.1
+    assert tiers["$10k-100k"]["tokens"] == 1
+    assert tiers["$10k-100k"]["share_of_updates"] == 0.0
+
+
+def test_rx_bytes_reads_proc_net_dev():
+    value = measure.rx_bytes()
+    assert value is None or value >= 0
+
+
+def test_run_connection_records_negotiated_deflate():
+    fake_market_channel.connections = 1  # skip the forced restart
+
+    async def scenario():
+        async with serve(fake_market_channel, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            conn = ConnState(conn_id=2, kind="main", assets=["a1"])
+            stop = asyncio.Event()
+            registry: dict = {}
+            task = asyncio.create_task(
+                run_connection(
+                    conn,
+                    Stats(),
+                    stop,
+                    url=f"ws://127.0.0.1:{port}",
+                    registry=registry,
+                    compression="deflate",
+                )
+            )
+            await asyncio.sleep(0.5)
+            stop.set()
+            await measure.close_all(registry)
+            await asyncio.wait_for(task, timeout=5)
+            return conn
+
+    conn = asyncio.run(scenario())
+    assert "permessage-deflate" in conn.extensions

@@ -16,6 +16,10 @@ Source docs (checked 2026-12-17):
 - Gamma listings: GET https://gamma-api.polymarket.com/markets/keyset, ``limit`` <= 100,
   keyset pagination (``next_cursor`` -> ``after_cursor``).
 
+Also tracked: the undocumented ``seq``/``epoch`` fields seen on the first run (are they
+contiguous per token?), traffic by market size, bytes on the wire (from /proc/net/dev)
+with or without permessage-deflate, and the CPU this process needs.
+
 Run: ``uv run python -m pmrt.measure --minutes 30 --out out/summary.json``
 """
 
@@ -44,6 +48,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import orjson
 import websockets
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
@@ -132,6 +137,20 @@ def sntp_offset_ms(host: str = "time.google.com", timeout_s: float = 3.0) -> flo
     return round(((server_received - sent) + (server_sent - received)) / 2 * 1000, 1)
 
 
+def rx_bytes() -> int | None:
+    """Bytes received on every non-loopback interface (Linux /proc/net/dev), or None."""
+    try:
+        lines = Path("/proc/net/dev").read_text().splitlines()[2:]
+    except OSError:
+        return None
+    total = 0
+    for line in lines:
+        name, _, data = line.partition(":")
+        if name.strip() != "lo" and data.split():
+            total += int(data.split()[0])
+    return total
+
+
 # --------------------------------------------------------------------------------------
 # The subscription universe (Gamma)
 # --------------------------------------------------------------------------------------
@@ -201,6 +220,7 @@ class Universe:
     token_category: dict[str, str]
     token_market: dict[str, str]
     market_slug: dict[str, str]
+    token_volume: dict[str, float] = field(default_factory=dict)
     markets_listed: int = 0
     markets_used: int = 0
     markets_without_book: int = 0
@@ -256,7 +276,7 @@ def fetch_universe(
     if max_markets is not None:
         rows = rows[:max_markets]
     seen_tokens: set[str] = set()
-    for _volume, market_id, tokens, category, slug in rows:
+    for volume, market_id, tokens, category, slug in rows:
         universe.markets_used += 1
         universe.market_slug[market_id] = slug
         for token in tokens:
@@ -266,6 +286,7 @@ def fetch_universe(
             universe.tokens.append(token)
             universe.token_category[token] = category
             universe.token_market[token] = market_id
+            universe.token_volume[token] = volume
     universe.seconds = round(time.monotonic() - started, 1)
     return universe
 
@@ -315,10 +336,81 @@ class ConnState:
     pings_sent: int = 0
     pongs: int = 0
     open: bool = False
+    extensions: str = ""
 
     def snapshot_coverage(self) -> float:
         wanted = set(self.assets)
         return len(self.snapshot_assets & wanted) / len(wanted) if wanted else 0.0
+
+
+def as_int(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+class SeqTracker:
+    """Checks whether ``seq`` grows by exactly one per update for each key, within an ``epoch``.
+
+    The market channel's docs don't mention ``seq`` or ``epoch``, but the first run saw
+    them on books and on every price change. If they're contiguous per token, a gap at
+    the source becomes detectable; this measures whether they are.
+    """
+
+    def __init__(self) -> None:
+        self.last: dict[str, tuple[int, int]] = {}
+        self.counts: Counter[str] = Counter()
+        self.missing = 0
+
+    def snapshot(self, key: str, epoch: Any, seq: Any) -> None:
+        e, q = as_int(epoch), as_int(seq)
+        if e is None or q is None:
+            self.counts["unparsable"] += 1
+            return
+        previous = self.last.get(key)
+        if previous is None:
+            self.counts["snapshot_first"] += 1
+        elif previous[0] != e:
+            self.counts["snapshot_new_epoch"] += 1
+        elif q == previous[1]:
+            self.counts["snapshot_same_seq"] += 1
+        elif q > previous[1]:
+            self.counts["snapshot_ahead"] += 1
+        else:
+            self.counts["snapshot_behind"] += 1
+        self.last[key] = (e, q)
+
+    def update(self, key: str, epoch: Any, seq: Any) -> None:
+        e, q = as_int(epoch), as_int(seq)
+        if e is None or q is None:
+            self.counts["unparsable"] += 1
+            return
+        previous = self.last.get(key)
+        if previous is None:
+            self.counts["first_seen"] += 1
+        elif previous[0] != e:
+            self.counts["new_epoch"] += 1
+        elif q == previous[1] + 1:
+            self.counts["in_order"] += 1
+        elif q == previous[1]:
+            self.counts["repeat"] += 1
+        elif q > previous[1]:
+            self.counts["gap"] += 1
+            self.missing += q - previous[1] - 1
+        else:
+            self.counts["backwards"] += 1
+        if previous is None or previous[0] != e or q > previous[1]:
+            self.last[key] = (e, q)
+
+    def summary(self) -> dict[str, Any]:
+        checked = sum(self.counts[k] for k in ("in_order", "repeat", "gap", "backwards"))
+        return {
+            "keys": len(self.last),
+            "counts": dict(self.counts),
+            "missing_seq_numbers": self.missing,
+            "in_order_share": round(self.counts["in_order"] / checked, 6) if checked else None,
+        }
 
 
 class Stats:
@@ -357,6 +449,10 @@ class Stats:
         self.compression_sample_bytes = 0
         self.markets_created = 0
         self.markets_resolved = 0
+        self.new_market_ids: set[str] = set()
+        self.resolved_market_ids: set[str] = set()
+        self.seq_by_asset = SeqTracker()
+        self.seq_by_market = SeqTracker()
 
     # -- recording -----------------------------------------------------------------
 
@@ -383,8 +479,8 @@ class Stats:
                 self.pongs += 1
             return
         try:
-            payload = json.loads(text)
-        except ValueError:
+            payload = orjson.loads(text)
+        except orjson.JSONDecodeError:
             if conn.kind == "main":
                 self.non_json += 1
                 if len(self.non_json_examples) < 5:
@@ -448,6 +544,8 @@ class Stats:
         if event_type == "book":
             levels = len(event.get("bids") or []) + len(event.get("asks") or [])
             self.book_levels.add(levels)
+            if "seq" in event:
+                self.seq_by_asset.snapshot(str(event.get("asset_id")), event.get("epoch"), event.get("seq"))
             if in_burst:
                 conn.snapshot_assets.add(str(event.get("asset_id")))
                 conn.last_snapshot_at = now
@@ -460,11 +558,21 @@ class Stats:
             self.changes_per_price_change.add(len(changes))
             for change in changes:
                 if isinstance(change, dict):
-                    self.asset_events[str(change.get("asset_id"))] += 1
+                    asset = str(change.get("asset_id"))
+                    self.asset_events[asset] += 1
+                    if "seq" in change:
+                        self.seq_by_asset.update(asset, change.get("epoch"), change.get("seq"))
+            if changes and isinstance(changes[0], dict) and "seq" in changes[0]:
+                # Same check per market: does seq count events for the whole market instead?
+                self.seq_by_market.update(
+                    str(event.get("market")), changes[0].get("epoch"), changes[0].get("seq")
+                )
         elif event_type == "new_market":
             self.markets_created += 1
+            self.new_market_ids.add(str(event.get("id") or event.get("market")))
         elif event_type == "market_resolved":
             self.markets_resolved += 1
+            self.resolved_market_ids.add(str(event.get("id") or event.get("market")))
 
         if event_type in LATENCY_TYPES or event_type == "book":
             stamp = event.get("timestamp")
@@ -531,8 +639,26 @@ class Stats:
                     "share": round(n / total, 4),
                 }
             )
+        tiers = [(1e6, ">= $1M"), (1e5, "$100k-1M"), (1e4, "$10k-100k"), (0.0, "$1k-10k")]
+        tier_updates: Counter[str] = Counter()
+        tier_tokens: Counter[str] = Counter()
+        for token in universe.tokens:
+            volume = universe.token_volume.get(token, 0.0)
+            label = next(name for floor, name in tiers if volume >= floor)
+            tier_tokens[label] += 1
+            tier_updates[label] += counts.get(token, 0)
+        by_volume_tier = [
+            {
+                "tier": name,
+                "tokens": tier_tokens[name],
+                "share_of_tokens": round(tier_tokens[name] / max(1, len(universe.tokens)), 4),
+                "share_of_updates": round(tier_updates[name] / total, 4),
+            }
+            for _floor, name in tiers
+        ]
         return {
             "asset_updates": total,
+            "by_market_volume_tier": by_volume_tier,
             "assets_subscribed": len(universe.tokens),
             "assets_with_activity": len(counts),
             "share_from_top_1pct_assets": round(sum(n for _, n in ranked[:one_pct]) / total, 4),
@@ -571,6 +697,7 @@ async def run_connection(
     proxy: str | None = None,
     reconnect: bool = True,
     registry: dict[int, Any] | None = None,
+    compression: str | None = None,
 ) -> None:
     """Subscribe to conn.assets and record every frame until stop is set.
 
@@ -587,7 +714,7 @@ async def run_connection(
             async with connect(
                 url,
                 user_agent_header=USER_AGENT,
-                compression=None,  # measure the JSON as it arrives, uncompressed
+                compression=compression,  # None: plain JSON; "deflate": permessage-deflate
                 ping_interval=None,  # the docs ask for text "PING" frames instead
                 ping_timeout=None,
                 open_timeout=20,
@@ -597,6 +724,8 @@ async def run_connection(
                 proxy=proxy,
             ) as ws:
                 conn.handshake_ms.append(round((time.monotonic() - started) * 1000, 1))
+                if ws.response is not None:
+                    conn.extensions = ws.response.headers.get("Sec-WebSocket-Extensions", "")
                 conn.connects += 1
                 conn.open = True
                 if registry is not None:
@@ -720,6 +849,7 @@ def connection_summary(conns: Sequence[ConnState]) -> dict[str, Any]:
             "bytes": sum(c.burst_bytes for c in conns),
             "max_frame_bytes": max((c.max_frame_bytes for c in conns), default=0),
         },
+        "negotiated_extensions": dict(Counter(c.extensions or "(none)" for c in conns)),
         "pings_sent": sum(c.pings_sent for c in conns),
         "pongs": sum(c.pongs for c in conns),
     }
@@ -737,6 +867,8 @@ def build_summary(
     ended_at: float,
     clock_offsets: dict[str, float | None],
     cpu_s: float,
+    capture_cpu_s: float | None = None,
+    rx: tuple[int | None, int | None] = (None, None),
 ) -> dict[str, Any]:
     steady_start = all_open_at + args.warmup_s
     rates = stats.rates(steady_start, ended_at)
@@ -765,6 +897,22 @@ def build_summary(
     }
     usage = resource.getrusage(resource.RUSAGE_SELF)
     wall = max(1e-9, ended_at - started_at)
+    capture_wall = max(1e-9, ended_at - all_open_at)
+    network: dict[str, Any] = {}
+    if rx[0] is not None and rx[1] is not None:
+        wire = rx[1] - rx[0]
+        payload = sum(v[2] for k, v in stats.by_second.items() if all_open_at <= k < ended_at)
+        network = {
+            "rx_bytes_while_capturing": wire,
+            "rx_bytes_per_s": round(wire / capture_wall),
+            "payload_bytes_same_window": payload,
+            "wire_to_payload_ratio": round(wire / payload, 4) if payload else None,
+            "note": "Interface bytes include TLS and TCP overhead and anything else the host received.",
+        }
+    minute_series: dict[int, int] = defaultdict(int)
+    for second, bucket in stats.by_second.items():
+        if all_open_at <= second < ended_at:
+            minute_series[int((second - all_open_at) // 60)] += bucket[1]
     return {
         "meta": {
             "tool": "pmrt.measure",
@@ -817,9 +965,17 @@ def build_summary(
         "events_without_timestamp": stats.missing_timestamp,
         "unknown_event_types": {t: n for t, n in stats.events_by_type.items() if t not in KNOWN_TYPES},
         "market_lifecycle": {
-            "new_market": stats.markets_created,
-            "market_resolved": stats.markets_resolved,
+            "new_market_events": stats.markets_created,
+            "new_market_unique": len(stats.new_market_ids),
+            "market_resolved_events": stats.markets_resolved,
+            "market_resolved_unique": len(stats.resolved_market_ids),
         },
+        "sequence_numbers": {
+            "per_token": stats.seq_by_asset.summary(),
+            "per_market": stats.seq_by_market.summary(),
+        },
+        "events_per_minute": [minute_series[m] for m in range(max(minute_series, default=-1) + 1)],
+        "network": network,
         "activity": stats.activity(universe),
         "compression": ratio,
         "projections": projections,
@@ -828,6 +984,9 @@ def build_summary(
         "resources": {
             "cpu_seconds": round(cpu_s, 1),
             "cpu_share_of_one_core": round(cpu_s / wall, 3),
+            "cpu_share_of_one_core_while_capturing": round(capture_cpu_s / capture_wall, 3)
+            if capture_cpu_s is not None
+            else None,
             "max_rss_mb": round(usage.ru_maxrss / 1024, 1),
         },
     }
@@ -874,11 +1033,21 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
     for conn in conns:
         tasks.append(
             asyncio.create_task(
-                run_connection(conn, stats, stop, url=args.ws_url, proxy=args.proxy, registry=registry)
+                run_connection(
+                    conn,
+                    stats,
+                    stop,
+                    url=args.ws_url,
+                    proxy=args.proxy,
+                    registry=registry,
+                    compression=None if args.compression == "none" else args.compression,
+                )
             )
         )
         await asyncio.sleep(args.open_interval_s)
     all_open_at = time.time()
+    rx_start = rx_bytes()
+    cpu_at_open = time.process_time()
     stats.window_start = all_open_at + args.warmup_s
     log.info("opened %d connections; capturing %.1f min", len(conns), args.minutes)
 
@@ -894,6 +1063,8 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
         await asyncio.sleep(min(60.0, remaining))
         log_progress(conns, stats, last, all_open_at)
     ended_at = time.time()
+    rx_end = rx_bytes()
+    capture_cpu_s = time.process_time() - cpu_at_open
     stop.set()
     await close_all(registry)
     await asyncio.gather(*tasks, return_exceptions=True)
@@ -911,6 +1082,8 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
         ended_at=ended_at,
         clock_offsets={"before": clock_before, "after": clock_after},
         cpu_s=time.process_time() - cpu_started,
+        capture_cpu_s=capture_cpu_s,
+        rx=(rx_start, rx_end),
     )
 
 
@@ -931,6 +1104,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--open-interval-s", type=float, default=0.5, help="pause between connections")
     parser.add_argument("--ws-url", default=WS_URL)
     parser.add_argument("--proxy", default=None, help="HTTP proxy for the WebSocket (default: none)")
+    parser.add_argument(
+        "--compression",
+        choices=["none", "deflate"],
+        default="none",
+        help="offer permessage-deflate to the server (to measure bytes on the wire)",
+    )
     parser.add_argument("--out", type=Path, default=Path("out/summary.json"))
     return parser.parse_args(argv)
 

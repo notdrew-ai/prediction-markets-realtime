@@ -21,6 +21,10 @@ on:
         description: Lifetime volume cutoff in USD (the pipeline uses 1000)
         default: "1000"
         required: true
+      compression:
+        description: Offer permessage-deflate (deflate) or not (none)
+        default: "none"
+        required: true
 
 permissions:
   contents: read
@@ -42,6 +46,7 @@ jobs:
       SHARD_SIZE: ${{ inputs.shard_size }}
       PROBE_SIZES: ${{ inputs.probe_sizes }}
       VOLUME_MIN: ${{ inputs.volume_min }}
+      COMPRESSION: ${{ inputs.compression }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,12 +66,13 @@ jobs:
           [[ "$SHARD_SIZE" =~ ^[0-9]+$ && "$SHARD_SIZE" -ge 1 ]] || { echo "::error::shard_size must be a positive integer"; exit 1; }
           [[ -z "$PROBE_SIZES" || "$PROBE_SIZES" =~ ^[0-9]+(,[0-9]+)*$ ]] || { echo "::error::probe_sizes must look like 2000,5000"; exit 1; }
           [[ "$VOLUME_MIN" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::volume_min must be a number"; exit 1; }
+          [[ "$COMPRESSION" == "none" || "$COMPRESSION" == "deflate" ]] || { echo "::error::compression must be none or deflate"; exit 1; }
 
       - name: Capture
         run: |
           uv run python -m pmrt.measure \
             --minutes "$MINUTES" --shard-size "$SHARD_SIZE" --probe-sizes "$PROBE_SIZES" \
-            --volume-min "$VOLUME_MIN" --out out/summary.json
+            --volume-min "$VOLUME_MIN" --compression "$COMPRESSION" --out out/summary.json
 
       - name: Job summary
         if: always()
