@@ -1,0 +1,24 @@
+# Secrets: real values live in .env (local) or GitHub Actions secrets (CI)
+.env
+.env.*
+!.env.example
+
+# Captures and raw data never go in Git. Aggregated summaries are committed on purpose.
+data/
+out/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
