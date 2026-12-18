@@ -1,0 +1,63 @@
+# The platform on one host: Redpanda and capture (M1). The same file runs in CI and
+# on the VM. Secrets come from .env (see .env.example), never from this file.
+#
+#   docker compose up -d --wait            # start, and wait until healthy
+#   docker compose logs -f capture
+#   curl -s localhost:9108/metrics | grep pmrt_capture
+name: pmrt
+
+services:
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v26.3.2
+    entrypoint: ["/bin/bash", "/opt/pmrt/start.sh"]
+    command:
+      - --overprovisioned # shares cores with the other services
+      - --smp=${REDPANDA_CORES:-1}
+      - --memory=${REDPANDA_MEMORY:-1536M}
+      - --reserve-memory=0M
+      - --check=false
+      - --default-log-level=warn
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+      - --rpc-addr=0.0.0.0:33145
+      - --advertise-rpc-addr=redpanda:33145
+    environment:
+      KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:?set it in .env}
+      KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:?set it in .env}
+      RAW_RETENTION_MS: ${RAW_RETENTION_MS:-21600000}
+      RAW_RETENTION_BYTES_PER_PARTITION: ${RAW_RETENTION_BYTES_PER_PARTITION:-6442450944}
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+      - ./docker/redpanda/start.sh:/opt/pmrt/start.sh:ro
+    ports:
+      - "127.0.0.1:19092:19092" # Kafka (SASL) for tools on the host only
+      - "127.0.0.1:9644:9644" # Admin API, host only
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/pmrt-ready"]
+      interval: 2s
+      timeout: 2s
+      retries: 90
+    restart: unless-stopped
+
+  capture:
+    build:
+      context: .
+      dockerfile: docker/capture.Dockerfile
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:?set it in .env}
+      KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:?set it in .env}
+      VOLUME_MIN: ${VOLUME_MIN:-1000}
+      TOKENS_PER_CONNECTION: ${TOKENS_PER_CONNECTION:-494}
+      UNIVERSE_REFRESH_S: ${UNIVERSE_REFRESH_S:-300}
+      METRICS_PORT: "9108"
+    ports:
+      - "127.0.0.1:9108:9108" # Prometheus metrics, host only
+    stop_grace_period: 90s # time to flush what's in flight
+    restart: unless-stopped
+
+volumes:
+  redpanda-data:

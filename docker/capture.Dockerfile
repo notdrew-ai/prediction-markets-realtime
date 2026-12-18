@@ -1,0 +1,26 @@
+# Capture service image. Multi-arch: builds the same on amd64 (CI) and arm64 (the VM).
+FROM python:3.12-slim-bookworm
+
+COPY --from=ghcr.io/astral-sh/uv:0.11.32 /uv /bin/uv
+
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+# Dependencies first, so code changes don't reinstall them.
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
+
+COPY README.md ./
+COPY src ./src
+RUN uv sync --frozen --no-dev --no-editable
+
+RUN useradd --system --uid 10001 --no-create-home pmrt
+USER pmrt
+
+ENV PATH="/app/.venv/bin:$PATH"
+EXPOSE 9108
+ENTRYPOINT ["python", "-m", "pmrt.capture"]

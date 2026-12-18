@@ -1,0 +1,105 @@
+name: Live capture smoke test
+
+# Captures the real market channel into a local Redpanda for a few minutes on a
+# GitHub-hosted runner, then checks the raw topic against capture's own counts.
+# Writes aggregates only (counts, sizes, timings); no market data leaves the runner.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Capture minutes (at most 90)
+        default: "10"
+        required: true
+      volume_min:
+        description: Lifetime volume cutoff in USD (P1 uses 1000)
+        default: "1000"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smoke
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      MINUTES: ${{ inputs.minutes }}
+      VOLUME_MIN: ${{ inputs.volume_min }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Check inputs
+        run: |
+          [[ "$MINUTES" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v m="$MINUTES" 'BEGIN { exit !(m > 0 && m <= 90) }' \
+            || { echo "::error::minutes must be a number in (0, 90]"; exit 1; }
+          [[ "$VOLUME_MIN" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::volume_min must be a number"; exit 1; }
+
+      - name: Install pinned dependencies
+        run: uv sync --frozen
+
+      - name: Start Redpanda (SASL on, throwaway password)
+        run: |
+          umask 077
+          printf 'KAFKA_SASL_USERNAME=pmrt\nKAFKA_SASL_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
+          docker compose up -d --wait --wait-timeout 180 redpanda
+
+      - name: Capture
+        run: |
+          set -a; source ./.env; set +a
+          mkdir -p out
+          /usr/bin/time -v -o out/time.txt uv run python -m pmrt.capture --brokers localhost:19092 \
+            --minutes "$MINUTES" --volume-min "$VOLUME_MIN" --metrics-port 0 --summary-out out/capture.json
+
+      - name: Verify the raw topic against capture's counts
+        run: |
+          set -a; source ./.env; set +a
+          uv run python -m pmrt.verify_raw --brokers localhost:19092 \
+            --capture-summary out/capture.json --out out/verify.json
+
+      - name: Storage and resources
+        if: always()
+        run: |
+          docker compose exec -T redpanda du -sb /var/lib/redpanda/data/kafka/pm.raw.v1 | cut -f1 > out/raw_topic_bytes_on_disk.txt || true
+          docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' > out/docker_stats.txt || true
+          {
+            echo '## Smoke test'
+            echo '```json'
+            jq '{records, data_records, control_records, sessions, missing_inside_sessions, repeated, span_seconds, against_capture}' out/verify.json 2>/dev/null || echo '{}'
+            echo '```'
+            echo "Raw topic bytes on disk: $(cat out/raw_topic_bytes_on_disk.txt 2>/dev/null)"
+            echo '```'
+            jq '{connections, tokens, records_numbered, sink, pending_after_flush, closes}' out/capture.json 2>/dev/null || echo '{}'
+            grep -E 'Percent of CPU|Maximum resident|Elapsed' out/time.txt 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the summaries
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-${{ github.run_id }}
+          path: |
+            out/capture.json
+            out/verify.json
+            out/time.txt
+            out/raw_topic_bytes_on_disk.txt
+            out/docker_stats.txt
+          retention-days: 30
+
+      - name: Redpanda log on failure
+        if: failure()
+        run: docker compose logs --no-color redpanda | tail -n 200
