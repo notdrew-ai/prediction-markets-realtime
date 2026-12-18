@@ -61,13 +61,13 @@ jobs:
         run: |
           set -a; source ./.env; set +a
           mkdir -p out
-          /usr/bin/time -v -o out/time.txt uv run python -m pmrt.capture --brokers localhost:19092 \
+          /usr/bin/time -v -o out/time.txt uv run python -m pmrt.capture --brokers 127.0.0.1:19092 \
             --minutes "$MINUTES" --volume-min "$VOLUME_MIN" --metrics-port 0 --summary-out out/capture.json
 
       - name: Verify the raw topic against capture's counts
         run: |
           set -a; source ./.env; set +a
-          uv run python -m pmrt.verify_raw --brokers localhost:19092 \
+          uv run python -m pmrt.verify_raw --brokers 127.0.0.1:19092 \
             --capture-summary out/capture.json --out out/verify.json
 
       - name: Storage and resources
