@@ -1,9 +1,11 @@
 """Loads the derived topics into ClickHouse, at least once, stored once.
 
 Rows are inserted exactly as they arrive (``FORMAT JSONEachRow``): the tables were
-shaped to take them, so the sink never reshapes a row. Offsets are committed only
-after every table in a batch accepted its rows, so a crash means the batch is loaded
-again, and ReplacingMergeTree keeps one copy per id.
+shaped to take them, so the sink never reshapes a row. Each insert names its columns
+(read from ClickHouse when the schema is applied), so a field the table doesn't know is
+rejected rather than dropped. Offsets are committed only after every table in a batch
+accepted its rows, so a crash means the batch is loaded again, and ReplacingMergeTree
+keeps one copy per row identity.
 
 If ClickHouse rejects a batch as bad input, the batch is split in half until the
 rows it rejects are isolated; those go to the dead-letter topic with the error, and
@@ -25,6 +27,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+import orjson
+
 from pmrt.normalize.derived import TOPICS
 
 log = logging.getLogger(__name__)
@@ -44,10 +48,12 @@ def schema_statements() -> list[str]:
 
 
 def apply_schema(clickhouse: ClickHouseHttp) -> int:
-    """Create the database and tables if they don't exist; returns the statement count."""
+    """Create the database and tables if they don't exist, then read the columns each
+    insert names. Returns the statement count."""
     statements = schema_statements()
     for statement in statements:
         clickhouse.query(statement)
+    clickhouse.load_columns()
     return len(statements)
 
 
@@ -77,10 +83,27 @@ class ClickHouseHttp:
         token = base64.b64encode(f"{user}:{password}".encode()).decode()
         self.headers = {"Authorization": f"Basic {token}"}
         self.timeout_s = timeout_s
+        self.columns: dict[str, list[str]] = {}  # table -> the columns an insert names
+
+    def load_columns(self) -> None:
+        """The columns rows fill: stored and EPHEMERAL ones (an EPHEMERAL ``id`` is taken
+        and not stored). Not ALIAS or MATERIALIZED ones, and not ``_``-prefixed ones,
+        which keep their defaults."""
+        text = self.query(
+            "SELECT concat(database, '.', table) AS t, groupArray(name) AS names FROM "
+            "(SELECT database, table, name FROM system.columns WHERE database = 'pm' "
+            "AND default_kind NOT IN ('ALIAS', 'MATERIALIZED') AND NOT startsWith(name, '_') "
+            "ORDER BY database, table, position) GROUP BY t FORMAT JSONEachRow"
+        )
+        rows = [orjson.loads(line) for line in text.splitlines() if line.strip()]
+        self.columns = {row["t"]: row["names"] for row in rows}
 
     def insert(self, table: str, rows: list[bytes]) -> None:
+        columns = self.columns.get(table)
+        if not columns:
+            raise RuntimeError(f"no columns known for {table}: apply the schema first")
         params = {
-            "query": f"INSERT INTO {table} FORMAT JSONEachRow",
+            "query": f"INSERT INTO {table} ({', '.join(columns)}) FORMAT JSONEachRow",
             "input_format_skip_unknown_fields": "0",  # a new field is drift: reject, don't drop
         }
         self._post(params, b"\n".join(rows))

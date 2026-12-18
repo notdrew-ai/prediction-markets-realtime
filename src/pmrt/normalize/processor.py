@@ -41,6 +41,7 @@ from pmrt.normalize.book import Book, to_size, to_units
 
 Emit = Callable[[str, dict[str, Any]], None]
 RECENT_MARKETS = 50_000  # lifecycle events are de-duplicated against this many recent markets
+RECENT_TRADES = 20_000  # trade ids remembered for the repeat diagnostic
 MINUTES_KEPT = 7 * 24 * 60  # per-minute activity counts kept for the summary
 ASK_EMPTY = {None, 0, 1_000_000}  # how an empty ask side is written: absent, "0" or "1"
 BID_EMPTY = {None, 0}
@@ -81,6 +82,7 @@ class Processor:
         # seconds, so recent markets are enough to keep one of each.
         self.new_markets: dict[str, None] = {}
         self.resolved_markets: dict[str, None] = {}
+        self.recent_trades: dict[str, tuple[str, int, int, bytes]] = {}  # id -> first copy (diagnostic)
         self.pending_bba: dict[str, tuple[Any, Any]] = {}  # asset -> best_bid_ask waiting for its change
         self.top_changes: Counter[str] = Counter()
         self.active_by_minute: dict[int, set[str]] = {}  # minutes not yet swept
@@ -114,9 +116,15 @@ class Processor:
                 self.counts["non_object_events"] += 1
 
     def finish(self) -> None:
-        """Write the rows still open (end of a replay or a clean shutdown)."""
+        """Write the rows still open (end of a replay or a clean shutdown): each token's
+        depth for its last minute, and its book at any quarter-hour boundary it has passed
+        without a row yet. A token with a boundary still unwritten hasn't changed since
+        (a change writes it first), so its book now is its book at that boundary."""
+        quarter = self.clock // derived.QUARTER_MS if self.clock is not None else None
         for asset, track in self.tracks.items():
             self._write_depth(asset, track)
+            if quarter is not None:
+                self._write_books_until(asset, track, quarter)
 
     def _control(self, conn: str, payload: bytes, recv_ns: int) -> None:
         try:
@@ -148,9 +156,9 @@ class Processor:
         elif kind == "best_bid_ask":
             self._best_bid_ask(event)
         elif kind == "last_trade_price":
-            self._emit(
-                "trade", derived.trade(event, to_units(event.get("price")), to_size(event.get("size")), ts)
-            )
+            row = derived.trade(event, to_units(event.get("price")), to_size(event.get("size")), ts)
+            self._trade_repeat_check(conn, event, row["id"], recv_ms)
+            self._emit("trade", row)
         elif kind == "new_market":
             market = str(event.get("id") or event.get("market"))
             if _first_time(self.new_markets, market):  # sent to every connection; keep one
@@ -165,6 +173,40 @@ class Processor:
             self._emit("lifecycle", derived.lifecycle("tick_size_change", event, ts))
         if ts is not None:
             self._advance(ts)
+
+    def _trade_repeat_check(
+        self, conn: str, event: dict[str, Any], trade_id: str, recv_ms: int | None
+    ) -> None:
+        """Counts trades whose id was already seen, and where the first copy came from.
+
+        Two trades with one id are either the same fill sent twice (the store should keep
+        one) or two fills the id can't tell apart (the store would lose one). Which of the
+        two it is decides the id, so the counts say: same frame, same connection or another
+        one; how far apart; and whether the two events were identical, and if not, which
+        fields differed (field names only).
+        """
+        if not event.get("transaction_hash"):
+            self.counts["trades.no_transaction_hash"] += 1
+        here = (conn, self.counts["frames"], recv_ms or 0, orjson.dumps(event, option=orjson.OPT_SORT_KEYS))
+        first = self.recent_trades.get(trade_id)
+        if first is None:
+            self.recent_trades[trade_id] = here
+            if len(self.recent_trades) > RECENT_TRADES:
+                del self.recent_trades[next(iter(self.recent_trades))]
+            return
+        where = "same_frame" if first[:2] == here[:2] else "same_conn" if first[0] == conn else "other_conn"
+        self.counts[f"trades.repeat.{where}"] += 1
+        apart = abs(here[2] - first[2])
+        self.counts[
+            f"trades.repeat.apart_{'lt_1s' if apart < 1_000 else 'lt_1m' if apart < 60_000 else 'ge_1m'}"
+        ] += 1
+        if first[3] == here[3]:
+            self.counts["trades.repeat.identical"] += 1
+        else:
+            before, after = orjson.loads(first[3]), event
+            for key in sorted(set(before) | set(after)):
+                if before.get(key) != after.get(key):
+                    self.counts[f"trades.repeat.differs_in.{key}"] += 1
 
     # --- books -----------------------------------------------------------------------
 

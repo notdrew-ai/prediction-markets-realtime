@@ -6,12 +6,14 @@ must agree, and fails (exit code 1) if they don't:
 - every derived row the normalizer published is in its topic (``published`` = the
   messages on the derived topics);
 - the sink loaded every one of those messages (rows stored + rows dead-lettered);
-- no id is stored twice once ReplacingMergeTree's merge is applied (``FINAL``);
+- no row is stored twice once ReplacingMergeTree's merge is applied (``FINAL``): rows
+  after ``FINAL`` equal distinct row identities;
 - nothing went to the dead-letter topic.
 
-It also reports what was stored: rows, distinct ids, duplicates absorbed, bytes on disk
-per table with an estimate per day, and how long an event took from Polymarket's own
-timestamp to being stored in ClickHouse. Aggregates only; no market data is written.
+It also reports what was stored: rows, distinct rows, duplicates absorbed, how long an
+event took from Polymarket's own timestamp to being stored in ClickHouse, and (with
+``--optimize``, after merging every table down) bytes on disk per table and per column
+with an estimate per day. Aggregates only; no market data is written.
 
 Run: ``uv run python -m pmrt.sink.report --normalizer-summary out/normalizer.json
 --sink-summary out/sink.json --out out/pipeline.json``
@@ -32,8 +34,18 @@ from pmrt.normalize.derived import TOPICS
 from pmrt.sink.clickhouse import DLQ_TOPIC, TABLE_FOR_TOPIC, ClickHouseHttp
 
 DAY_S = 86_400
+WARM_UP_MS = 120_000  # left out of latency: the snapshot burst while every connection opens
 # How each table grows: per second of events, per minute, or per quarter-hour boundary.
 TIME_COLUMN = {"pm.trades": "ts", "pm.tob": "ts", "pm.depth_1m": "minute", "pm.books_15m": "at"}
+# What makes a row the same row: the sorting key, which is also what the id is made of.
+IDENTITY = {
+    "pm.trades": "id",
+    "pm.tob": "(asset_id, ts, epoch, seq)",
+    "pm.depth_1m": "(asset_id, minute)",
+    "pm.books_15m": "(asset_id, at)",
+    "pm.gaps": "id",
+    "pm.lifecycle": "id",
+}
 
 
 def topic_messages(brokers: str, topics: Sequence[str]) -> dict[str, int]:
@@ -61,7 +73,7 @@ def table_stats(clickhouse: ClickHouseHttp) -> dict[str, dict[str, Any]]:
         # Table and column names come from this module's constants, never from input.
         row = _one(
             clickhouse,
-            "SELECT count() AS rows, uniqExact(id) AS ids, "  # noqa: S608
+            f"SELECT count() AS rows, uniqExact({IDENTITY[table]}) AS distinct_rows, "  # noqa: S608
             f"(SELECT count() FROM {table} FINAL) AS rows_final FROM {table}",
         )
         column = TIME_COLUMN.get(table)
@@ -72,26 +84,47 @@ def table_stats(clickhouse: ClickHouseHttp) -> dict[str, dict[str, Any]]:
                 f"uniqExact({column}) AS distinct_times FROM {table}",
             )
         stats[table] = row
-    parts = _rows(
+    return stats
+
+
+def storage(clickhouse: ClickHouseHttp, optimize: bool) -> dict[str, dict[str, Any]]:
+    """Bytes per table and per column. With ``optimize``, every table is merged down first
+    (``OPTIMIZE ... FINAL``), so the sizes are what merged parts take, not the many small
+    parts a short run leaves behind."""
+    if optimize:
+        for table in TABLE_FOR_TOPIC.values():
+            clickhouse.query(f"OPTIMIZE TABLE {table} FINAL")
+    out: dict[str, dict[str, Any]] = {}
+    for part in _rows(
         clickhouse,
         "SELECT concat(database, '.', table) AS name, count() AS parts, sum(rows) AS rows, "
         "sum(bytes_on_disk) AS bytes_on_disk, sum(data_compressed_bytes) AS compressed, "
         "sum(data_uncompressed_bytes) AS uncompressed FROM system.parts "
         "WHERE active AND database = 'pm' GROUP BY name",
-    )
-    for part in parts:
-        stats.setdefault(part.pop("name"), {})["storage"] = part
-    return stats
+    ):
+        out[part.pop("name")] = {"merged": optimize, **part, "columns": {}}
+    for column in _rows(
+        clickhouse,
+        "SELECT concat(database, '.', table) AS name, name AS column, data_compressed_bytes AS compressed, "
+        "data_uncompressed_bytes AS uncompressed FROM system.columns "
+        "WHERE database = 'pm' AND data_uncompressed_bytes > 0 ORDER BY compressed DESC",
+    ):
+        if column["name"] in out:
+            out[column.pop("name")]["columns"][column.pop("column")] = column
+    return out
 
 
 def latency(clickhouse: ClickHouseHttp) -> dict[str, Any]:
-    """Polymarket's event timestamp to the row being stored, in milliseconds."""
+    """Polymarket's event timestamp to the row being stored, in milliseconds, after the
+    first two minutes. It includes the source's own lag (event time to receive), which
+    the normalizer measures separately."""
     out = {}
     for table in ("pm.tob", "pm.trades"):
         out[table] = _one(
             clickhouse,
             "SELECT count() AS rows, "  # noqa: S608 (a constant table name)
-            f"quantilesExact(0.5, 0.9, 0.99)(toUnixTimestamp64Milli(_inserted) - ts) AS ms FROM {table}",
+            "quantilesExact(0.5, 0.9, 0.99, 0.999)(toUnixTimestamp64Milli(_inserted) - ts) AS ms "
+            f"FROM {table} WHERE ts >= (SELECT min(ts) FROM {table}) + {WARM_UP_MS}",
         )
     return out
 
@@ -103,11 +136,11 @@ def per_day(table: str, stats: dict[str, Any], span_s: float) -> dict[str, Any] 
         return None
     bytes_per_row = storage["bytes_on_disk"] / storage["rows"]
     if table == "pm.depth_1m":
-        rows_per_day = stats["ids"] / max(stats.get("distinct_times", 1), 1) * 1_440
+        rows_per_day = stats["distinct_rows"] / max(stats.get("distinct_times", 1), 1) * 1_440
     elif table == "pm.books_15m":
-        rows_per_day = stats["ids"] / max(stats.get("distinct_times", 1), 1) * 96
+        rows_per_day = stats["distinct_rows"] / max(stats.get("distinct_times", 1), 1) * 96
     else:
-        rows_per_day = stats["ids"] / span_s * DAY_S
+        rows_per_day = stats["distinct_rows"] / span_s * DAY_S
     return {
         "rows": round(rows_per_day),
         "gb_on_disk": round(rows_per_day * bytes_per_row / 1e9, 2),
@@ -126,7 +159,9 @@ def evaluate(
     checks = {
         "published_rows_all_on_topics": normalizer.get("published") == derived_topics,
         "sink_loaded_every_message": sink_rows + sink.get("dead_letters", 0) == derived_topics,
-        "no_id_stored_twice": all(t.get("rows_final") == t.get("ids") for t in tables.values() if "ids" in t),
+        "no_row_stored_twice": all(
+            t.get("rows_final") == t.get("distinct_rows") for t in tables.values() if "distinct_rows" in t
+        ),
         "nothing_dead_lettered": topics.get(DLQ_TOPIC, 0) == 0,
     }
     return {
@@ -135,9 +170,9 @@ def evaluate(
         "derived_messages": derived_topics,
         "sink_rows": sink_rows,
         "duplicates_absorbed": {
-            table: sink.get("rows", {}).get(table, 0) - stats.get("ids", 0)
+            table: sink.get("rows", {}).get(table, 0) - stats.get("distinct_rows", 0)
             for table, stats in tables.items()
-            if "ids" in stats
+            if "distinct_rows" in stats
         },
     }
 
@@ -149,6 +184,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--normalizer-summary", type=Path, required=True)
     parser.add_argument("--sink-summary", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--optimize", action="store_true", help="merge every table before sizing it")
     args = parser.parse_args(argv)
 
     clickhouse = ClickHouseHttp(
@@ -160,15 +196,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     sink = json.loads(args.sink_summary.read_text())
     topics = topic_messages(args.brokers, [*TOPICS.values(), DLQ_TOPIC])
     tables = table_stats(clickhouse)
+    checked = evaluate(topics, tables, normalizer, sink)  # before any merge changes the counts
+    event_to_stored = latency(clickhouse)
+    for table, sizes in storage(clickhouse, args.optimize).items():
+        tables.setdefault(table, {})["storage"] = sizes
     tob = tables.get("pm.tob", {})
     span_s = (tob.get("last_ms", 0) - tob.get("first_ms", 0)) / 1000
     result = {
-        **evaluate(topics, tables, normalizer, sink),
+        **checked,
         "topics": topics,
         "tables": tables,
         "event_span_seconds": span_s,
         "per_day_estimate": {table: per_day(table, stats, span_s) for table, stats in tables.items()},
-        "event_to_stored_ms": latency(clickhouse),
+        "event_to_stored_ms_after_warm_up": event_to_stored,
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")

@@ -111,7 +111,7 @@ jobs:
           set -a; source ./.env; set +a
           status=0
           uv run python -m pmrt.sink.report --normalizer-summary out/normalizer.json \
-            --sink-summary out/sink.json --out out/pipeline.json || status=$?
+            --sink-summary out/sink.json --out out/pipeline.json --optimize || status=$?
           # The full aggregates in the log too (artifacts need a download; logs don't)
           for f in out/pipeline.json out/normalizer.json out/sink.json; do echo "== $f"; jq -c . "$f"; done
           exit "$status"
@@ -140,7 +140,7 @@ jobs:
             echo '### Normalizer and ClickHouse'
             echo '```json'
             jq '{records, published, dead_letters, seq_missing_updates, message_match_rate_synced, bba_next_change_match_rate_synced, derived_events}' out/normalizer.json 2>/dev/null || echo '{}'
-            jq '{ok, checks, derived_messages, sink_rows, duplicates_absorbed, event_span_seconds, per_day_estimate, event_to_stored_ms}' out/pipeline.json 2>/dev/null || echo '{}'
+            jq '{ok, checks, derived_messages, sink_rows, duplicates_absorbed, event_span_seconds, per_day_estimate, event_to_stored_ms_after_warm_up}' out/pipeline.json 2>/dev/null || echo '{}'
             echo '```'
             echo "ClickHouse bytes on disk: $(cat out/clickhouse_bytes_on_disk.txt 2>/dev/null)"
             for f in out/time-normalizer.txt out/time-sink.txt; do

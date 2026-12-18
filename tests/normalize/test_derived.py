@@ -172,3 +172,19 @@ def test_old_snapshot_timestamps_dont_backfill_rows():
     assert of(rows, "depth_1m") == []
     p.finish()
     assert [row["minute"] for row in of(rows, "depth_1m")] == [(now // derived.MINUTE_MS) * derived.MINUTE_MS]
+
+
+def test_finish_writes_boundary_books_the_sweep_could_not():
+    # c1's later event moves the clock past the boundary before c0's snapshot is read
+    # (two partitions, read in either order), so no sweep sees token "a" at 15:00.
+    rows, emit = collect()
+    p = Processor(emit, lateness_ms=5 * S)
+    boundary = derived.QUARTER_MS
+    p.record("c1", DATA, snap("b", boundary - 60 * S), (boundary - 59 * S) * 1_000_000)
+    p.record("c1", DATA, message(boundary + 70 * S, change("b", 11, "BUY", "0.41", "1", "0.41", "0.42")))
+    p.record("c0", DATA, snap("a", boundary - 58 * S), (boundary - 58 * S) * 1_000_000)
+    assert [r["asset_id"] for r in of(rows, "book_15m")] == ["b"]
+    p.finish()
+    books = {r["asset_id"]: r for r in of(rows, "book_15m")}
+    assert set(books) == {"a", "b"} and books["a"]["at"] == boundary
+    assert books["a"]["bids"][0] == [400_000, 100.0]

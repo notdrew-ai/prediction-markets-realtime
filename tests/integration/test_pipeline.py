@@ -4,8 +4,9 @@ Skipped unless KAFKA_BROKERS and CLICKHOUSE_URL are set (CI starts both with com
 The test writes raw records the way capture does into a fresh topic, runs the
 normalizer and the sink in-process, and checks that every distinct derived row is
 stored once, that a full redelivery changes nothing, and that an unreadable frame
-lands on the dead-letter topic. Its markets and tokens are random, so reruns against
-the same database don't see each other.
+lands on the dead-letter topic. Its events cross a quarter-hour boundary, so every
+table gets rows. Its markets and tokens are random, so reruns against the same
+database don't see each other.
 """
 
 from __future__ import annotations
@@ -31,6 +32,13 @@ pytestmark = pytest.mark.skipif(
     not (BROKERS and CLICKHOUSE), reason="needs a broker and ClickHouse: set KAFKA_BROKERS and CLICKHOUSE_URL"
 )
 MIN = 60_000
+QUARTER = 15 * MIN
+# What makes a row the same row in each table (its sorting key; the id is made of it).
+IDENTITY = {
+    "pm.tob": lambda r: (r["asset_id"], r["ts"], r["epoch"] or "", r["seq"] or 0),
+    "pm.depth_1m": lambda r: (r["asset_id"], r["minute"]),
+    "pm.books_15m": lambda r: (r["asset_id"], r["at"]),
+}
 
 
 @pytest.fixture
@@ -131,14 +139,15 @@ def write_raw(topic: str, t0: int, ids: dict[str, str]) -> int:
 
 
 class Recording(Normalizer):
-    """The normalizer, also keeping the ids it published per table."""
+    """The normalizer, also keeping the distinct rows it published per table."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.ids: dict[str, set[str]] = {}
+        self.distinct: dict[str, set[Any]] = {}
 
     def _publish(self, kind: str, row: dict[str, Any]) -> None:
-        self.ids.setdefault(TABLE_FOR_TOPIC[TOPICS[kind]], set()).add(row["id"])
+        table = TABLE_FOR_TOPIC[TOPICS[kind]]
+        self.distinct.setdefault(table, set()).add(IDENTITY.get(table, lambda r: r["id"])(row))
         super()._publish(kind, row)
 
 
@@ -186,11 +195,14 @@ def load(ch: ClickHouseHttp) -> Loader:
     return loader
 
 
-def stored(ch: ClickHouseHttp, table: str, ids: set[str]) -> tuple[int, int]:
-    """(rows, rows after FINAL) among ``ids``."""
-    id_list = ",".join(f"'{i}'" for i in sorted(ids))
-    raw = int(ch.query(f"SELECT count() FROM {table} WHERE id IN ({id_list})"))  # noqa: S608 (test ids)
-    final = int(ch.query(f"SELECT count() FROM {table} FINAL WHERE id IN ({id_list})"))  # noqa: S608
+def stored(ch: ClickHouseHttp, table: str, ids: dict[str, str]) -> tuple[int, int]:
+    """(rows, rows after FINAL) of this test's markets or tokens."""
+    if table in ("pm.lifecycle", "pm.gaps"):
+        where = f"market IN ('{ids['m1']}', '{ids['m2']}')"
+    else:
+        where = f"asset_id IN ('{ids['a1']}', '{ids['a2']}', '{ids['b1']}')"
+    raw = int(ch.query(f"SELECT count() FROM {table} WHERE {where}"))  # noqa: S608 (test ids)
+    final = int(ch.query(f"SELECT count() FROM {table} FINAL WHERE {where}"))  # noqa: S608
     return raw, final
 
 
@@ -201,23 +213,25 @@ def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
 
     tag = uuid.uuid4().hex[:8]
     ids = {k: f"{k}-{tag}" for k in ("m1", "m2", "a1", "a2", "b1")}
-    t0 = (int(time.time() * 1000) // MIN - 10) * MIN  # ten minutes ago, on a minute
+    boundary = (int(time.time() * 1000) // QUARTER - 1) * QUARTER  # the quarter-hour before the last one
+    t0 = boundary - MIN  # so the events cross it
     expected = write_raw(raw_topic, t0, ids)
 
     normalizer = normalize(raw_topic, expected)
-    published = normalizer.ids
+    published = normalizer.distinct
     assert normalizer.dead_letters == 1
-    assert {"pm.tob", "pm.trades", "pm.depth_1m", "pm.lifecycle"} <= set(published)
+    assert {"pm.tob", "pm.trades", "pm.depth_1m", "pm.books_15m", "pm.lifecycle"} <= set(published)
+    assert len(published["pm.books_15m"]) == 3  # every token's book at the boundary
 
     load(ch)
-    for table, table_ids in published.items():
-        raw, final = stored(ch, table, table_ids)
-        assert final == len(table_ids), table  # every distinct row is there, once
+    for table, rows in published.items():
+        raw, final = stored(ch, table, ids)
+        assert final == len(rows), table  # every distinct row is there, once
 
     load(ch)  # the same messages again, as after a crash before a commit
-    for table, table_ids in published.items():
-        raw, final = stored(ch, table, table_ids)
-        assert final == len(table_ids), table
+    for table, rows in published.items():
+        raw, final = stored(ch, table, ids)
+        assert final == len(rows), table
         assert raw >= final
 
     a1_minute0 = ch.query(
@@ -225,6 +239,11 @@ def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
         f"WHERE asset_id = '{ids['a1']}' AND minute = {t0} FORMAT TSV"
     ).split()
     assert a1_minute0 == ["410000", "7", "420000"]  # the book at the end of the first minute
+    a1_book = ch.query(
+        "SELECT bids, asks FROM pm.books_15m FINAL "  # noqa: S608 (test ids)
+        f"WHERE asset_id = '{ids['a1']}' AND at = {boundary} FORMAT TSV"
+    ).strip()
+    assert a1_book == "[(410000,7),(400000,100)]\t[(420000,80)]"  # the book at the boundary
     lifecycle = ch.query(
         f"SELECT question, assets_ids FROM pm.lifecycle FINAL WHERE market = '{ids['m2']}' FORMAT TSV"  # noqa: S608
     ).strip()

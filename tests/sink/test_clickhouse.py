@@ -143,8 +143,8 @@ def test_offsets_are_committed_only_after_their_rows_are_stored():
 def test_report_checks_agree_only_when_every_count_matches():
     topics = {"pm.tob.v1": 10, "pm.trades.v1": 2, "pm.dlq.v1": 0}
     tables = {
-        "pm.tob": {"rows": 10, "ids": 9, "rows_final": 9},
-        "pm.trades": {"rows": 2, "ids": 2, "rows_final": 2},
+        "pm.tob": {"rows": 10, "distinct_rows": 9, "rows_final": 9},
+        "pm.trades": {"rows": 2, "distinct_rows": 2, "rows_final": 2},
     }
     sink = {"rows": {"pm.tob": 10, "pm.trades": 2}, "dead_letters": 0}
     good = evaluate(topics, tables, {"published": 12}, sink)
@@ -152,18 +152,24 @@ def test_report_checks_agree_only_when_every_count_matches():
 
     lost = evaluate(topics, tables, {"published": 12}, {"rows": {"pm.tob": 9, "pm.trades": 2}})
     assert not lost["ok"] and not lost["checks"]["sink_loaded_every_message"]
-    twice = evaluate(topics, {"pm.tob": {"rows": 10, "ids": 9, "rows_final": 10}}, {"published": 12}, sink)
-    assert not twice["checks"]["no_id_stored_twice"]
+    twice = evaluate(
+        topics, {"pm.tob": {"rows": 10, "distinct_rows": 9, "rows_final": 10}}, {"published": 12}, sink
+    )
+    assert not twice["checks"]["no_row_stored_twice"]
     dlq = evaluate({**topics, "pm.dlq.v1": 1}, tables, {"published": 12}, sink)
     assert not dlq["checks"]["nothing_dead_lettered"]
 
 
 def test_per_day_estimates_scale_by_rate_minute_or_boundary():
     storage = {"rows": 1_000, "bytes_on_disk": 50_000}
-    tob = per_day("pm.tob", {"ids": 1_000, "storage": storage}, span_s=100)
+    tob = per_day("pm.tob", {"distinct_rows": 1_000, "storage": storage}, span_s=100)
     assert tob == {"rows": 864_000, "gb_on_disk": 0.04, "bytes_per_row": 50.0}
-    depth = per_day("pm.depth_1m", {"ids": 1_000, "distinct_times": 2, "storage": storage}, span_s=100)
+    depth = per_day(
+        "pm.depth_1m", {"distinct_rows": 1_000, "distinct_times": 2, "storage": storage}, span_s=100
+    )
     assert depth["rows"] == 500 * 1_440
-    books = per_day("pm.books_15m", {"ids": 1_000, "distinct_times": 1, "storage": storage}, span_s=100)
+    books = per_day(
+        "pm.books_15m", {"distinct_rows": 1_000, "distinct_times": 1, "storage": storage}, span_s=100
+    )
     assert books["rows"] == 1_000 * 96
-    assert per_day("pm.gaps", {"ids": 0}, span_s=100) is None
+    assert per_day("pm.gaps", {"distinct_rows": 0}, span_s=100) is None
