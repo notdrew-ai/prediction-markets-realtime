@@ -13,6 +13,10 @@ on:
         description: Asset ids per connection
         default: "500"
         required: true
+      shard_by:
+        description: Deal tokens one by one (token) or keep each market on one connection (market)
+        default: "token"
+        required: true
       probe_sizes:
         description: Comma-separated asset counts for single-connection probes (empty skips them)
         default: "2000,5000"
@@ -44,6 +48,7 @@ jobs:
     env:
       MINUTES: ${{ inputs.minutes }}
       SHARD_SIZE: ${{ inputs.shard_size }}
+      SHARD_BY: ${{ inputs.shard_by }}
       PROBE_SIZES: ${{ inputs.probe_sizes }}
       VOLUME_MIN: ${{ inputs.volume_min }}
       COMPRESSION: ${{ inputs.compression }}
@@ -64,6 +69,7 @@ jobs:
           [[ "$MINUTES" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v m="$MINUTES" 'BEGIN { exit !(m > 0 && m <= 330) }' \
             || { echo "::error::minutes must be a number in (0, 330]"; exit 1; }
           [[ "$SHARD_SIZE" =~ ^[0-9]+$ && "$SHARD_SIZE" -ge 1 ]] || { echo "::error::shard_size must be a positive integer"; exit 1; }
+          [[ "$SHARD_BY" == token || "$SHARD_BY" == market ]] || { echo "::error::shard_by must be token or market"; exit 1; }
           [[ -z "$PROBE_SIZES" || "$PROBE_SIZES" =~ ^[0-9]+(,[0-9]+)*$ ]] || { echo "::error::probe_sizes must look like 2000,5000"; exit 1; }
           [[ "$VOLUME_MIN" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::volume_min must be a number"; exit 1; }
           [[ "$COMPRESSION" == "none" || "$COMPRESSION" == "deflate" ]] || { echo "::error::compression must be none or deflate"; exit 1; }
@@ -71,7 +77,7 @@ jobs:
       - name: Capture
         run: |
           uv run python -m pmrt.measure \
-            --minutes "$MINUTES" --shard-size "$SHARD_SIZE" --probe-sizes "$PROBE_SIZES" \
+            --minutes "$MINUTES" --shard-size "$SHARD_SIZE" --shard-by "$SHARD_BY" --probe-sizes "$PROBE_SIZES" \
             --volume-min "$VOLUME_MIN" --compression "$COMPRESSION" --out out/summary.json
 
       - name: Job summary

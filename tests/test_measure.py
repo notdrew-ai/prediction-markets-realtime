@@ -454,3 +454,24 @@ def test_as_int_and_value_shape_edge_cases():
     assert measure.value_shape("0.25") == "str:decimal:4"
     assert measure.value_shape("abc-123") == "str:other:7"
     assert measure.value_shape([1]) == "list"
+
+
+def test_assign_shards_by_market_keeps_each_market_on_one_connection():
+    tokens = ["a1", "a2", "b1", "b2", "c1", "c2", "d1", "d2", "e1", "e2"]
+    token_market = {t: t[0] for t in tokens}
+    shards = measure.assign_shards_by_market(tokens, token_market, shard_size=4)
+    assert all(len(shard) <= 4 for shard in shards)
+    assert sorted(t for shard in shards for t in shard) == sorted(tokens)
+    for shard in shards:
+        assert all(t[0] + "1" in shard and t[0] + "2" in shard for t in shard)
+    # dealt busiest first, like the token version
+    assert shards[0][:2] == ["a1", "a2"]
+
+
+def test_assign_shards_by_market_adds_a_connection_rather_than_overfill():
+    tokens = ["a1", "a2", "b1", "b2", "c1", "c2"]
+    token_market = {t: t[0] for t in tokens}
+    # ceil(6 / 3) = 2 connections can't hold three 2-token markets at <= 3 each
+    shards = measure.assign_shards_by_market(tokens, token_market, shard_size=3)
+    assert len(shards) == 3
+    assert all(len(shard) == 2 for shard in shards)

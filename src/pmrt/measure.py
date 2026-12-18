@@ -309,6 +309,36 @@ def assign_shards(tokens: Sequence[str], shard_size: int) -> list[list[str]]:
     return shards
 
 
+def assign_shards_by_market(
+    tokens: Sequence[str], token_market: dict[str, str], shard_size: int
+) -> list[list[str]]:
+    """Like assign_shards, but every token of a market goes on the same connection.
+
+    A price_change carries the changes for all of a market's tokens and is sent to
+    every connection subscribed to any of them. Split across connections, each
+    update arrives more than once; grouped, it arrives once.
+    """
+    if shard_size < 1:
+        raise ValueError("shard_size must be >= 1")
+    markets: dict[str, list[str]] = {}
+    for token in tokens:  # keeps the busiest-first order of markets
+        markets.setdefault(token_market.get(token, token), []).append(token)
+    groups = list(markets.values())
+    if not groups:
+        return []
+    widest = max(len(group) for group in groups)
+    if widest > shard_size:
+        raise ValueError(f"a market has {widest} tokens, more than shard_size {shard_size}")
+    count = math.ceil(len(tokens) / shard_size)
+    while True:
+        shards: list[list[str]] = [[] for _ in range(count)]
+        for index, group in enumerate(groups):
+            shards[index % count].extend(group)
+        if all(len(shard) <= shard_size for shard in shards):
+            return shards
+        count += 1
+
+
 # --------------------------------------------------------------------------------------
 # Per-connection state and the aggregate statistics
 # --------------------------------------------------------------------------------------
@@ -512,6 +542,9 @@ class Stats:
         self.resolved_market_ids: set[str] = set()
         self.seq_by_asset = SeqTracker()
         self.seq_by_market = SeqTracker()
+        # The same per-token check on each connection's own stream: with a market split
+        # across connections, the cross-connection view counts the copies as repeats.
+        self.seq_by_conn_asset = SeqTracker()
 
     # -- recording -----------------------------------------------------------------
 
@@ -604,7 +637,11 @@ class Stats:
             levels = len(event.get("bids") or []) + len(event.get("asks") or [])
             self.book_levels.add(levels)
             if "seq" in event:
-                self.seq_by_asset.snapshot(str(event.get("asset_id")), event.get("epoch"), event.get("seq"))
+                asset = str(event.get("asset_id"))
+                self.seq_by_asset.snapshot(asset, event.get("epoch"), event.get("seq"))
+                self.seq_by_conn_asset.snapshot(
+                    f"{conn.conn_id}|{asset}", event.get("epoch"), event.get("seq")
+                )
             if in_burst:
                 conn.snapshot_assets.add(str(event.get("asset_id")))
                 conn.last_snapshot_at = now
@@ -621,6 +658,9 @@ class Stats:
                     self.asset_events[asset] += 1
                     if "seq" in change:
                         self.seq_by_asset.update(asset, change.get("epoch"), change.get("seq"))
+                        self.seq_by_conn_asset.update(
+                            f"{conn.conn_id}|{asset}", change.get("epoch"), change.get("seq")
+                        )
             if changes and isinstance(changes[0], dict) and "seq" in changes[0]:
                 # Same check per market: does seq count events for the whole market instead?
                 self.seq_by_market.update(
@@ -1032,6 +1072,7 @@ def build_summary(
         "sequence_numbers": {
             "per_token": stats.seq_by_asset.summary(),
             "per_market": stats.seq_by_market.summary(),
+            "per_connection_and_token": stats.seq_by_conn_asset.summary(),
         },
         "events_per_minute": [minute_series[m] for m in range(max(minute_series, default=-1) + 1)],
         "network": network,
@@ -1083,7 +1124,10 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
         universe.pages,
         universe.seconds,
     )
-    shards = assign_shards(universe.tokens, args.shard_size)
+    if args.shard_by == "market":
+        shards = assign_shards_by_market(universe.tokens, universe.token_market, args.shard_size)
+    else:
+        shards = assign_shards(universe.tokens, args.shard_size)
     conns = [ConnState(conn_id=i, kind="main", assets=shard) for i, shard in enumerate(shards)]
     stats = Stats()
     stop = asyncio.Event()
@@ -1150,6 +1194,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--minutes", type=float, default=30.0, help="capture time after all connections open")
     parser.add_argument("--shard-size", type=int, default=500, help="asset ids per connection")
+    parser.add_argument(
+        "--shard-by",
+        choices=("token", "market"),
+        default="token",
+        help="deal tokens out one by one, or keep each market's tokens on one connection",
+    )
     parser.add_argument("--volume-min", type=float, default=1000.0, help="lifetime volume cutoff (USD)")
     parser.add_argument("--max-markets", type=int, default=None, help="cap for test runs")
     parser.add_argument(
