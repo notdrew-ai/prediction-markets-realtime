@@ -19,6 +19,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import orjson
+
 from pmrt.capture.frames import RAW_TOPIC, parse_headers
 from pmrt.normalize.processor import Processor
 
@@ -40,7 +42,12 @@ def run(brokers: str, topic: str, timeout_s: float) -> dict[str, Any]:
             "sasl.password": os.environ.get("KAFKA_SASL_PASSWORD", ""),
         }
     consumer = Consumer(config)
-    processor = Processor()
+    derived_bytes: dict[str, int] = {}
+
+    def measure_row(kind: str, row: dict[str, Any]) -> None:  # sizes the derived data, as JSON
+        derived_bytes[kind] = derived_bytes.get(kind, 0) + len(orjson.dumps(row))
+
+    processor = Processor(measure_row)
     started = time.monotonic()
     records = 0
     try:
@@ -60,7 +67,12 @@ def run(brokers: str, topic: str, timeout_s: float) -> dict[str, Any]:
                 if msg.error():
                     continue
                 headers = parse_headers(msg.headers())
-                processor.record((msg.key() or b"").decode(), headers.get("kind", ""), msg.value() or b"")
+                processor.record(
+                    (msg.key() or b"").decode(),
+                    headers.get("kind", ""),
+                    msg.value() or b"",
+                    int(headers.get("recv_ns", "0") or 0),
+                )
                 records += 1
                 if msg.offset() + 1 >= ends.get(msg.partition(), 0):
                     ends.pop(msg.partition(), None)
@@ -68,12 +80,24 @@ def run(brokers: str, topic: str, timeout_s: float) -> dict[str, Any]:
             raise TimeoutError(f"partitions not read to the end in {timeout_s} s: {sorted(ends)}")
     finally:
         consumer.close()
+    processor.finish()
     elapsed = time.monotonic() - started
+    summary = processor.summary()
+    span_s = (
+        (processor.last_ms - processor.first_ms) / 1000 if processor.first_ms and processor.last_ms else 0
+    )
     return {
         "records": records,
         "seconds": round(elapsed, 1),
         "records_per_second": round(records / elapsed) if elapsed else None,
-        **processor.summary(),
+        **summary,
+        "derived_json_bytes": derived_bytes,
+        "derived_json_mb_per_day": {
+            kind: round(size / span_s * 86_400 / 1e6, 1) for kind, size in derived_bytes.items()
+        }
+        if span_s
+        else {},
+        "event_time_span_seconds": round(span_s, 1),
     }
 
 

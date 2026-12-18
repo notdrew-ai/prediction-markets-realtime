@@ -83,7 +83,7 @@ def test_changes_update_books_and_match_polymarkets_best_prices():
     assert s["bba_match_rate_synced"] == 1.0
     assert s["seq"] == {"in_order": 3, "snapshot_first": 2}
     assert s["seq_missing_updates"] == 0
-    assert [(e["asset_id"], e["best_bid"], e["best_ask"]) for e in tob] == [
+    assert [(e["asset_id"], e["bid"], e["ask"]) for e in tob] == [
         ("a", 410_000, 420_000),
         ("b", 580_000, 590_000),
         ("a", 400_000, 420_000),
