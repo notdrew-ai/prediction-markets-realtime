@@ -4,7 +4,7 @@ Run: ``uv run python -m pmrt.capture --brokers localhost:19092``
 
 Settings come from flags or environment variables (flags win). Kafka credentials come
 only from the environment: ``KAFKA_SASL_USERNAME`` and ``KAFKA_SASL_PASSWORD``.
-``--minutes`` stops after a fixed time (smoke tests); without it, capture runs until
+``--minutes`` stops that long after every connection is open (smoke tests); without it, capture runs until
 SIGTERM or SIGINT, then flushes the sink. ``--summary-out`` writes per-session record
 counts at exit, which ``pmrt.verify_raw`` compares with what reached the broker.
 """
@@ -119,6 +119,10 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
         metrics.connections.set(connections)
         metrics.tokens.set(tokens)
 
+    def on_started() -> None:
+        if args.minutes:  # timed from when every connection is open, not from the listing
+            loop.call_later(args.minutes * 60, stop.set)
+
     service = CaptureService(
         sink,
         fetch,
@@ -128,10 +132,9 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
         events=metrics,
         on_stats=metrics.sink_stats,
         on_plan=on_plan,
+        on_started=on_started,
     )
     started = time.time()
-    if args.minutes:
-        loop.call_later(args.minutes * 60, stop.set)
     await service.run(stop)
     pending = await asyncio.to_thread(sink.flush, args.flush_timeout_s)
     summary = summarize(service, sink, pending, started)

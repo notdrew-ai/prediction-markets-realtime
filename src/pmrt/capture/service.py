@@ -70,6 +70,7 @@ class CaptureService:
         events: Events | None = None,
         on_stats: Callable[[dict[str, int]], None] | None = None,
         on_plan: Callable[[int, int], None] | None = None,
+        on_started: Callable[[], None] | None = None,
         connection_kwargs: dict[str, Any] | None = None,
     ) -> None:
         self.sink = sink
@@ -82,6 +83,7 @@ class CaptureService:
         self.events = events
         self.on_stats = on_stats
         self.on_plan = on_plan
+        self.on_started = on_started
         self.connection_kwargs = connection_kwargs or {}
         self.connections: list[Connection] = []
         self.market_conn: dict[str, Connection] = {}
@@ -103,6 +105,8 @@ class CaptureService:
             self.markets = markets
             self._index()
             self._report_plan()
+            if self.on_started:
+                self.on_started()
             await self._refresh_loop(stop)
         finally:
             stop.set()
