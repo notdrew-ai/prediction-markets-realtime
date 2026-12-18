@@ -3,7 +3,15 @@ name: Live capture smoke test
 # Captures the real market channel into a local Redpanda for a few minutes on a
 # GitHub-hosted runner, then checks the raw topic against capture's own counts.
 # Writes aggregates only (counts, sizes, timings); no market data leaves the runner.
+# Pull requests that change capture run it for 5 minutes; by hand, any length up to 90.
 on:
+  pull_request:
+    paths:
+      - .github/workflows/smoke.yml
+      - src/pmrt/capture/**
+      - src/pmrt/verify_raw.py
+      - compose.yaml
+      - docker/**
   workflow_dispatch:
     inputs:
       minutes:
@@ -19,8 +27,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: smoke
-  cancel-in-progress: false
+  group: smoke-${{ github.ref }}
+  cancel-in-progress: true
 
 defaults:
   run:
@@ -31,8 +39,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      MINUTES: ${{ inputs.minutes }}
-      VOLUME_MIN: ${{ inputs.volume_min }}
+      MINUTES: ${{ inputs.minutes || '5' }}
+      VOLUME_MIN: ${{ inputs.volume_min || '1000' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
