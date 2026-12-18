@@ -117,6 +117,9 @@ def test_mismatches_are_counted_and_closed_sessions_mark_books_unsynced():
         "change.synced.bid_differs": 1,
         "change.unsynced.match": 1,
         "change.synced.match": 1,
+        "message.synced.bid_differs": 1,
+        "message.unsynced.match": 1,
+        "message.synced.match": 1,
     }
     assert s["change_match_rate_synced"] == 0.5
     assert s["seq"]["snapshot_ahead"] == 1
@@ -132,7 +135,38 @@ def test_empty_sides_and_bad_input_are_counted_not_fatal():
     p.record("c000", DATA, frame(change("a", 12, "HOLD", "0.40", "1", "0.40", "0")))
     s = p.summary()
     assert s["change_match_rate_synced"] == 1.0
-    assert s["empty_side_forms"] == {"ask:'0'": 1}
+    assert s["empty_side_forms"] == {"ask:'0'": 2}  # once per entry, once per message
     assert s["counts"]["unparsable_frames"] == 1
     assert s["counts"]["bad_changes"] == 1
     assert s["seq"]["before_snapshot"] == 1
+
+
+def test_message_level_check_uses_the_state_after_every_entry():
+    p = Processor()
+    p.record("c000", DATA, orjson.dumps([snapshot("a")]))
+    # Two levels of one token in one message, both entries carrying the final best prices.
+    p.record(
+        "c000",
+        DATA,
+        frame(
+            change("a", 11, "BUY", "0.41", "5", "0.41", "0.415"),
+            change("a", 12, "SELL", "0.415", "5", "0.41", "0.415"),
+        ),
+    )
+    s = p.summary()
+    assert s["change_match_rate_synced"] == 0.5  # the first entry alone doesn't show the new ask yet
+    assert s["message_match_rate_synced"] == 1.0
+
+
+def test_best_bid_ask_is_also_checked_against_the_next_change():
+    p = Processor()
+    p.record("c000", DATA, orjson.dumps([snapshot("a")]))
+    p.record(
+        "c000",
+        DATA,
+        orjson.dumps({"event_type": "best_bid_ask", "asset_id": "a", "best_bid": "0.41", "best_ask": "0.42"}),
+    )
+    p.record("c000", DATA, frame(change("a", 11, "BUY", "0.41", "5", "0.41", "0.42")))
+    s = p.summary()
+    assert s["bba_match_rate_synced"] == 0.0  # it arrived before the change it describes
+    assert s["bba_next_change_match_rate_synced"] == 1.0
