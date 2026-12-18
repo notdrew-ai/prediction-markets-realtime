@@ -211,3 +211,24 @@ def test_trade_ids_follow_the_raw_record_not_the_content():
     trades = of(rows, "trade")
     assert len({t["id"] for t in trades}) == 2  # same content, two places in the frame
     assert trades[0]["id"] == derived.trade(orjson.loads(fill)[0], 500_000, 5.0, 1000, "s1:7/0")["id"]
+
+
+def test_a_session_that_ends_without_a_close_is_a_gap_from_its_last_record():
+    rows, emit = collect()
+    p = Processor(emit)
+    p.record("c0", CONTROL, orjson.dumps({"event": "connected"}), 1_000_000_000)
+    p.record("c0", CONTROL, orjson.dumps({"event": "subscribed"}), 1_100_000_000)
+    p.record("c0", DATA, snap("a", 2 * S), 2_000_000_000)
+    p.record("c0", DATA, message(3 * S, change("a", 11, "BUY", "0.41", "1", "0.41", "0.42")), 3_000_000_000)
+    # capture was killed: the next thing on c0 is a new session
+    p.record("c0", CONTROL, orjson.dumps({"event": "connected"}), 9_000_000_000)
+    p.record("c0", CONTROL, orjson.dumps({"event": "subscribed"}), 9_500_000_000)
+    [gap] = of(rows, "gap")
+    assert (gap["kind"], gap["from_ns"], gap["to_ns"], gap["seconds"]) == (
+        "session",
+        3_000_000_000,
+        9_500_000_000,
+        6.5,
+    )
+    assert gap["reason"] == "capture stopped abruptly"
+    assert p.counts["sessions_ended_without_close"] == 1

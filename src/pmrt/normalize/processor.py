@@ -73,6 +73,7 @@ class Processor:
         self.asset_conn: dict[str, str] = {}
         self.unsynced: set[str] = set()  # assets whose connection closed since their last snapshot
         self.closed_at: dict[str, tuple[int, str | None]] = {}  # conn -> (closed recv_ns, reason)
+        self.last_recv_ns: dict[str, int] = {}  # conn -> newest record's receive time
         self.counts: Counter[str] = Counter()
         self.seq: Counter[str] = Counter()
         self.missing = 0
@@ -103,7 +104,10 @@ class Processor:
         trades take their id from it."""
         if kind == CONTROL:
             self._control(conn, payload, recv_ns)
+            self.last_recv_ns[conn] = recv_ns
             return
+        if recv_ns:
+            self.last_recv_ns[conn] = recv_ns
         self.counts["frames"] += 1
         try:
             data = orjson.loads(payload)
@@ -138,6 +142,15 @@ class Processor:
             self.counts["bad_control_records"] += 1
             return
         self.counts[f"control.{event}"] += 1
+        if event == "connected" and conn in self.last_recv_ns and conn not in self.closed_at:
+            # A new session with no "closed" before it: capture stopped abruptly (a crash or
+            # a kill), so the gap runs from the last record the old session delivered.
+            self.counts["sessions_ended_without_close"] += 1
+            event, recv_ns, control = (
+                "closed",
+                self.last_recv_ns[conn],
+                {"reason": "capture stopped abruptly"},
+            )
         if event == "closed":
             self.closed_at[conn] = (recv_ns, control.get("reason"))
             for asset, owner in self.asset_conn.items():

@@ -21,24 +21,12 @@ from typing import Any
 
 import orjson
 
-from pmrt.capture.frames import RAW_TOPIC, parse_headers
-from pmrt.kafka import client_config
+from pmrt.capture.frames import RAW_TOPIC
 from pmrt.normalize.processor import Processor
+from pmrt.normalize.replay import replay
 
 
 def run(brokers: str, topic: str, timeout_s: float) -> dict[str, Any]:
-    from confluent_kafka import Consumer, TopicPartition
-
-    consumer = Consumer(
-        client_config(
-            brokers,
-            **{
-                "group.id": f"pmrt-books-check-{os.getpid()}-{int(time.time())}",
-                "enable.auto.commit": False,
-                "auto.offset.reset": "earliest",
-            },
-        )
-    )
     derived_bytes: dict[str, int] = {}
 
     def measure_row(kind: str, row: dict[str, Any]) -> None:  # sizes the derived data, as JSON
@@ -46,37 +34,7 @@ def run(brokers: str, topic: str, timeout_s: float) -> dict[str, Any]:
 
     processor = Processor(measure_row)
     started = time.monotonic()
-    records = 0
-    try:
-        metadata = consumer.list_topics(topic, timeout=30)
-        ends: dict[int, int] = {}
-        assignment = []
-        for p in sorted(metadata.topics[topic].partitions):
-            low, high = consumer.get_watermark_offsets(TopicPartition(topic, p), timeout=30)
-            if high > low:
-                ends[p] = high
-                assignment.append(TopicPartition(topic, p, low))
-        consumer.assign(assignment)
-        deadline = time.monotonic() + timeout_s
-        while ends and time.monotonic() < deadline:
-            batch = consumer.consume(num_messages=5000, timeout=1.0)
-            for msg in batch:
-                if msg.error():
-                    continue
-                headers = parse_headers(msg.headers())
-                processor.record(
-                    (msg.key() or b"").decode(),
-                    headers.get("kind", ""),
-                    msg.value() or b"",
-                    int(headers.get("recv_ns", "0") or 0),
-                )
-                records += 1
-                if msg.offset() + 1 >= ends.get(msg.partition(), 0):
-                    ends.pop(msg.partition(), None)
-        if ends:
-            raise TimeoutError(f"partitions not read to the end in {timeout_s} s: {sorted(ends)}")
-    finally:
-        consumer.close()
+    records = replay(brokers, topic, processor, timeout_s)
     processor.finish()
     elapsed = time.monotonic() - started
     summary = processor.summary()
