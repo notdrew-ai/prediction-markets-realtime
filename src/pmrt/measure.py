@@ -32,6 +32,7 @@ import json
 import logging
 import math
 import random
+import re
 import resource
 import socket
 import struct
@@ -344,10 +345,50 @@ class ConnState:
 
 
 def as_int(value: Any) -> int | None:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
+    """An integer from an int, an integral float, or a decimal or 0x-hex string; else None."""
+    if isinstance(value, bool):
         return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if value.is_integer() else None
+    if isinstance(value, str):
+        text = value.strip()
+        try:
+            return int(text, 16) if text[:2].lower() == "0x" else int(text)
+        except ValueError:
+            return None
+    return None
+
+
+_HEX = re.compile(r"[0-9a-fA-F]+")
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+_DECIMAL = re.compile(r"-?\d+\.\d+")
+
+
+def value_shape(value: Any) -> str:
+    """A value's type and form without the value itself, e.g. ``str:digits:13``."""
+    if value is None:
+        return "none"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (int, float)):
+        return type(value).__name__
+    if isinstance(value, str):
+        if value.isdigit():
+            form = "digits"
+        elif value[:2].lower() == "0x" and _HEX.fullmatch(value[2:]):
+            form = "0xhex"
+        elif _HEX.fullmatch(value):
+            form = "hex"
+        elif _UUID.fullmatch(value):
+            form = "uuid"
+        elif _DECIMAL.fullmatch(value):
+            form = "decimal"
+        else:
+            form = "other"
+        return f"str:{form}:{len(value)}"
+    return type(value).__name__
 
 
 class SeqTracker:
@@ -358,16 +399,33 @@ class SeqTracker:
     the source becomes detectable; this measures whether they are.
     """
 
+    # Values profiled per field (types and forms only), enough to see what they look like.
+    SHAPE_SAMPLE = 200_000
+
     def __init__(self) -> None:
-        self.last: dict[str, tuple[int, int]] = {}
+        self.last: dict[str, tuple[str, int]] = {}
         self.counts: Counter[str] = Counter()
         self.missing = 0
+        self.shapes: dict[str, Counter[str]] = {"epoch": Counter(), "seq": Counter()}
+        self.profiled = 0
+
+    def _parse(self, epoch: Any, seq: Any) -> tuple[str, int] | None:
+        """``epoch`` as a label (it's only compared for equality) and ``seq`` as an int."""
+        if self.profiled < self.SHAPE_SAMPLE:
+            self.profiled += 1
+            self.shapes["epoch"][value_shape(epoch)] += 1
+            self.shapes["seq"][value_shape(seq)] += 1
+        q = as_int(seq)
+        if q is None:
+            self.counts["unparsable_seq"] += 1
+            return None
+        return ("" if epoch is None else str(epoch)), q
 
     def snapshot(self, key: str, epoch: Any, seq: Any) -> None:
-        e, q = as_int(epoch), as_int(seq)
-        if e is None or q is None:
-            self.counts["unparsable"] += 1
+        parsed = self._parse(epoch, seq)
+        if parsed is None:
             return
+        e, q = parsed
         previous = self.last.get(key)
         if previous is None:
             self.counts["snapshot_first"] += 1
@@ -382,10 +440,10 @@ class SeqTracker:
         self.last[key] = (e, q)
 
     def update(self, key: str, epoch: Any, seq: Any) -> None:
-        e, q = as_int(epoch), as_int(seq)
-        if e is None or q is None:
-            self.counts["unparsable"] += 1
+        parsed = self._parse(epoch, seq)
+        if parsed is None:
             return
+        e, q = parsed
         previous = self.last.get(key)
         if previous is None:
             self.counts["first_seen"] += 1
@@ -410,6 +468,7 @@ class SeqTracker:
             "counts": dict(self.counts),
             "missing_seq_numbers": self.missing,
             "in_order_share": round(self.counts["in_order"] / checked, 6) if checked else None,
+            "value_shapes": {name: dict(shapes.most_common(10)) for name, shapes in self.shapes.items()},
         }
 
 
