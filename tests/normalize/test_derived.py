@@ -158,3 +158,17 @@ def test_lifecycle_events_are_kept_once():
     )
     kinds = [row["kind"] for row in of(rows, "lifecycle")]
     assert kinds == ["new_market", "market_resolved", "tick_size_change"]
+
+
+def test_old_snapshot_timestamps_dont_backfill_rows():
+    rows, emit = collect()
+    p = Processor(emit)
+    now = 10 * derived.QUARTER_MS + 30 * S
+    hours_ago = now - 7 * 3_600 * S
+    # A quiet token's book: its own timestamp is 7 hours old, but it's received now.
+    p.record("c0", DATA, orjson.dumps([{**snapshot("a"), "timestamp": str(hours_ago)}]), now * 1_000_000)
+    p.record("c0", DATA, message(now + 2 * S, change("a", 11, "BUY", "0.41", "7", "0.41", "0.42")))
+    assert of(rows, "book_15m") == []
+    assert of(rows, "depth_1m") == []
+    p.finish()
+    assert [row["minute"] for row in of(rows, "depth_1m")] == [(now // derived.MINUTE_MS) * derived.MINUTE_MS]

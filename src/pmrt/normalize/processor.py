@@ -19,6 +19,10 @@ a token's row is written just before its first change in a later period (so the 
 is still as it was when the period ended), and a sweep driven by the newest event time
 writes the rest once ``lateness_ms`` has passed. A late change re-writes its row under
 the same id, so the stored row ends up complete.
+
+A snapshot's own ``timestamp`` is when that book last changed, which can be hours ago
+for a quiet token (one live run spanned 7 hours of them), so snapshots are placed at the
+time capture received them instead.
 """
 
 from __future__ import annotations
@@ -88,9 +92,10 @@ class Processor:
         except orjson.JSONDecodeError:
             self.counts["unparsable_frames"] += 1
             return
+        recv_ms = recv_ns // 1_000_000 if recv_ns else None
         for event in data if isinstance(data, list) else [data]:
             if isinstance(event, dict):
-                self._event(conn, event)
+                self._event(conn, event, recv_ms)
             else:
                 self.counts["non_object_events"] += 1
 
@@ -116,13 +121,15 @@ class Processor:
             closed_ns, reason = self.closed_at.pop(conn)
             self._emit("gap", derived.session_gap(conn, closed_ns, recv_ns, reason))
 
-    def _event(self, conn: str, event: dict[str, Any]) -> None:
+    def _event(self, conn: str, event: dict[str, Any], recv_ms: int | None = None) -> None:
         kind = event.get("event_type")
         self.counts[f"events.{kind}"] += 1
         ts = as_int(event.get("timestamp"))
         if kind == "price_change":
             self._price_change(conn, event, ts)
         elif kind == "book":
+            # When it was received, not its own timestamp (when the book last changed).
+            ts = recv_ms if recv_ms is not None else (self.clock if self.clock is not None else ts)
             self._snapshot(conn, event, ts)
         elif kind == "best_bid_ask":
             self._best_bid_ask(event)
