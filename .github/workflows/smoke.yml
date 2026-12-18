@@ -109,8 +109,12 @@ jobs:
       - name: Check the stored rows against the derived topics, and size them
         run: |
           set -a; source ./.env; set +a
+          status=0
           uv run python -m pmrt.sink.report --normalizer-summary out/normalizer.json \
-            --sink-summary out/sink.json --out out/pipeline.json
+            --sink-summary out/sink.json --out out/pipeline.json || status=$?
+          # The full aggregates in the log too (artifacts need a download; logs don't)
+          for f in out/pipeline.json out/normalizer.json out/sink.json; do echo "== $f"; jq -c . "$f"; done
+          exit "$status"
 
       - name: Storage and resources
         if: always()
