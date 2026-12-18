@@ -76,11 +76,13 @@ class Normalizer:
     def handle(self, msg: Any) -> None:
         headers = parse_headers(msg.headers())
         self._current = (msg.partition(), msg.offset())
+        session, seq = headers.get("session"), headers.get("seq")
         self.processor.record(
             (msg.key() or b"").decode(),
             headers.get("kind", ""),
             msg.value() or b"",
             int(headers.get("recv_ns", "0") or 0),
+            f"{session}:{seq}" if session and seq else None,
         )
         self.records += 1
         self.last_record_at = time.monotonic()

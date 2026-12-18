@@ -105,12 +105,12 @@ def storage(clickhouse: ClickHouseHttp, optimize: bool) -> dict[str, dict[str, A
         out[part.pop("name")] = {"merged": optimize, **part, "columns": {}}
     for column in _rows(
         clickhouse,
-        "SELECT concat(database, '.', table) AS name, name AS column, data_compressed_bytes AS compressed, "
+        "SELECT concat(database, '.', table) AS tbl, name AS col, data_compressed_bytes AS compressed, "
         "data_uncompressed_bytes AS uncompressed FROM system.columns "
         "WHERE database = 'pm' AND data_uncompressed_bytes > 0 ORDER BY compressed DESC",
     ):
-        if column["name"] in out:
-            out[column.pop("name")]["columns"][column.pop("column")] = column
+        if column["tbl"] in out:
+            out[column.pop("tbl")]["columns"][column.pop("col")] = column
     return out
 
 

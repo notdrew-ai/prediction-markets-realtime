@@ -188,3 +188,26 @@ def test_finish_writes_boundary_books_the_sweep_could_not():
     books = {r["asset_id"]: r for r in of(rows, "book_15m")}
     assert set(books) == {"a", "b"} and books["a"]["at"] == boundary
     assert books["a"]["bids"][0] == [400_000, 100.0]
+
+
+def test_trade_ids_follow_the_raw_record_not_the_content():
+    rows, emit = collect()
+    p = Processor(emit)
+    fill = orjson.dumps(
+        [
+            {
+                "event_type": "last_trade_price",
+                "market": "m",
+                "asset_id": "a",
+                "price": "0.5",
+                "size": "5",
+                "side": "BUY",
+                "timestamp": "1000",
+            },
+        ]
+        * 2
+    )
+    p.record("c0", DATA, fill, position="s1:7")
+    trades = of(rows, "trade")
+    assert len({t["id"] for t in trades}) == 2  # same content, two places in the frame
+    assert trades[0]["id"] == derived.trade(orjson.loads(fill)[0], 500_000, 5.0, 1000, "s1:7/0")["id"]

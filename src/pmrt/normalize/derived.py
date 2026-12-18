@@ -59,10 +59,19 @@ def tob(market: str, book: Book, ts: int | None) -> dict[str, Any]:
     }
 
 
-def trade(event: dict[str, Any], price: int | None, size: float | None, ts: int | None) -> dict[str, Any]:
+def trade(
+    event: dict[str, Any], price: int | None, size: float | None, ts: int | None, position: str | None = None
+) -> dict[str, Any]:
+    """A trade's id is where it was received (``position``: the raw record's session and
+    number, and its place in the frame), not its content. The events carry no fill id
+    and, measured, no transaction hash, and one match sends a byte-identical event per
+    maker fill of the same size, so content would merge real fills. A replay of the
+    raw topic gives the same positions, so it is still stored once."""
     asset, side, tx = str(event.get("asset_id")), event.get("side"), event.get("transaction_hash")
     return {
-        "id": event_id("trade", asset, tx, price, size, side, ts),
+        "id": event_id("trade", asset, position)
+        if position
+        else event_id("trade", asset, tx, price, size, side, ts),
         "market": str(event.get("market")),
         "asset_id": asset,
         "ts": ts,

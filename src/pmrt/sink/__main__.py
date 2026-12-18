@@ -36,6 +36,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--group", default=os.environ.get("SINK_GROUP", "pmrt-sink"))
     parser.add_argument("--metrics-port", type=int, default=int(os.environ.get("METRICS_PORT", "9110")))
     parser.add_argument("--until-idle-s", type=float, default=None, help="stop this long after the last row")
+    parser.add_argument(
+        "--max-wait-s",
+        type=float,
+        default=float(os.environ.get("SINK_MAX_WAIT_S", "0.5")),
+        help="the longest a row waits for its batch (two inserts a second per busy table at 0.5)",
+    )
     parser.add_argument("--summary-out", type=Path, default=None)
     parser.add_argument("--log-level", default=os.environ.get("LOG_LEVEL", "INFO"))
     args = parser.parse_args(argv)
@@ -109,7 +115,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return stopping or idle
 
     try:
-        run(consumer, loader, should_stop, on_batch=on_batch)
+        run(consumer, loader, should_stop, max_wait_s=args.max_wait_s, on_batch=on_batch)
     finally:
         consumer.close()
         dlq.flush(30)

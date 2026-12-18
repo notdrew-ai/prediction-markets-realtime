@@ -16,7 +16,12 @@ S = 1_000
 class Raw:
     def __init__(self, conn: str, payload: bytes, recv_ms: int, offset: int, kind: str = DATA) -> None:
         self._key, self._value, self._offset = conn.encode(), payload, offset
-        self._headers = [("kind", kind.encode()), ("recv_ns", str(recv_ms * 1_000_000).encode())]
+        self._headers = [
+            ("session", b"s1"),
+            ("seq", str(offset + 1).encode()),
+            ("kind", kind.encode()),
+            ("recv_ns", str(recv_ms * 1_000_000).encode()),
+        ]
 
     def key(self) -> bytes:
         return self._key
@@ -141,3 +146,18 @@ def test_a_full_producer_queue_is_drained_then_the_row_is_sent_once():
     trades = [row for row in producer.delivered if row["topic"] == "pm.trades.v1"]
     assert len(trades) == 1 and producer.polls >= 1
     assert normalizer.published == len(producer.delivered)
+
+
+def test_identical_trades_in_separate_records_are_two_trades_and_replay_the_same():
+    def ids():
+        producer = FakeProducer()
+        normalizer, _ = run(
+            [Raw("c0", trade(3 * S), 3 * S, 0), Raw("c0", trade(3 * S), 3 * S + 40, 1)], producer
+        )
+        rows = [orjson.loads(r["value"]) for r in producer.delivered if r["topic"] == "pm.trades.v1"]
+        assert normalizer.processor.counts["trades.identical.same_bytes"] == 1
+        return [row["id"] for row in rows]
+
+    first = ids()
+    assert len(first) == 2 and first[0] != first[1]  # two maker fills, not one trade sent twice
+    assert ids() == first  # the same raw records give the same ids
