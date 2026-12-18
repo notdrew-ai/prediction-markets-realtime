@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/notdrew-ai/prediction-markets-realtime/contracts/pm.lifecycle.v1.json",
+  "title": "pm.lifecycle.v1",
+  "description": "A market's lifecycle: created (kept once), resolved, or its tick size changed.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "market",
+        "ts",
+        "slug",
+        "question",
+        "assets_ids",
+        "outcomes"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "market": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "kind": {
+          "const": "new_market"
+        },
+        "slug": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "question": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "assets_ids": {
+          "type": [
+            "array",
+            "string",
+            "null"
+          ]
+        },
+        "outcomes": {
+          "type": [
+            "array",
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "market",
+        "ts",
+        "winning_asset_id",
+        "winning_outcome"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "market": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "kind": {
+          "const": "market_resolved"
+        },
+        "winning_asset_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "winning_outcome": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "market",
+        "ts",
+        "asset_id",
+        "old_tick_size",
+        "new_tick_size"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "market": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "kind": {
+          "const": "tick_size_change"
+        },
+        "asset_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "old_tick_size": {
+          "type": [
+            "string",
+            "number",
+            "null"
+          ]
+        },
+        "new_tick_size": {
+          "type": [
+            "string",
+            "number",
+            "null"
+          ]
+        }
+      }
+    }
+  ]
+}
