@@ -90,4 +90,6 @@ jobs:
 
       - name: Logs on failure
         if: failure()
-        run: docker compose logs --no-color redpanda clickhouse | tail -n 300
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color redpanda clickhouse | tail -n 300
