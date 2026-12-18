@@ -51,6 +51,12 @@ class Processor:
         self.new_markets: set[str] = set()
         self.resolved_markets: set[str] = set()
         self.pending_bba: dict[str, tuple[Any, Any]] = {}  # asset -> best_bid_ask waiting for its change
+        # Sizing the derived data: how often the top of book moves, and how many tokens
+        # change in a minute (event time).
+        self.top_changes: Counter[str] = Counter()
+        self.active_by_minute: dict[int, set[str]] = {}
+        self.first_ms: int | None = None
+        self.last_ms: int | None = None
 
     # --- input -----------------------------------------------------------------------
 
@@ -160,7 +166,13 @@ class Processor:
             self.counts["bad_changes"] += 1
             return False
         before = (book.best_bid, book.best_ask)
+        sizes_before = book.top_sizes()
         book.set_level(side == "BUY", price, size)
+        self._activity(asset, event.get("timestamp"))
+        if (book.best_bid, book.best_ask) != before:
+            self.top_changes["price"] += 1
+        elif book.top_sizes() != sizes_before:
+            self.top_changes["size_only"] += 1
         self._compare(book, change.get("best_bid"), change.get("best_ask"), "change", asset)
         if (book.best_bid, book.best_ask) != before and self.emit is not None:
             self.emit(
@@ -176,6 +188,14 @@ class Processor:
                 },
             )
         return True
+
+    def _activity(self, asset: str, timestamp: Any) -> None:
+        ms = as_int(timestamp)
+        if ms is None:
+            return
+        self.first_ms = ms if self.first_ms is None else min(self.first_ms, ms)
+        self.last_ms = ms if self.last_ms is None else max(self.last_ms, ms)
+        self.active_by_minute.setdefault(ms // 60_000, set()).add(asset)
 
     def _best_bid_ask(self, event: dict[str, Any]) -> None:
         book = self.books.get(str(event.get("asset_id")))
@@ -238,9 +258,24 @@ class Processor:
             "bba_match_rate_synced": rate("bba.synced"),
             "bba_next_change_match_rate_synced": rate("bba_next.synced"),
             "empty_side_forms": dict(self.empty_forms.most_common(10)),
+            "top_of_book_changes": dict(self.top_changes),
+            "top_of_book_changes_per_second": {
+                k: round(v / ((self.last_ms - self.first_ms) / 1000), 1) for k, v in self.top_changes.items()
+            }
+            if self.first_ms is not None and self.last_ms is not None and self.last_ms > self.first_ms
+            else {},
+            "tokens_changed_per_minute": _spread([len(v) for v in self.active_by_minute.values()]),
             "new_markets_unique": len(self.new_markets),
             "resolved_markets_unique": len(self.resolved_markets),
         }
+
+
+def _spread(values: list[int]) -> dict[str, float] | None:
+    """Mean and max over full minutes (the first and last are partial and left out)."""
+    inner = values[1:-1]
+    if not inner:
+        return None
+    return {"minutes": len(inner), "mean": round(sum(inner) / len(inner), 1), "max": max(inner)}
 
 
 def _epoch(value: Any) -> str:

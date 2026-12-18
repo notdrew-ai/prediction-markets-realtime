@@ -170,3 +170,27 @@ def test_best_bid_ask_is_also_checked_against_the_next_change():
     s = p.summary()
     assert s["bba_match_rate_synced"] == 0.0  # it arrived before the change it describes
     assert s["bba_next_change_match_rate_synced"] == 1.0
+
+
+def test_top_of_book_change_rates_and_active_tokens():
+    p = Processor()
+    p.record("c000", DATA, orjson.dumps([snapshot("a"), snapshot("b")]))
+    msgs = [
+        (0, change("a", 11, "BUY", "0.41", "5", "0.41", "0.42")),  # price
+        (60_000, change("a", 12, "BUY", "0.41", "9", "0.41", "0.42")),  # size only
+        (61_000, change("b", 11, "BUY", "0.30", "1", "0.40", "0.42")),  # below the top: neither
+        (120_000, change("b", 12, "SELL", "0.42", "0", "0.40", "")),  # price (ask side empties)
+        (180_000, change("a", 13, "BUY", "0.30", "1", "0.41", "0.42")),
+    ]
+    for ts, c in msgs:
+        p.record(
+            "c000",
+            DATA,
+            orjson.dumps(
+                {"event_type": "price_change", "market": "m", "timestamp": str(ts), "price_changes": [c]}
+            ),
+        )
+    s = p.summary()
+    assert s["top_of_book_changes"] == {"price": 2, "size_only": 1}
+    assert s["top_of_book_changes_per_second"] == {"price": round(2 / 180, 1), "size_only": round(1 / 180, 1)}
+    assert s["tokens_changed_per_minute"] == {"minutes": 2, "mean": 1.5, "max": 2}

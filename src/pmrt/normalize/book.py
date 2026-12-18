@@ -77,6 +77,12 @@ class Book:
         elif self.asks.pop(price, None) is not None and price == self.best_ask:
             self.best_ask = min(self.asks, default=None)
 
+    def top_sizes(self) -> tuple[float | None, float | None]:
+        """Sizes at the best bid and the best ask."""
+        bid = self.bids.get(self.best_bid) if self.best_bid is not None else None
+        ask = self.asks.get(self.best_ask) if self.best_ask is not None else None
+        return bid, ask
+
     def depth(self, levels: int) -> dict[str, Any]:
         """Top ``levels`` on each side, best first, as (price units, size)."""
         bids = sorted(self.bids.items(), reverse=True)[:levels]
