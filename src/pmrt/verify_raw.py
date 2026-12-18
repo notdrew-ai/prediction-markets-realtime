@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from pmrt.capture.frames import CONTROL, DATA, RAW_TOPIC, parse_headers
+from pmrt.kafka import client_config
 
 
 @dataclass
@@ -127,21 +128,17 @@ def compare(check: Check, captured: Iterable[dict[str, Any]]) -> dict[str, Any]:
 def consume(brokers: str, topic: str, timeout_s: float) -> Check:
     from confluent_kafka import Consumer, TopicPartition
 
-    config: dict[str, Any] = {
-        "bootstrap.servers": brokers,
-        "group.id": f"pmrt-verify-{os.getpid()}-{int(time.time())}",
-        "enable.auto.commit": False,
-        "auto.offset.reset": "earliest",
-        "enable.partition.eof": True,
-    }
-    if os.environ.get("KAFKA_SASL_USERNAME"):
-        config |= {
-            "security.protocol": "SASL_PLAINTEXT",
-            "sasl.mechanism": os.environ.get("KAFKA_SASL_MECHANISM", "SCRAM-SHA-256"),
-            "sasl.username": os.environ["KAFKA_SASL_USERNAME"],
-            "sasl.password": os.environ.get("KAFKA_SASL_PASSWORD", ""),
-        }
-    consumer = Consumer(config)
+    consumer = Consumer(
+        client_config(
+            brokers,
+            **{
+                "group.id": f"pmrt-verify-{os.getpid()}-{int(time.time())}",
+                "enable.auto.commit": False,
+                "auto.offset.reset": "earliest",
+                "enable.partition.eof": True,
+            },
+        )
+    )
     check = Check()
     try:
         metadata = consumer.list_topics(topic, timeout=30)
