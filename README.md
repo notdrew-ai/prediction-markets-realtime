@@ -5,7 +5,28 @@ capture → broker → stream processing → tick store → replay. It is the st
 companion to the [Prediction Markets Pipeline](https://github.com/notdrew-ai/prediction-markets-pipeline),
 which loads the same markets once a day.
 
-**Status:** design. Step one is measuring the feed before building on it.
+**Status:** building. Capture (M1) is done; the normalizer and the ClickHouse tick
+store (M2) are in review. Failure tests, checkpoints and dashboards (M3) come next.
+
+## How it fits together
+
+| Piece | What it does |
+| --- | --- |
+| `pmrt.capture` | Opens one WebSocket connection per 494 tokens (both tokens of a market on the same one), stamps and numbers every frame, writes it unparsed to `pm.raw.v1` |
+| Redpanda | The broker: raw frames kept 6 hours, derived topics 48 hours, SASL on |
+| `pmrt.normalize` | Rebuilds every order book from the raw topic, checks each change against Polymarket's own best prices and `seq`, publishes trades, top-of-book changes, per-minute depth, 15-minute books, gaps and market lifecycle events |
+| `pmrt.sink` | Loads the derived topics into ClickHouse, committing offsets only after a successful insert; rejected rows go to `pm.dlq.v1` |
+| ClickHouse | The tick store. Every row has an id computed from its content, and the tables keep one copy per id, so a replay or redelivery stores nothing twice |
+
+## Run it
+
+```bash
+cp .env.example .env    # then set the two passwords: openssl rand -hex 24
+docker compose up -d --wait
+docker compose logs -f capture normalizer sink
+```
+
+Metrics are on `127.0.0.1:9108` (capture), `9109` (normalizer) and `9110` (sink).
 
 ## Measure first
 
@@ -45,3 +66,7 @@ uv sync                 # Python 3.12, pinned by uv.lock
 uv run pytest           # unit tests and a local fake of the market channel
 uv run ruff check . && uv run ruff format --check .
 ```
+
+CI also runs the integration tests against a real Redpanda and ClickHouse started from
+`compose.yaml`, and pull requests that touch the pipeline run a 5-minute live smoke test
+(`.github/workflows/smoke.yml`) that checks every stored row against what was published.

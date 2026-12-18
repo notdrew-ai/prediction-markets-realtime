@@ -1,0 +1,141 @@
+"""Load the derived topics into ClickHouse.
+
+Run: ``uv run python -m pmrt.sink`` with ``KAFKA_BROKERS``, ``CLICKHOUSE_URL``,
+``CLICKHOUSE_USER`` and ``CLICKHOUSE_PASSWORD`` set (Kafka's SASL login also from the
+environment). It applies the schema, then loads until stopped. ``--until-idle-s`` stops
+once no row has arrived for that long after the first one (tests and the smoke run).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import signal
+import sys
+import time
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from prometheus_client import CollectorRegistry, Counter, Gauge, start_http_server
+
+from pmrt.kafka import client_config
+from pmrt.normalize.derived import TOPICS
+from pmrt.sink.clickhouse import DLQ_TOPIC, ClickHouseHttp, Loader, SinkStats, apply_schema, run
+
+log = logging.getLogger("pmrt.sink")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    from confluent_kafka import Consumer, Producer
+
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--brokers", default=os.environ.get("KAFKA_BROKERS", "127.0.0.1:19092"))
+    parser.add_argument("--clickhouse-url", default=os.environ.get("CLICKHOUSE_URL", "http://127.0.0.1:8123"))
+    parser.add_argument("--group", default=os.environ.get("SINK_GROUP", "pmrt-sink"))
+    parser.add_argument("--metrics-port", type=int, default=int(os.environ.get("METRICS_PORT", "9110")))
+    parser.add_argument("--until-idle-s", type=float, default=None, help="stop this long after the last row")
+    parser.add_argument("--summary-out", type=Path, default=None)
+    parser.add_argument("--log-level", default=os.environ.get("LOG_LEVEL", "INFO"))
+    args = parser.parse_args(argv)
+    logging.basicConfig(
+        level=args.log_level.upper(),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        stream=sys.stdout,
+    )
+
+    registry = CollectorRegistry()
+    rows = Counter("pmrt_sink_rows", "Rows stored, by table", ["table"], registry=registry)
+    dead = Gauge("pmrt_sink_dead_letters", "Rows sent to the dead-letter topic", registry=registry)
+    retries = Gauge("pmrt_sink_retries", "Insert retries", registry=registry)
+    if args.metrics_port:
+        start_http_server(args.metrics_port, registry=registry)
+
+    stopping = False
+
+    def stop(*_: object) -> None:
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+
+    clickhouse = ClickHouseHttp(
+        args.clickhouse_url,
+        os.environ.get("CLICKHOUSE_USER", "pmrt"),
+        os.environ.get("CLICKHOUSE_PASSWORD", ""),
+    )
+    wait_for_clickhouse(clickhouse, lambda: stopping)
+    log.info("schema applied (%d statements)", apply_schema(clickhouse))
+
+    consumer = Consumer(
+        client_config(
+            args.brokers,
+            **{"group.id": args.group, "enable.auto.commit": False, "auto.offset.reset": "earliest"},
+        )
+    )
+    consumer.subscribe(list(TOPICS.values()))
+    dlq = Producer(client_config(args.brokers, **{"acks": "all", "enable.idempotence": True}))
+
+    def dead_letter(table: str, row: bytes, error: str) -> None:
+        dlq.produce(
+            DLQ_TOPIC,
+            value=row,
+            headers=[("source", b"sink"), ("table", table.encode()), ("error", error.encode()[:1000])],
+        )
+        if dlq.flush(30):
+            raise RuntimeError("dead-letter row not delivered")
+
+    loader = Loader(clickhouse, dead_letter, stop=lambda: stopping)
+    seen: dict[str, int] = {}
+    last_batch: list[float | None] = [None]  # the idle timer starts with the first batch
+
+    def on_batch(stats: SinkStats) -> None:
+        for table, count in stats.rows.items():
+            delta = count - seen.get(table, 0)
+            if delta:
+                rows.labels(table).inc(delta)
+            seen[table] = count
+        dead.set(stats.dead_letters)
+        retries.set(stats.retries)
+        last_batch[0] = time.monotonic()
+
+    def should_stop() -> bool:
+        last = last_batch[0]
+        idle = (
+            args.until_idle_s is not None and last is not None and time.monotonic() - last > args.until_idle_s
+        )
+        return stopping or idle
+
+    try:
+        run(consumer, loader, should_stop, on_batch=on_batch)
+    finally:
+        consumer.close()
+        dlq.flush(30)
+    summary = json.dumps(loader.stats.__dict__, indent=2, sort_keys=True)
+    log.info("stopped: %s", summary)
+    if args.summary_out:
+        args.summary_out.parent.mkdir(parents=True, exist_ok=True)
+        args.summary_out.write_text(summary + "\n")
+    return 0
+
+
+def wait_for_clickhouse(
+    clickhouse: ClickHouseHttp, stopping: Callable[[], bool], timeout_s: float = 300
+) -> None:
+    """ClickHouse can come up after the sink (compose, a reboot): wait for it, up to ``timeout_s``."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            clickhouse.query("SELECT 1")
+            return
+        except Exception as exc:  # any failure here means "not ready yet"
+            if time.monotonic() > deadline or stopping():
+                raise SystemExit(f"ClickHouse not reachable: {exc!r}") from exc
+            log.info("waiting for ClickHouse: %r", exc)
+            time.sleep(2)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -12,6 +12,8 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
+import orjson
+
 from pmrt.normalize.book import SCALE, Book
 
 TOPICS = {
@@ -42,7 +44,9 @@ def top(book: Book) -> tuple[int | None, float | None, int | None, float | None]
 def tob(market: str, book: Book, ts: int | None) -> dict[str, Any]:
     bid, bid_size, ask, ask_size = top(book)
     return {
-        "id": event_id("tob", book.asset, book.epoch, book.seq),
+        # ts too: every column of the table's sorting key follows from the id, so one id
+        # can never be stored as two rows
+        "id": event_id("tob", book.asset, book.epoch, book.seq, ts),
         "market": market,
         "asset_id": book.asset,
         "ts": ts,
@@ -149,6 +153,18 @@ def session_gap(conn: str, closed_ns: int, reopened_ns: int, reason: str | None)
     }
 
 
+def _as_list(value: Any) -> list[str] | None:
+    """A list of strings, from a list or a JSON-encoded list (Gamma sends some that way)."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = orjson.loads(value)
+        except orjson.JSONDecodeError:
+            return [value]
+    return [str(v) for v in value] if isinstance(value, list) else [str(value)]
+
+
 def lifecycle(kind: str, event: dict[str, Any], ts: int | None) -> dict[str, Any]:
     market = str(event.get("market") or event.get("id"))
     row: dict[str, Any] = {"kind": kind, "market": market, "ts": ts}
@@ -157,8 +173,8 @@ def lifecycle(kind: str, event: dict[str, Any], ts: int | None) -> dict[str, Any
             "id": event_id("lifecycle", kind, market),
             "slug": event.get("slug"),
             "question": event.get("question"),
-            "assets_ids": event.get("assets_ids") or event.get("clob_token_ids"),
-            "outcomes": event.get("outcomes"),
+            "assets_ids": _as_list(event.get("assets_ids") or event.get("clob_token_ids")),
+            "outcomes": _as_list(event.get("outcomes")),
         }
     elif kind == "market_resolved":
         row |= {

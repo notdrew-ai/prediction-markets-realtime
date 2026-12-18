@@ -51,16 +51,20 @@
         "assets_ids": {
           "type": [
             "array",
-            "string",
             "null"
-          ]
+          ],
+          "items": {
+            "type": "string"
+          }
         },
         "outcomes": {
           "type": [
             "array",
-            "string",
             "null"
-          ]
+          ],
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

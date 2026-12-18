@@ -53,7 +53,8 @@ jobs:
         run: uv run pytest
 
   integration:
-    # Capture against a real Redpanda broker, started from the same compose file the VM uses.
+    # Capture against a real Redpanda broker, and raw records through the normalizer and
+    # the sink into a real ClickHouse, all started from the same compose file the VM uses.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -68,20 +69,25 @@ jobs:
       - name: Install pinned dependencies
         run: uv sync --frozen
 
-      - name: Start Redpanda (SASL on, throwaway password)
+      - name: Start Redpanda and ClickHouse (throwaway passwords)
         run: |
           umask 077
-          printf 'KAFKA_SASL_USERNAME=pmrt\nKAFKA_SASL_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
-          docker compose up -d --wait --wait-timeout 180 redpanda
+          {
+            echo "KAFKA_SASL_USERNAME=pmrt"
+            echo "KAFKA_SASL_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_USER=pmrt"
+            echo "CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)"
+          } > .env
+          docker compose up -d --wait --wait-timeout 180 redpanda clickhouse
 
       - name: Integration tests
         run: |
           set -a; source ./.env; set +a
-          KAFKA_BROKERS=127.0.0.1:19092 uv run pytest tests/integration -v
+          KAFKA_BROKERS=127.0.0.1:19092 CLICKHOUSE_URL=http://127.0.0.1:8123 uv run pytest tests/integration -v
 
-      - name: Build the capture image
-        run: docker compose build capture
+      - name: Build the services' image
+        run: docker compose build capture normalizer sink
 
-      - name: Redpanda log on failure
+      - name: Logs on failure
         if: failure()
-        run: docker compose logs --no-color redpanda | tail -n 200
+        run: docker compose logs --no-color redpanda clickhouse | tail -n 300

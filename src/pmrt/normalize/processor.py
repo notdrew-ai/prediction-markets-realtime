@@ -27,7 +27,7 @@ time capture received them instead.
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -40,6 +40,8 @@ from pmrt.normalize import derived
 from pmrt.normalize.book import Book, to_size, to_units
 
 Emit = Callable[[str, dict[str, Any]], None]
+RECENT_MARKETS = 50_000  # lifecycle events are de-duplicated against this many recent markets
+MINUTES_KEPT = 7 * 24 * 60  # per-minute activity counts kept for the summary
 ASK_EMPTY = {None, 0, 1_000_000}  # how an empty ask side is written: absent, "0" or "1"
 BID_EMPTY = {None, 0}
 
@@ -55,8 +57,15 @@ class Track:
 
 
 class Processor:
-    def __init__(self, emit: Emit | None = None, *, lateness_ms: int = 5_000) -> None:
+    def __init__(
+        self,
+        emit: Emit | None = None,
+        *,
+        lateness_ms: int = 5_000,
+        on_bad: Callable[[str, bytes, str], None] | None = None,
+    ) -> None:
         self.emit_fn = emit
+        self.on_bad = on_bad  # (conn, payload, reason) for frames that can't be read
         self.lateness_ms = lateness_ms
         self.books: dict[str, Book] = {}
         self.tracks: dict[str, Track] = {}
@@ -68,11 +77,14 @@ class Processor:
         self.missing = 0
         self.check: Counter[str] = Counter()
         self.empty_forms: Counter[str] = Counter()  # how empty sides are written, to learn the convention
-        self.new_markets: set[str] = set()
-        self.resolved_markets: set[str] = set()
+        # Bounded: a service runs for weeks. Lifecycle events reach every connection within
+        # seconds, so recent markets are enough to keep one of each.
+        self.new_markets: dict[str, None] = {}
+        self.resolved_markets: dict[str, None] = {}
         self.pending_bba: dict[str, tuple[Any, Any]] = {}  # asset -> best_bid_ask waiting for its change
         self.top_changes: Counter[str] = Counter()
-        self.active_by_minute: dict[int, set[str]] = {}
+        self.active_by_minute: dict[int, set[str]] = {}  # minutes not yet swept
+        self.active_counts: deque[int] = deque(maxlen=MINUTES_KEPT)  # tokens changed, swept minutes
         self.emitted: Counter[str] = Counter()
         self.clock: int | None = None  # newest event time seen, ms
         self.swept_minute: int | None = None
@@ -91,6 +103,8 @@ class Processor:
             data = orjson.loads(payload)
         except orjson.JSONDecodeError:
             self.counts["unparsable_frames"] += 1
+            if self.on_bad is not None:
+                self.on_bad(conn, payload, "unparsable JSON")
             return
         recv_ms = recv_ns // 1_000_000 if recv_ns else None
         for event in data if isinstance(data, list) else [data]:
@@ -139,13 +153,13 @@ class Processor:
             )
         elif kind == "new_market":
             market = str(event.get("id") or event.get("market"))
-            if market not in self.new_markets:  # sent to every connection; keep one
-                self.new_markets.add(market)
+            if _first_time(self.new_markets, market):  # sent to every connection; keep one
+                self.counts["new_markets_unique"] += 1
                 self._emit("lifecycle", derived.lifecycle("new_market", event, ts))
         elif kind == "market_resolved":
             market = str(event.get("id") or event.get("market"))
-            if market not in self.resolved_markets:
-                self.resolved_markets.add(market)
+            if _first_time(self.resolved_markets, market):
+                self.counts["resolved_markets_unique"] += 1
                 self._emit("lifecycle", derived.lifecycle("market_resolved", event, ts))
         elif kind == "tick_size_change":
             self._emit("lifecycle", derived.lifecycle("tick_size_change", event, ts))
@@ -288,7 +302,8 @@ class Processor:
             track.quarter = ts // derived.QUARTER_MS
         self.first_ms = ts if self.first_ms is None else min(self.first_ms, ts)
         self.last_ms = ts if self.last_ms is None else max(self.last_ms, ts)
-        self.active_by_minute.setdefault(track.minute, set()).add(asset)
+        if self.swept_minute is None or track.minute >= self.swept_minute:
+            self.active_by_minute.setdefault(track.minute, set()).add(asset)
 
     def _write_depth(self, asset: str, track: Track) -> None:
         if not track.depth_written and track.minute is not None:
@@ -321,6 +336,8 @@ class Processor:
             for asset, track in self.tracks.items():
                 if track.minute is not None and track.minute < minute:
                     self._write_depth(asset, track)
+            for done in sorted(m for m in self.active_by_minute if m < minute):
+                self.active_counts.append(len(self.active_by_minute.pop(done)))
             self.swept_minute = minute
         if self.swept_quarter is not None and quarter > self.swept_quarter:
             for asset, track in self.tracks.items():
@@ -357,10 +374,12 @@ class Processor:
             "top_of_book_changes_per_second": {k: round(v / seconds, 1) for k, v in self.top_changes.items()}
             if seconds > 0
             else {},
-            "tokens_changed_per_minute": _spread([len(v) for v in self.active_by_minute.values()]),
+            "tokens_changed_per_minute": _spread(
+                [*self.active_counts, *(len(v) for _, v in sorted(self.active_by_minute.items()))]
+            ),
             "derived_events": dict(sorted(self.emitted.items())),
-            "new_markets_unique": len(self.new_markets),
-            "resolved_markets_unique": len(self.resolved_markets),
+            "new_markets_unique": self.counts["new_markets_unique"],
+            "resolved_markets_unique": self.counts["resolved_markets_unique"],
         }
 
 
@@ -370,6 +389,16 @@ def _spread(values: list[int]) -> dict[str, float] | None:
     if not inner:
         return None
     return {"minutes": len(inner), "mean": round(sum(inner) / len(inner), 1), "max": max(inner)}
+
+
+def _first_time(recent: dict[str, None], key: str) -> bool:
+    """True the first time ``key`` is seen among the newest ``RECENT_MARKETS`` keys."""
+    if key in recent:
+        return False
+    recent[key] = None
+    if len(recent) > RECENT_MARKETS:
+        del recent[next(iter(recent))]
+    return True
 
 
 def _epoch(value: Any) -> str:

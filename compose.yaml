@@ -1,9 +1,10 @@
-# The platform on one host: Redpanda and capture (M1). The same file runs in CI and
-# on the VM. Secrets come from .env (see .env.example), never from this file.
+# The platform on one host: Redpanda, capture, the normalizer, ClickHouse and the sink.
+# The same file runs in CI and on the VM. Secrets come from .env (see .env.example),
+# never from this file. Every port is bound to the host's loopback only.
 #
 #   docker compose up -d --wait            # start, and wait until healthy
-#   docker compose logs -f capture
-#   curl -s localhost:9108/metrics | grep pmrt_capture
+#   docker compose logs -f capture normalizer sink
+#   curl -s localhost:9108/metrics | grep pmrt_    # capture; 9109 normalizer, 9110 sink
 name: pmrt
 
 services:
@@ -40,9 +41,11 @@ services:
     restart: unless-stopped
 
   capture:
+    image: pmrt-app:local
     build:
       context: .
-      dockerfile: docker/capture.Dockerfile
+      dockerfile: docker/pmrt.Dockerfile
+    command: ["pmrt.capture"]
     depends_on:
       redpanda:
         condition: service_healthy
@@ -59,5 +62,69 @@ services:
     stop_grace_period: 90s # time to flush what's in flight
     restart: unless-stopped
 
+  normalizer:
+    image: pmrt-app:local
+    build:
+      context: .
+      dockerfile: docker/pmrt.Dockerfile
+    command: ["pmrt.normalize"]
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:?set it in .env}
+      KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:?set it in .env}
+      METRICS_PORT: "9109"
+    ports:
+      - "127.0.0.1:9109:9109"
+    stop_grace_period: 90s
+    restart: unless-stopped
+
+  sink:
+    image: pmrt-app:local
+    build:
+      context: .
+      dockerfile: docker/pmrt.Dockerfile
+    command: ["pmrt.sink"]
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:?set it in .env}
+      KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:?set it in .env}
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-pmrt}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set it in .env}
+      METRICS_PORT: "9110"
+    ports:
+      - "127.0.0.1:9110:9110"
+    stop_grace_period: 60s
+    restart: unless-stopped
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8
+    environment:
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-pmrt}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set it in .env}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "0"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./docker/clickhouse/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
+    ports:
+      - "127.0.0.1:8123:8123" # HTTP, host only
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"]
+      interval: 2s
+      timeout: 2s
+      retries: 90
+    restart: unless-stopped
+
 volumes:
   redpanda-data:
+  clickhouse-data:
