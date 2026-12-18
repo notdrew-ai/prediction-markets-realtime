@@ -1,0 +1,694 @@
+{
+  "meta": {
+    "tool": "pmrt.measure",
+    "started_utc": "2026-12-18T20:52:31+00:00",
+    "ended_utc": "2026-12-18T21:24:32+00:00",
+    "capture_minutes_after_all_open": 30.0,
+    "warmup_seconds_excluded": 120.0,
+    "python": "3.12.3",
+    "websockets": "17.4",
+    "args": {
+      "minutes": 30.0,
+      "shard_size": 494,
+      "shard_by": "market",
+      "volume_min": 1000.0,
+      "max_markets": null,
+      "probe_sizes": [
+        2000,
+        5000
+      ],
+      "probe_seconds": 90.0,
+      "warmup_s": 120.0,
+      "open_interval_s": 0.5,
+      "ws_url": "wss://ws-subscriptions-clob.polymarket.com/ws/market",
+      "proxy": null,
+      "compression": "none"
+    },
+    "clock_offset_ms_server_minus_local": {
+      "before": 3.6,
+      "after": 12.1
+    },
+    "note": "Aggregates only; no raw messages were stored. Latency = local receive time minus the event's own timestamp (includes clock offset; see clock_offset).",
+    "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50386014868"
+  },
+  "universe": {
+    "volume_min_usd": 1000.0,
+    "markets_listed": 16102,
+    "markets_used": 16102,
+    "markets_without_order_book_or_tokens": 0,
+    "tokens": 32204,
+    "gamma_pages": 162,
+    "gamma_seconds": 88.8
+  },
+  "connections": {
+    "connections": 66,
+    "assets_per_connection": {
+      "min": 486,
+      "max": 488,
+      "mean": 487.939,
+      "p50": 488
+    },
+    "never_connected": 0,
+    "reconnects": 0,
+    "server_closes": {},
+    "handshake_failures": {},
+    "errors": {},
+    "handshake_ms": {
+      "min": 395.1,
+      "max": 551.8,
+      "mean": 412.953,
+      "p50": 409.2,
+      "p95": 425.1
+    },
+    "first_message_after_subscribe_ms": {
+      "min": 657.0,
+      "max": 830.0,
+      "mean": 750.795,
+      "p50": 747.2,
+      "p95": 787.0
+    },
+    "snapshot_coverage": {
+      "min": 1.0,
+      "max": 1.0,
+      "mean": 1.0,
+      "p5": 1.0,
+      "p50": 1.0
+    },
+    "seconds_to_last_snapshot": {
+      "min": 0.729,
+      "max": 59.947,
+      "mean": 40.254,
+      "p50": 50.17,
+      "p95": 59.496
+    },
+    "burst_first_minute": {
+      "frames": 806677,
+      "bytes": 538705373,
+      "max_frame_bytes": 934816
+    },
+    "negotiated_extensions": {
+      "(none)": 66
+    },
+    "pings_sent": 11958,
+    "pongs": 11958
+  },
+  "probes": [
+    {
+      "assets_requested": 2000,
+      "assets_with_book_snapshot": 28,
+      "snapshot_coverage": 0.014,
+      "seconds_to_last_snapshot": 54.92,
+      "frames": 66294,
+      "bytes": 42915523,
+      "max_frame_bytes": 8466,
+      "closed_by_server": {},
+      "handshake_failures": {},
+      "errors": {}
+    },
+    {
+      "assets_requested": 5000,
+      "assets_with_book_snapshot": 68,
+      "snapshot_coverage": 0.0136,
+      "seconds_to_last_snapshot": 59.83,
+      "frames": 176195,
+      "bytes": 112356411,
+      "max_frame_bytes": 21219,
+      "closed_by_server": {},
+      "handshake_failures": {},
+      "errors": {}
+    }
+  ],
+  "steady_state": {
+    "window_seconds": 1679,
+    "frames_per_s": {
+      "min": 7711,
+      "max": 17968,
+      "mean": 11040.275,
+      "p50": 10827,
+      "p95": 13706,
+      "p99": 15327
+    },
+    "events_per_s": {
+      "min": 7711,
+      "max": 17968,
+      "mean": 11040.275,
+      "p50": 10827,
+      "p95": 13706,
+      "p99": 15327
+    },
+    "bytes_per_s": {
+      "min": 4473127,
+      "max": 11076453,
+      "mean": 6571725.927,
+      "p50": 6411855,
+      "p95": 8299454,
+      "p99": 9281102
+    },
+    "frames": 18536621,
+    "events": 18536621,
+    "bytes": 11033927832
+  },
+  "events_by_type": {
+    "price_change": {
+      "events": 16446248,
+      "share": 0.806,
+      "approx_bytes": 10864531760
+    },
+    "best_bid_ask": {
+      "events": 3854699,
+      "share": 0.1889,
+      "approx_bytes": 1097094752
+    },
+    "book": {
+      "events": 52808,
+      "share": 0.0026,
+      "approx_bytes": 110893031
+    },
+    "new_market": {
+      "events": 32472,
+      "share": 0.0016,
+      "approx_bytes": 109006974
+    },
+    "last_trade_price": {
+      "events": 18321,
+      "share": 0.0009,
+      "approx_bytes": 5861192
+    },
+    "tick_size_change": {
+      "events": 170,
+      "share": 0.0,
+      "approx_bytes": 47636
+    },
+    "market_resolved": {
+      "events": 65,
+      "share": 0.0,
+      "approx_bytes": 35974
+    }
+  },
+  "frames": {
+    "total": 20372645,
+    "list_frames": 66,
+    "events_per_list_frame": {
+      "min": 486,
+      "max": 488,
+      "mean": 487.939,
+      "p50": 488,
+      "p95": 488,
+      "p99": 488
+    },
+    "bytes": {
+      "min": 273,
+      "max": 8403,
+      "mean": 594.865,
+      "p50": 632,
+      "p95": 645,
+      "p99": 1127
+    },
+    "max_bytes": 934816,
+    "pongs": 11958,
+    "non_json": 0,
+    "non_json_examples": []
+  },
+  "snapshots": {
+    "book_snapshots_in_first_minute": 33072,
+    "book_levels": {
+      "min": 0,
+      "max": 334,
+      "mean": 55.545,
+      "p50": 50,
+      "p95": 115,
+      "p99": 159
+    }
+  },
+  "price_change": {
+    "changes_per_event": {
+      "min": 2,
+      "max": 36,
+      "mean": 2.116,
+      "p50": 2,
+      "p95": 2,
+      "p99": 4
+    }
+  },
+  "latency_ms": {
+    "best_bid_ask": {
+      "min": 48.224,
+      "max": 4283.755,
+      "mean": 60.866,
+      "p50": 50.881,
+      "p95": 90.464,
+      "p99": 215.281
+    },
+    "book": {
+      "min": 48.662,
+      "max": 4235.221,
+      "mean": 77.592,
+      "p50": 51.623,
+      "p95": 150.176,
+      "p99": 604.378
+    },
+    "last_trade_price": {
+      "min": 48.292,
+      "max": 4228.692,
+      "mean": 80.909,
+      "p50": 51.196,
+      "p95": 159.238,
+      "p99": 666.312
+    },
+    "price_change": {
+      "min": 48.294,
+      "max": 4242.379,
+      "mean": 70.328,
+      "p50": 50.913,
+      "p95": 116.118,
+      "p99": 428.765
+    },
+    "tick_size_change": {
+      "min": 48.845,
+      "max": 82.949,
+      "mean": 51.787,
+      "p50": 50.751,
+      "p95": 54.704,
+      "p99": 82.933
+    }
+  },
+  "price_change_latency_ms_by_window": {
+    "0-5 min": {
+      "min": 48.506,
+      "max": 2945.184,
+      "mean": 78.36,
+      "p50": 51.019,
+      "p99": 747.475
+    },
+    "5-10 min": {
+      "min": 48.427,
+      "max": 1166.44,
+      "mean": 63.158,
+      "p50": 51.027,
+      "p99": 292.966
+    },
+    "10-15 min": {
+      "min": 48.304,
+      "max": 2509.455,
+      "mean": 66.154,
+      "p50": 50.839,
+      "p99": 334.596
+    },
+    "15-20 min": {
+      "min": 48.314,
+      "max": 1051.199,
+      "mean": 59.021,
+      "p50": 50.892,
+      "p99": 192.108
+    },
+    "20-25 min": {
+      "min": 48.308,
+      "max": 958.5,
+      "mean": 56.81,
+      "p50": 50.86,
+      "p99": 172.613
+    },
+    "25-30 min": {
+      "min": 48.319,
+      "max": 1399.842,
+      "mean": 59.367,
+      "p50": 50.862,
+      "p99": 206.667
+    }
+  },
+  "events_without_timestamp": 0,
+  "unknown_event_types": {},
+  "market_lifecycle": {
+    "new_market_events": 32472,
+    "new_market_unique": 492,
+    "market_resolved_events": 65,
+    "market_resolved_unique": 65
+  },
+  "sequence_numbers": {
+    "per_token": {
+      "keys": 32204,
+      "counts": {
+        "snapshot_first": 32204,
+        "repeat": 414,
+        "backwards": 906,
+        "in_order": 34748230,
+        "snapshot_same_seq": 20604
+      },
+      "missing_seq_numbers": 0,
+      "in_order_share": 0.999962,
+      "value_shapes": {
+        "epoch": {
+          "str:uuid:36": 200000
+        },
+        "seq": {
+          "int": 200000
+        }
+      }
+    },
+    "per_market": {
+      "keys": 14926,
+      "counts": {
+        "first_seen": 14926,
+        "in_order": 15819670,
+        "gap": 611652
+      },
+      "missing_seq_numbers": 925141,
+      "in_order_share": 0.962775,
+      "value_shapes": {
+        "epoch": {
+          "str:uuid:36": 200000
+        },
+        "seq": {
+          "int": 200000
+        }
+      }
+    },
+    "per_connection_and_token": {
+      "keys": 32204,
+      "counts": {
+        "snapshot_first": 32204,
+        "repeat": 414,
+        "backwards": 906,
+        "in_order": 34748230,
+        "snapshot_same_seq": 20604
+      },
+      "missing_seq_numbers": 0,
+      "in_order_share": 0.999962,
+      "value_shapes": {
+        "epoch": {
+          "str:uuid:36": 200000
+        },
+        "seq": {
+          "int": 200000
+        }
+      }
+    }
+  },
+  "events_per_minute": [
+    797401,
+    806820,
+    760945,
+    751755,
+    765669,
+    743425,
+    719997,
+    689453,
+    664775,
+    732417,
+    654857,
+    692969,
+    691611,
+    625673,
+    667602,
+    689587,
+    667772,
+    596226,
+    622989,
+    595486,
+    588950,
+    571926,
+    612001,
+    645809,
+    654507,
+    639309,
+    621822,
+    659365,
+    621095,
+    598934
+  ],
+  "network": {
+    "rx_bytes_while_capturing": 26779856768,
+    "rx_bytes_per_s": 14877695,
+    "payload_bytes_same_window": 12000427297,
+    "wire_to_payload_ratio": 2.2316,
+    "note": "Interface bytes include TLS and TCP overhead and anything else the host received."
+  },
+  "activity": {
+    "asset_updates": 38642476,
+    "by_market_volume_tier": [
+      {
+        "tier": ">= $1M",
+        "tokens": 966,
+        "share_of_tokens": 0.03,
+        "share_of_updates": 0.0236
+      },
+      {
+        "tier": "$100k-1M",
+        "tokens": 2306,
+        "share_of_tokens": 0.0716,
+        "share_of_updates": 0.0953
+      },
+      {
+        "tier": "$10k-100k",
+        "tokens": 8192,
+        "share_of_tokens": 0.2544,
+        "share_of_updates": 0.332
+      },
+      {
+        "tier": "$1k-10k",
+        "tokens": 20740,
+        "share_of_tokens": 0.644,
+        "share_of_updates": 0.5491
+      }
+    ],
+    "assets_subscribed": 32204,
+    "assets_with_activity": 29852,
+    "share_from_top_1pct_assets": 0.4144,
+    "share_from_top_100_assets": 0.2406,
+    "top_assets": [
+      {
+        "market_slug": "will-luigi-mangione-be-sentenced-to-life-in-federal-prison",
+        "share": 0.0062
+      },
+      {
+        "market_slug": "will-luigi-mangione-be-sentenced-to-life-in-federal-prison",
+        "share": 0.0062
+      },
+      {
+        "market_slug": "cs2-wbta-saw2-2026-12-18",
+        "share": 0.0057
+      },
+      {
+        "market_slug": "cs2-wbta-saw2-2026-12-18",
+        "share": 0.0057
+      },
+      {
+        "market_slug": "cs2-all-eye-2026-12-18",
+        "share": 0.0052
+      },
+      {
+        "market_slug": "cs2-all-eye-2026-12-18",
+        "share": 0.0052
+      },
+      {
+        "market_slug": "eth-updown-15m-1797626700",
+        "share": 0.005
+      },
+      {
+        "market_slug": "eth-updown-15m-1797626700",
+        "share": 0.005
+      },
+      {
+        "market_slug": "btc-updown-15m-1797626700",
+        "share": 0.0045
+      },
+      {
+        "market_slug": "btc-updown-15m-1797626700",
+        "share": 0.0045
+      }
+    ],
+    "by_category_top15": [
+      {
+        "category": "bun",
+        "share": 0.0577
+      },
+      {
+        "category": "cs2",
+        "share": 0.0533
+      },
+      {
+        "category": "what",
+        "share": 0.0485
+      },
+      {
+        "category": "highest",
+        "share": 0.0458
+      },
+      {
+        "category": "next",
+        "share": 0.0439
+      },
+      {
+        "category": "will",
+        "share": 0.0422
+      },
+      {
+        "category": "cfb",
+        "share": 0.0331
+      },
+      {
+        "category": "which",
+        "share": 0.029
+      },
+      {
+        "category": "sea",
+        "share": 0.0266
+      },
+      {
+        "category": "itsb",
+        "share": 0.0232
+      },
+      {
+        "category": "who",
+        "share": 0.0231
+      },
+      {
+        "category": "ethereum",
+        "share": 0.0214
+      },
+      {
+        "category": "luigi",
+        "share": 0.0193
+      },
+      {
+        "category": "oscars",
+        "share": 0.0191
+      },
+      {
+        "category": "bitcoin",
+        "share": 0.0158
+      }
+    ]
+  },
+  "compression": {
+    "sample_frames": 56151,
+    "sample_bytes": 33611083,
+    "zlib6_bytes": 5988073,
+    "zlib6_ratio": 0.1782
+  },
+  "projections": {
+    "events_per_day_at_mean": 953879760,
+    "raw_json_gb_per_day_at_mean": 567.797,
+    "raw_json_gb_per_day_at_p99_second": 801.887,
+    "zlib6_gb_per_day_at_mean": 101.181
+  },
+  "fields_by_type": {
+    "best_bid_ask": [
+      "asset_id",
+      "best_ask",
+      "best_bid",
+      "event_type",
+      "market",
+      "spread",
+      "timestamp"
+    ],
+    "book": [
+      "asks",
+      "asset_id",
+      "bids",
+      "epoch",
+      "event_type",
+      "hash",
+      "last_trade_price",
+      "market",
+      "seq",
+      "tick_size",
+      "timestamp",
+      "version"
+    ],
+    "last_trade_price": [
+      "asset_id",
+      "event_type",
+      "fee_rate_bps",
+      "market",
+      "price",
+      "side",
+      "size",
+      "timestamp",
+      "transaction_hash"
+    ],
+    "market_resolved": [
+      "assets_ids",
+      "event_message",
+      "event_type",
+      "id",
+      "market",
+      "tags",
+      "timestamp",
+      "winning_asset_id",
+      "winning_outcome"
+    ],
+    "new_market": [
+      "active",
+      "assets_ids",
+      "clob_token_ids",
+      "condition_id",
+      "description",
+      "event_message",
+      "event_type",
+      "fee_schedule",
+      "fees_enabled",
+      "game_start_time",
+      "group_item_title",
+      "id",
+      "line",
+      "market",
+      "order_price_min_tick_size",
+      "outcomes",
+      "question",
+      "slug",
+      "sports_market_type",
+      "tags",
+      "taker_base_fee",
+      "timestamp"
+    ],
+    "price_change": [
+      "event_type",
+      "market",
+      "price_changes",
+      "timestamp"
+    ],
+    "tick_size_change": [
+      "asset_id",
+      "event_type",
+      "market",
+      "new_tick_size",
+      "old_tick_size",
+      "timestamp"
+    ]
+  },
+  "nested_fields": {
+    "book.asks[]": [
+      "price",
+      "size"
+    ],
+    "book.bids[]": [
+      "price",
+      "size"
+    ],
+    "new_market.event_message": [
+      "description",
+      "id",
+      "slug",
+      "ticker",
+      "title"
+    ],
+    "price_change.price_changes[]": [
+      "asset_id",
+      "best_ask",
+      "best_bid",
+      "epoch",
+      "hash",
+      "price",
+      "seq",
+      "side",
+      "size"
+    ]
+  },
+  "resources": {
+    "cpu_seconds": 785.6,
+    "cpu_share_of_one_core": 0.409,
+    "cpu_share_of_one_core_while_capturing": 0.43,
+    "max_rss_mb": 487.1
+  }
+}

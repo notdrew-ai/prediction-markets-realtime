@@ -32,6 +32,7 @@ import json
 import logging
 import math
 import random
+import re
 import resource
 import socket
 import struct
@@ -308,6 +309,36 @@ def assign_shards(tokens: Sequence[str], shard_size: int) -> list[list[str]]:
     return shards
 
 
+def assign_shards_by_market(
+    tokens: Sequence[str], token_market: dict[str, str], shard_size: int
+) -> list[list[str]]:
+    """Like assign_shards, but every token of a market goes on the same connection.
+
+    A price_change carries the changes for all of a market's tokens and is sent to
+    every connection subscribed to any of them. Split across connections, each
+    update arrives more than once; grouped, it arrives once.
+    """
+    if shard_size < 1:
+        raise ValueError("shard_size must be >= 1")
+    markets: dict[str, list[str]] = {}
+    for token in tokens:  # keeps the busiest-first order of markets
+        markets.setdefault(token_market.get(token, token), []).append(token)
+    groups = list(markets.values())
+    if not groups:
+        return []
+    widest = max(len(group) for group in groups)
+    if widest > shard_size:
+        raise ValueError(f"a market has {widest} tokens, more than shard_size {shard_size}")
+    count = math.ceil(len(tokens) / shard_size)
+    while True:
+        shards: list[list[str]] = [[] for _ in range(count)]
+        for index, group in enumerate(groups):
+            shards[index % count].extend(group)
+        if all(len(shard) <= shard_size for shard in shards):
+            return shards
+        count += 1
+
+
 # --------------------------------------------------------------------------------------
 # Per-connection state and the aggregate statistics
 # --------------------------------------------------------------------------------------
@@ -344,10 +375,50 @@ class ConnState:
 
 
 def as_int(value: Any) -> int | None:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
+    """An integer from an int, an integral float, or a decimal or 0x-hex string; else None."""
+    if isinstance(value, bool):
         return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if value.is_integer() else None
+    if isinstance(value, str):
+        text = value.strip()
+        try:
+            return int(text, 16) if text[:2].lower() == "0x" else int(text)
+        except ValueError:
+            return None
+    return None
+
+
+_HEX = re.compile(r"[0-9a-fA-F]+")
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+_DECIMAL = re.compile(r"-?\d+\.\d+")
+
+
+def value_shape(value: Any) -> str:
+    """A value's type and form without the value itself, e.g. ``str:digits:13``."""
+    if value is None:
+        return "none"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (int, float)):
+        return type(value).__name__
+    if isinstance(value, str):
+        if value.isdigit():
+            form = "digits"
+        elif value[:2].lower() == "0x" and _HEX.fullmatch(value[2:]):
+            form = "0xhex"
+        elif _HEX.fullmatch(value):
+            form = "hex"
+        elif _UUID.fullmatch(value):
+            form = "uuid"
+        elif _DECIMAL.fullmatch(value):
+            form = "decimal"
+        else:
+            form = "other"
+        return f"str:{form}:{len(value)}"
+    return type(value).__name__
 
 
 class SeqTracker:
@@ -358,16 +429,33 @@ class SeqTracker:
     the source becomes detectable; this measures whether they are.
     """
 
+    # Values profiled per field (types and forms only), enough to see what they look like.
+    SHAPE_SAMPLE = 200_000
+
     def __init__(self) -> None:
-        self.last: dict[str, tuple[int, int]] = {}
+        self.last: dict[str, tuple[str, int]] = {}
         self.counts: Counter[str] = Counter()
         self.missing = 0
+        self.shapes: dict[str, Counter[str]] = {"epoch": Counter(), "seq": Counter()}
+        self.profiled = 0
+
+    def _parse(self, epoch: Any, seq: Any) -> tuple[str, int] | None:
+        """``epoch`` as a label (it's only compared for equality) and ``seq`` as an int."""
+        if self.profiled < self.SHAPE_SAMPLE:
+            self.profiled += 1
+            self.shapes["epoch"][value_shape(epoch)] += 1
+            self.shapes["seq"][value_shape(seq)] += 1
+        q = as_int(seq)
+        if q is None:
+            self.counts["unparsable_seq"] += 1
+            return None
+        return ("" if epoch is None else str(epoch)), q
 
     def snapshot(self, key: str, epoch: Any, seq: Any) -> None:
-        e, q = as_int(epoch), as_int(seq)
-        if e is None or q is None:
-            self.counts["unparsable"] += 1
+        parsed = self._parse(epoch, seq)
+        if parsed is None:
             return
+        e, q = parsed
         previous = self.last.get(key)
         if previous is None:
             self.counts["snapshot_first"] += 1
@@ -382,10 +470,10 @@ class SeqTracker:
         self.last[key] = (e, q)
 
     def update(self, key: str, epoch: Any, seq: Any) -> None:
-        e, q = as_int(epoch), as_int(seq)
-        if e is None or q is None:
-            self.counts["unparsable"] += 1
+        parsed = self._parse(epoch, seq)
+        if parsed is None:
             return
+        e, q = parsed
         previous = self.last.get(key)
         if previous is None:
             self.counts["first_seen"] += 1
@@ -410,6 +498,7 @@ class SeqTracker:
             "counts": dict(self.counts),
             "missing_seq_numbers": self.missing,
             "in_order_share": round(self.counts["in_order"] / checked, 6) if checked else None,
+            "value_shapes": {name: dict(shapes.most_common(10)) for name, shapes in self.shapes.items()},
         }
 
 
@@ -453,6 +542,9 @@ class Stats:
         self.resolved_market_ids: set[str] = set()
         self.seq_by_asset = SeqTracker()
         self.seq_by_market = SeqTracker()
+        # The same per-token check on each connection's own stream: with a market split
+        # across connections, the cross-connection view counts the copies as repeats.
+        self.seq_by_conn_asset = SeqTracker()
 
     # -- recording -----------------------------------------------------------------
 
@@ -545,7 +637,11 @@ class Stats:
             levels = len(event.get("bids") or []) + len(event.get("asks") or [])
             self.book_levels.add(levels)
             if "seq" in event:
-                self.seq_by_asset.snapshot(str(event.get("asset_id")), event.get("epoch"), event.get("seq"))
+                asset = str(event.get("asset_id"))
+                self.seq_by_asset.snapshot(asset, event.get("epoch"), event.get("seq"))
+                self.seq_by_conn_asset.snapshot(
+                    f"{conn.conn_id}|{asset}", event.get("epoch"), event.get("seq")
+                )
             if in_burst:
                 conn.snapshot_assets.add(str(event.get("asset_id")))
                 conn.last_snapshot_at = now
@@ -562,6 +658,9 @@ class Stats:
                     self.asset_events[asset] += 1
                     if "seq" in change:
                         self.seq_by_asset.update(asset, change.get("epoch"), change.get("seq"))
+                        self.seq_by_conn_asset.update(
+                            f"{conn.conn_id}|{asset}", change.get("epoch"), change.get("seq")
+                        )
             if changes and isinstance(changes[0], dict) and "seq" in changes[0]:
                 # Same check per market: does seq count events for the whole market instead?
                 self.seq_by_market.update(
@@ -973,6 +1072,7 @@ def build_summary(
         "sequence_numbers": {
             "per_token": stats.seq_by_asset.summary(),
             "per_market": stats.seq_by_market.summary(),
+            "per_connection_and_token": stats.seq_by_conn_asset.summary(),
         },
         "events_per_minute": [minute_series[m] for m in range(max(minute_series, default=-1) + 1)],
         "network": network,
@@ -1024,7 +1124,10 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
         universe.pages,
         universe.seconds,
     )
-    shards = assign_shards(universe.tokens, args.shard_size)
+    if args.shard_by == "market":
+        shards = assign_shards_by_market(universe.tokens, universe.token_market, args.shard_size)
+    else:
+        shards = assign_shards(universe.tokens, args.shard_size)
     conns = [ConnState(conn_id=i, kind="main", assets=shard) for i, shard in enumerate(shards)]
     stats = Stats()
     stop = asyncio.Event()
@@ -1091,6 +1194,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--minutes", type=float, default=30.0, help="capture time after all connections open")
     parser.add_argument("--shard-size", type=int, default=500, help="asset ids per connection")
+    parser.add_argument(
+        "--shard-by",
+        choices=("token", "market"),
+        default="token",
+        help="deal tokens out one by one, or keep each market's tokens on one connection",
+    )
     parser.add_argument("--volume-min", type=float, default=1000.0, help="lifetime volume cutoff (USD)")
     parser.add_argument("--max-markets", type=int, default=None, help="cap for test runs")
     parser.add_argument(
