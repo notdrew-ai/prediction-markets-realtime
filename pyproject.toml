@@ -6,14 +6,19 @@ readme = "README.md"
 authors = [{ name = "Andrew Asmar" }]
 requires-python = ">=3.12,<3.14"
 dependencies = [
+    "confluent-kafka>=2.16,<3",
     "orjson>=3.13,<4",
+    "prometheus-client>=0.27,<1",
+    "uvloop>=0.21,<1 ; sys_platform != 'win32'",
     "websockets>=17.4,<18",
 ]
 
 [dependency-groups]
 dev = [
+    "jsonschema>=4.25,<5",
     "pre-commit>=4",
     "pytest>=9",
+    "pyyaml>=6",
     "ruff>=0.17",
 ]
 
@@ -35,7 +40,7 @@ src = ["src", "tests"]
 select = ["E", "F", "I", "B", "UP", "SIM", "N", "S", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"] # plain asserts are how pytest works
+"tests/**" = ["S101", "S310"] # plain asserts are how pytest works; tests open local URLs
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

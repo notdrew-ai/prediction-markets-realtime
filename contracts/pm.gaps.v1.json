@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/notdrew-ai/prediction-markets-realtime/contracts/pm.gaps.v1.json",
+  "title": "pm.gaps.v1",
+  "description": "A gap: updates missed at the source (seq jump) or a capture connection's downtime (session).",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "market",
+        "asset_id",
+        "epoch",
+        "first_missing_seq",
+        "last_missing_seq",
+        "missing",
+        "ts"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "kind": {
+          "const": "seq"
+        },
+        "market": {
+          "type": "string",
+          "minLength": 1
+        },
+        "asset_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "epoch": {
+          "type": "string"
+        },
+        "first_missing_seq": {
+          "type": "integer"
+        },
+        "last_missing_seq": {
+          "type": "integer"
+        },
+        "missing": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "market",
+        "conn",
+        "from_ns",
+        "to_ns",
+        "seconds",
+        "reason"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "kind": {
+          "const": "session"
+        },
+        "market": {
+          "type": "null"
+        },
+        "conn": {
+          "type": "string",
+          "minLength": 1
+        },
+        "from_ns": {
+          "type": "integer"
+        },
+        "to_ns": {
+          "type": "integer"
+        },
+        "seconds": {
+          "type": "number"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  ]
+}

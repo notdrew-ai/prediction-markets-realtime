@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/notdrew-ai/prediction-markets-realtime/contracts/pm.books_15m.v1.json",
+  "title": "pm.books_15m.v1",
+  "description": "A token's book at a quarter-hour boundary: up to 50 levels a side, best first, as [price, size].",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "market",
+    "asset_id",
+    "at",
+    "epoch",
+    "seq",
+    "bids",
+    "asks",
+    "bid_levels",
+    "ask_levels"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "market": {
+      "type": "string",
+      "minLength": 1
+    },
+    "asset_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "at": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "epoch": {
+      "type": "string"
+    },
+    "seq": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "bids": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "array",
+        "prefixItems": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "number"
+          }
+        ],
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
+    "asks": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "array",
+        "prefixItems": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "number"
+          }
+        ],
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
+    "bid_levels": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "ask_levels": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

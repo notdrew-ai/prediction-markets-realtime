@@ -1,0 +1,161 @@
+name: Chaos test
+
+# Runs the whole platform from compose on the live market channel, breaks each part in
+# turn (kill -9 the normalizer, the sink and capture; ClickHouse down for 3 minutes;
+# capture's network cut for 60 s; Redpanda restarted), drains, then checks that nothing
+# was lost inside the platform or stored twice, and that the failures raised the alerts
+# they should (and none that mean lost data). Aggregates only leave the runner.
+# Runs on pull requests that change the test itself; otherwise by hand.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/chaos.yml
+      - scripts/chaos.sh
+      - docker/chaos.compose.yaml
+      - src/pmrt/monitoring.py
+  workflow_dispatch:
+    inputs:
+      step_seconds:
+        description: Seconds between failures (30 to 600)
+        default: "120"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chaos-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  chaos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      STEP_S: ${{ inputs.step_seconds || '120' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Check inputs
+        run: |
+          [[ "$STEP_S" =~ ^[0-9]+$ ]] && ((STEP_S >= 30 && STEP_S <= 600)) \
+            || { echo "::error::step_seconds must be a whole number from 30 to 600"; exit 1; }
+
+      - name: Install pinned dependencies
+        run: uv sync --frozen
+
+      - name: Throwaway passwords, and the services' image
+        run: |
+          umask 077
+          {
+            echo "KAFKA_SASL_USERNAME=pmrt"
+            echo "KAFKA_SASL_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_USER=pmrt"
+            echo "CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)"
+          } > .env
+          docker compose build capture
+
+      - name: Run, break each part in turn, drain
+        run: scripts/chaos.sh
+
+      - name: Check the raw topic (nothing lost or repeated inside a session)
+        if: ${{ !cancelled() }}
+        run: |
+          set -a; source ./.env; set +a
+          uv run python -m pmrt.verify_raw --brokers 127.0.0.1:19092 \
+            --capture-summary out/capture.json --out out/verify.json > /dev/null
+
+      - name: Check ClickHouse holds exactly the rows the raw topic implies
+        if: ${{ !cancelled() }}
+        run: |
+          set -a; source ./.env; set +a
+          uv run python -m pmrt.verify_store --brokers 127.0.0.1:19092 --out out/store.json > /dev/null
+
+      - name: Check nothing went to the dead-letter topic
+        if: ${{ !cancelled() }}
+        run: |
+          set -a; source ./.env; set +a
+          uv run python -c 'from pmrt.sink.report import topic_messages; import json, sys
+          n = topic_messages("127.0.0.1:19092", ["pm.dlq.v1"])["pm.dlq.v1"]
+          print(json.dumps({"dead_letters": n})); sys.exit(1 if n else 0)' | tee out/dlq.json
+
+      - name: Check the monitoring (targets, metrics, recording rules; then the alerts fired)
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          echo "== while running"; jq -c . out/monitoring-metrics.json || status=1
+          jq -e .ok out/monitoring-metrics.json > /dev/null || status=1
+          uv run python -m pmrt.monitoring alerts --start "$(jq .start out/chaos-times.json)" \
+            --end "$(jq .end out/chaos-times.json)" --alert-log out/alerts.jsonl \
+            --out out/monitoring-alerts.json > /dev/null || status=1
+          echo "== alerts"; jq -c . out/monitoring-alerts.json || true
+          exit "$status"
+
+      - name: Size the storage (every table merged first)
+        if: always()
+        run: |
+          set -a; source ./.env; set +a
+          uv run python -m pmrt.sink.report --brokers 127.0.0.1:19092 --out out/pipeline.json --optimize > /dev/null
+
+      - name: Gaps the platform recorded
+        if: always()
+        run: |
+          set -a; source ./.env; set +a
+          curl -fsS -u "$CLICKHOUSE_USER:$CLICKHOUSE_PASSWORD" http://127.0.0.1:8123/ --data-binary \
+            "SELECT kind, ifNull(reason, '') AS reason, count() AS gaps, round(sum(seconds), 1) AS seconds,
+                    sum(missing) AS missing_updates
+             FROM pm.gaps FINAL GROUP BY kind, reason ORDER BY kind, reason FORMAT JSONEachRow" > out/gaps.json || true
+
+      - name: Summary
+        if: always()
+        run: |
+          cat out/chaos-events.txt 2>/dev/null || true
+          for f in out/verify.json out/store.json out/dlq.json out/pipeline.json out/monitoring-metrics.json out/monitoring-alerts.json; do
+            echo "== $f"; jq -c . "$f" 2>/dev/null || true
+          done
+          echo "== out/gaps.json"; cat out/gaps.json 2>/dev/null || true
+          {
+            echo '## Chaos test'
+            echo '```'
+            cat out/chaos-events.txt 2>/dev/null || true
+            echo '```'
+            echo '```json'
+            jq '{records, sessions, missing_inside_sessions, repeated, sessions_not_starting_at_1, against_capture}' out/verify.json 2>/dev/null || echo '{}'
+            jq '{ok, raw_records_replayed, replay_seconds, tables}' out/store.json 2>/dev/null || echo '{}'
+            jq '{ok, fired, required_missing, forbidden_fired, delivery}' out/monitoring-alerts.json 2>/dev/null || echo '{}'
+            echo '```'
+            echo '```'
+            cat out/gaps.json 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the summaries
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chaos-${{ github.run_id }}
+          path: |
+            out/chaos-events.txt
+            out/verify.json
+            out/store.json
+            out/dlq.json
+            out/pipeline.json
+            out/gaps.json
+            out/monitoring-metrics.json
+            out/monitoring-alerts.json
+            out/alerts.jsonl
+          retention-days: 30
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --profile monitoring logs --no-color --tail 80

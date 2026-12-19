@@ -1,0 +1,275 @@
+"""Checks that the monitoring itself works, against a live Prometheus (the chaos test).
+
+    python -m pmrt.monitoring metrics --out out/monitoring-metrics.json
+    python -m pmrt.monitoring alerts --start 1766100000 --end 1766102400 \\
+        --alert-log out/alerts.jsonl --out out/monitoring-alerts.json
+
+``metrics`` (while everything runs): every target answers, every metric the rules and
+dashboards use exists, and every recording rule produces series. A metric renamed by a
+ClickHouse or Redpanda upgrade would otherwise leave an alert silently empty.
+
+``alerts`` (after the run): the alerts the chaos test's failures should cause fired, the
+ones that would mean lost or bad data didn't, and the ClickHouse outage reached the alert
+log both firing and resolved. Every alert in the rules must be in exactly one of
+REQUIRED, ALLOWED and FORBIDDEN, so a new alert can't skip this test.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+RULES = Path("docker/monitoring/prometheus/rules/pmrt.yml")
+DASHBOARDS = Path("docker/monitoring/grafana/dashboards")
+
+# What the chaos test's failures must cause: ClickHouse down for 3 minutes (the target is
+# down, inserts fail), the network cut and the capture kill (gaps on many connections at
+# once). Watchdog proves rules are evaluated end to end.
+REQUIRED: dict[str, dict[str, str]] = {
+    "TargetDown": {"job": "clickhouse"},
+    "SinkInsertsFailing": {},
+    "SourceGaps": {},
+    "Watchdog": {},
+}
+# Can fire during the test without anything being wrong: services killed on purpose,
+# reconnects, catch-up after a restart, and the runner's own disk.
+ALLOWED = {
+    "CaptureConnectionsDown",
+    "CaptureDeliverySlow",
+    "CaptureNotStreaming",
+    "CaptureOverflowing",
+    "DiskSpace",
+    "NormalizerBehind",  # the warning (2 minutes) only; the critical one is checked below
+    "SinkBehind",
+    "SourceLagging",  # Polymarket's side, not the platform's
+    "UniverseRefreshStale",
+}
+# Would mean data lost, stored wrong, or the platform not coping: the test fails.
+FORBIDDEN = {
+    "AlertsNotDelivered",
+    "BooksDisagree",
+    "BooksUnsynced",
+    "CaptureDroppingRecords",
+    "CheckpointStale",
+    "ClickHouseInsertsRejected",
+    "ClickHouseTooManyParts",
+    "NormalizerDeadLetters",
+    "NormalizerStalled",
+    "RedpandaDiskSpace",
+    "RulesFailing",
+    "SinkDeadLetters",
+    "SinkStalled",
+}
+FORBIDDEN_SEVERITIES = {"NormalizerBehind": "critical"}
+
+_KEYWORDS = {"and", "or", "unless", "bool", "offset", "group_left", "group_right", "inf", "nan"}
+_CLAUSE = re.compile(r"\b(by|without|on|ignoring|group_left|group_right)\s*\([^)]*\)")
+_STRING = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')
+_NAME = re.compile(r"(?<![\w:.])([A-Za-z_:][A-Za-z0-9_:]*)(?![\w:])(\s*\()?")
+
+
+def metric_names(expr: str) -> set[str]:
+    """The metric names a PromQL expression reads (not functions, labels or keywords)."""
+    text = _STRING.sub('""', expr)
+    text = re.sub(r"\{[^}]*\}", "", text)  # label matchers
+    text = re.sub(r"\[[^\]]*\]", "", text)  # ranges and subqueries
+    text = _CLAUSE.sub("", text)  # by (...), on (...), group_left (...)
+    names = set()
+    for match in _NAME.finditer(text):
+        name, call = match.group(1), match.group(2)
+        if call or name in _KEYWORDS or name.startswith("__"):
+            continue  # a function or aggregation, or a keyword
+        names.add(name)
+    return names
+
+
+def load_rules(path: Path = RULES) -> list[dict[str, Any]]:
+    data = yaml.safe_load(path.read_text())
+    return [rule for group in data["groups"] for rule in group["rules"]]
+
+
+def dashboard_expressions(directory: Path = DASHBOARDS) -> list[str]:
+    exprs = []
+    for path in sorted(directory.glob("*.json")):
+        board = json.loads(path.read_text())
+        exprs += [t["expr"] for p in board["panels"] for t in p.get("targets", []) if t.get("expr")]
+    return exprs
+
+
+def referenced(rules: list[dict[str, Any]], exprs: list[str]) -> tuple[set[str], set[str]]:
+    """(metrics read from targets, recording rules read) across the rules and dashboards."""
+    records = {r["record"] for r in rules if "record" in r}
+    names: set[str] = set()
+    for expr in [r["expr"] for r in rules] + exprs:
+        names |= metric_names(str(expr))
+    used_records = names & records
+    return names - records - {"ALERTS"}, used_records
+
+
+def unclassified(rules: list[dict[str, Any]]) -> set[str]:
+    alerts = {r["alert"] for r in rules if "alert" in r}
+    classes = [set(REQUIRED), ALLOWED, FORBIDDEN]
+    twice = {a for a in alerts if sum(a in c for c in classes) > 1}
+    return (alerts - set().union(*classes)) | twice
+
+
+# --- against a live Prometheus --------------------------------------------------------
+
+
+def api(base: str, path: str, **params: Any) -> Any:
+    url = f"{base.rstrip('/')}/api/v1/{path}?{urllib.parse.urlencode(params)}"
+    with urllib.request.urlopen(url, timeout=30) as response:  # noqa: S310 (a URL we're given)
+        body = json.load(response)
+    if body.get("status") != "success":
+        raise RuntimeError(f"{path}: {body}")
+    return body["data"]
+
+
+OURS = ("capture", "normalizer", "sink")
+
+
+def external(name: str) -> bool:
+    """A metric from Redpanda, ClickHouse, the host or the monitoring, not our services."""
+    return not name.startswith(("pmrt", "process_"))
+
+
+def check_metrics(
+    base: str, rules: list[dict[str, Any]], exprs: list[str], *, external_only: bool = False
+) -> dict[str, Any]:
+    """``external_only`` checks just the third-party side (CI, where our services don't run):
+    metrics, targets and recording rules that don't depend on capture, normalizer or sink."""
+    names, _ = referenced(rules, exprs)
+    records = sorted(r["record"] for r in rules if "record" in r)
+    if external_only:
+        names = {n for n in names if external(n)}
+        records = [
+            r["record"]
+            for r in rules
+            if "record" in r and all(external(n) for n in metric_names(str(r["expr"])))
+        ]
+    present = set(api(base, "label/__name__/values"))
+    down = sorted({r["metric"].get("job", "?") for r in api(base, "query", query="up == 0")["result"]})
+    if external_only:
+        down = [job for job in down if job not in OURS]
+    empty = [r for r in records if not api(base, "query", query=f"count({r})")["result"]]
+    report = {
+        "external_only": external_only,
+        "recording_rules_checked": len(records),
+        "targets_down": down,
+        "metrics_referenced": len(names),
+        "metrics_missing": sorted(names - present),
+        "recording_rules_empty": empty,
+    }
+    report["ok"] = not (down or report["metrics_missing"] or empty)
+    return report
+
+
+def fired(base: str, start: float, end: float, step: int = 15) -> list[dict[str, Any]]:
+    """Each alert series that was firing at some point between ``start`` and ``end``."""
+    result = api(base, "query_range", query='ALERTS{alertstate="firing"}', start=start, end=end, step=step)[
+        "result"
+    ]
+    out = []
+    for series in result:
+        labels = {k: v for k, v in series["metric"].items() if k not in ("__name__", "alertstate")}
+        times = [float(t) for t, _ in series["values"]]
+        out.append({"labels": labels, "first": min(times), "last": max(times), "samples": len(times)})
+    return out
+
+
+def judge(alerts: list[dict[str, Any]], log: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compare what fired (and what reached the alert log) with the expectations above."""
+    missing = [
+        {"alertname": name, **want}
+        for name, want in REQUIRED.items()
+        if not any(
+            a["labels"].get("alertname") == name and all(a["labels"].get(k) == v for k, v in want.items())
+            for a in alerts
+        )
+    ]
+    bad = [
+        a
+        for a in alerts
+        if a["labels"].get("alertname") in FORBIDDEN
+        or FORBIDDEN_SEVERITIES.get(a["labels"].get("alertname", "")) == a["labels"].get("severity")
+    ]
+    known = set(REQUIRED) | ALLOWED | FORBIDDEN
+    unknown = [a for a in alerts if a["labels"].get("alertname") not in known]
+
+    def logged(status: str) -> bool:
+        return any(
+            r.get("alertname") == "TargetDown"
+            and (r.get("labels") or {}).get("job") == "clickhouse"
+            and r.get("status") == status
+            for r in log
+        )
+
+    delivery = {
+        "clickhouse_firing_logged": logged("firing"),
+        "clickhouse_resolved_logged": logged("resolved"),
+    }
+    by_name: dict[str, int] = {}
+    for a in alerts:
+        by_name[a["labels"].get("alertname", "?")] = by_name.get(a["labels"].get("alertname", "?"), 0) + 1
+    return {
+        "fired": dict(sorted(by_name.items())),
+        "required_missing": missing,
+        "forbidden_fired": bad,
+        "unknown_fired": unknown,
+        "delivery": delivery,
+        "alert_log_records": len(log),
+        "ok": not (missing or bad or unknown) and all(delivery.values()),
+    }
+
+
+def read_log(path: Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("phase", choices=["metrics", "alerts"])
+    parser.add_argument("--prometheus", default="http://127.0.0.1:9090")
+    parser.add_argument("--rules", type=Path, default=RULES)
+    parser.add_argument("--dashboards", type=Path, default=DASHBOARDS)
+    parser.add_argument("--start", type=float, help="unix time the test started (alerts)")
+    parser.add_argument("--end", type=float, help="unix time the test ended (alerts)")
+    parser.add_argument("--alert-log", type=Path, default=Path("out/alerts.jsonl"))
+    parser.add_argument("--out", type=Path)
+    parser.add_argument(
+        "--external-only", action="store_true", help="metrics: only Redpanda, ClickHouse, host, monitoring"
+    )
+    args = parser.parse_args(argv)
+    rules = load_rules(args.rules)
+    loose = unclassified(rules)
+    if loose:
+        print(f"alerts not in exactly one of REQUIRED/ALLOWED/FORBIDDEN: {sorted(loose)}", file=sys.stderr)
+        return 2
+    if args.phase == "metrics":
+        report = check_metrics(
+            args.prometheus, rules, dashboard_expressions(args.dashboards), external_only=args.external_only
+        )
+    else:
+        if args.start is None or args.end is None:
+            parser.error("alerts needs --start and --end")
+        report = judge(fired(args.prometheus, args.start, args.end), read_log(args.alert_log))
+    text = json.dumps(report, indent=2, sort_keys=True)
+    print(text)
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(text + "\n")
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

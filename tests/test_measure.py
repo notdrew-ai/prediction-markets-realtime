@@ -324,7 +324,7 @@ def test_seq_tracker_classifies_each_update():
     tracker.update("a", 1, 14)  # backwards: does not move the high-water mark
     tracker.update("a", 1, 16)  # in order again
     tracker.update("a", 2, 1)  # new epoch restarts the count
-    tracker.update("a", "x", 2)  # unparsable
+    tracker.update("a", 2, "x")  # a seq that isn't a number
     summary = tracker.summary()
     assert summary["counts"] == {
         "first_seen": 1,
@@ -333,7 +333,7 @@ def test_seq_tracker_classifies_each_update():
         "gap": 1,
         "backwards": 1,
         "new_epoch": 1,
-        "unparsable": 1,
+        "unparsable_seq": 1,
     }
     assert summary["missing_seq_numbers"] == 3
     assert summary["in_order_share"] == 0.4
@@ -426,3 +426,52 @@ def test_run_connection_records_negotiated_deflate():
 
     conn = asyncio.run(scenario())
     assert "permessage-deflate" in conn.extensions
+
+
+def test_seq_tracker_treats_epoch_as_a_label_and_accepts_numeric_strings():
+    # The evening run counted every value as unparsable: epoch isn't a number, but it
+    # only needs comparing for equality, and seq may arrive as a string.
+    tracker = measure.SeqTracker()
+    tracker.update("a", "3f9c2a7e-1b2c-4d5e-8f90-123456789abc", "41")
+    tracker.update("a", "3f9c2a7e-1b2c-4d5e-8f90-123456789abc", "42")
+    tracker.update("a", "0x7a", 43.0)
+    tracker.update("a", None, "0x2c")
+    summary = tracker.summary()
+    assert summary["counts"] == {"first_seen": 1, "in_order": 1, "new_epoch": 2}
+    assert summary["value_shapes"] == {
+        "epoch": {"str:uuid:36": 2, "str:0xhex:4": 1, "none": 1},
+        "seq": {"str:digits:2": 2, "float": 1, "str:0xhex:4": 1},
+    }
+
+
+def test_as_int_and_value_shape_edge_cases():
+    assert measure.as_int(True) is None
+    assert measure.as_int(7.5) is None
+    assert measure.as_int(" 12 ") == 12
+    assert measure.as_int("0xff") == 255
+    assert measure.as_int("ab12") is None
+    assert measure.value_shape("ab12") == "str:hex:4"
+    assert measure.value_shape("0.25") == "str:decimal:4"
+    assert measure.value_shape("abc-123") == "str:other:7"
+    assert measure.value_shape([1]) == "list"
+
+
+def test_assign_shards_by_market_keeps_each_market_on_one_connection():
+    tokens = ["a1", "a2", "b1", "b2", "c1", "c2", "d1", "d2", "e1", "e2"]
+    token_market = {t: t[0] for t in tokens}
+    shards = measure.assign_shards_by_market(tokens, token_market, shard_size=4)
+    assert all(len(shard) <= 4 for shard in shards)
+    assert sorted(t for shard in shards for t in shard) == sorted(tokens)
+    for shard in shards:
+        assert all(t[0] + "1" in shard and t[0] + "2" in shard for t in shard)
+    # dealt busiest first, like the token version
+    assert shards[0][:2] == ["a1", "a2"]
+
+
+def test_assign_shards_by_market_adds_a_connection_rather_than_overfill():
+    tokens = ["a1", "a2", "b1", "b2", "c1", "c2"]
+    token_market = {t: t[0] for t in tokens}
+    # ceil(6 / 3) = 2 connections can't hold three 2-token markets at <= 3 each
+    shards = measure.assign_shards_by_market(tokens, token_market, shard_size=3)
+    assert len(shards) == 3
+    assert all(len(shard) == 2 for shard in shards)

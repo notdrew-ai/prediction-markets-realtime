@@ -1,0 +1,211 @@
+"""Runs every connection, keeps the token universe current, and drives the sink.
+
+The universe is P1's: every open market with at least $1,000 of lifetime volume,
+listed from the Gamma API. Each market's tokens share one connection, because a
+``price_change`` carries all of a market's tokens and goes to every connection holding
+any of them: split across two connections, each update arrived twice (measured
+2026-12-18: 570 messages/s dealt by token, 235 grouped by market, same universe).
+Connections hold at most 494 tokens, under the ~500 where the source stops sending
+books.
+
+Every ``refresh_s`` the universe is listed again. New markets go to the connection
+with the most room (or a new one), and markets that closed are unsubscribed, all on
+the open sockets. Given the last listing (``cached``), the service connects from it
+without waiting for a new one, and lists again at once (see ``universe_cache``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from pmrt import measure
+from pmrt.capture.connection import WS_URL, Connection, Events
+from pmrt.capture.sinks import Sink
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class Markets:
+    """Tokens grouped by market, busiest market first."""
+
+    tokens: dict[str, list[str]] = field(default_factory=dict)  # market id -> its tokens
+
+    @classmethod
+    def from_universe(cls, universe: measure.Universe) -> Markets:
+        grouped: dict[str, list[str]] = {}
+        for token in universe.tokens:
+            grouped.setdefault(universe.token_market.get(token, token), []).append(token)
+        return cls(grouped)
+
+    def all_tokens(self) -> list[str]:
+        return [t for group in self.tokens.values() for t in group]
+
+
+def plan(markets: Markets, max_tokens: int) -> list[list[str]]:
+    """First assignment of tokens to connections, each market on one connection."""
+    token_market = {t: m for m, group in markets.tokens.items() for t in group}
+    return measure.assign_shards_by_market(markets.all_tokens(), token_market, max_tokens)
+
+
+UniverseFetcher = Callable[[], measure.Universe]
+
+
+class CaptureService:
+    def __init__(
+        self,
+        sink: Sink,
+        fetch_universe: UniverseFetcher,
+        *,
+        max_tokens: int = 494,
+        refresh_s: float = 300.0,
+        stagger_s: float = 0.5,
+        poll_s: float = 0.05,
+        url: str = WS_URL,
+        events: Events | None = None,
+        on_stats: Callable[[dict[str, int]], None] | None = None,
+        on_plan: Callable[[int, int], None] | None = None,
+        on_started: Callable[[], None] | None = None,
+        connection_kwargs: dict[str, Any] | None = None,
+        cached: measure.Universe | None = None,
+    ) -> None:
+        self.sink = sink
+        self.fetch_universe = fetch_universe
+        self.cached = cached
+        self.max_tokens = max_tokens
+        self.refresh_s = refresh_s
+        self.stagger_s = stagger_s
+        self.poll_s = poll_s
+        self.url = url
+        self.events = events
+        self.on_stats = on_stats
+        self.on_plan = on_plan
+        self.on_started = on_started
+        self.connection_kwargs = connection_kwargs or {}
+        self.connections: list[Connection] = []
+        self.market_conn: dict[str, Connection] = {}
+        self.markets = Markets()
+        self.tasks: list[asyncio.Task[None]] = []
+        self.refreshes = 0
+        self.started_at = 0.0
+        self.started_from_cache = False
+
+    async def run(self, stop: asyncio.Event) -> None:
+        self.started_at = time.time()
+        first_refresh_s = self.refresh_s
+        if self.cached is not None and self.cached.tokens:
+            universe = self.cached  # reconnect now; the fresh listing follows at once
+            self.started_from_cache, first_refresh_s = True, 0.0
+        else:
+            universe = await asyncio.to_thread(self.fetch_universe)
+        markets = Markets.from_universe(universe)
+        poller = asyncio.create_task(self._poll(stop))
+        try:
+            for tokens in plan(markets, self.max_tokens):
+                if stop.is_set():
+                    break
+                self._start(tokens, stop)
+                await asyncio.sleep(self.stagger_s)  # spread the snapshot bursts
+            self.markets = markets
+            self._index()
+            self._report_plan()
+            if self.on_started:
+                self.on_started()
+            await self._refresh_loop(stop, first_refresh_s)
+        finally:
+            stop.set()
+            await asyncio.gather(*self.tasks, return_exceptions=True)
+            poller.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await poller
+
+    async def apply(self, markets: Markets, stop: asyncio.Event) -> dict[str, int]:
+        """Subscribe new markets and unsubscribe closed ones on the open connections."""
+        gone = [m for m in self.markets.tokens if m not in markets.tokens]
+        new = [m for m in markets.tokens if m not in self.markets.tokens]
+        for market in gone:
+            conn = self.market_conn.pop(market, None)
+            if conn is not None:
+                await conn.remove(self.markets.tokens[market])
+        created = 0
+        for market in new:
+            tokens = markets.tokens[market]
+            conn = self._room_for(len(tokens))
+            if conn is None:
+                conn = self._start(tokens, stop)
+                created += 1
+            else:
+                await conn.add(tokens)
+            self.market_conn[market] = conn
+        self.markets = markets
+        self._report_plan()
+        return {"new_markets": len(new), "closed_markets": len(gone), "new_connections": created}
+
+    def _start(self, tokens: list[str], stop: asyncio.Event) -> Connection:
+        conn = Connection(
+            f"c{len(self.connections):03d}",
+            tokens,
+            self.sink,
+            url=self.url,
+            events=self.events,
+            **self.connection_kwargs,
+        )
+        self.connections.append(conn)
+        self.tasks.append(asyncio.create_task(conn.run(stop), name=conn.name))
+        return conn
+
+    def _room_for(self, size: int) -> Connection | None:
+        """The connection with the most room that still fits ``size`` more tokens."""
+        best = min(self.connections, key=lambda c: len(c.tokens), default=None)
+        if best is None or len(best.tokens) + size > self.max_tokens:
+            return None
+        return best
+
+    def _index(self) -> None:
+        owner = {t: c for c in self.connections for t in c.tokens}
+        self.market_conn = {
+            m: owner[group[0]] for m, group in self.markets.tokens.items() if group[0] in owner
+        }
+
+    def _report_plan(self) -> None:
+        if self.on_plan:
+            self.on_plan(len(self.connections), sum(len(c.tokens) for c in self.connections))
+
+    async def _refresh_loop(self, stop: asyncio.Event, first_wait_s: float) -> None:
+        wait_s = first_wait_s
+        while not stop.is_set():
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), timeout=wait_s)
+            wait_s = self.refresh_s
+            if stop.is_set():
+                return
+            try:
+                markets = Markets.from_universe(await asyncio.to_thread(self.fetch_universe))
+            except Exception:  # a failed listing keeps the current universe
+                log.exception("universe refresh failed; keeping the current one")
+                continue
+            if not markets.tokens:
+                log.warning("universe refresh returned no markets; keeping the current one")
+                continue
+            change = await self.apply(markets, stop)
+            self.refreshes += 1
+            log.info("universe refreshed: %s", change)
+
+    async def _poll(self, stop: asyncio.Event) -> None:
+        """Serve the sink's delivery callbacks and drain its overflow."""
+        last_stats = 0.0
+        while True:
+            self.sink.poll()
+            now = time.monotonic()
+            if self.on_stats and now - last_stats >= 1.0:
+                self.on_stats(self.sink.stats())
+                last_stats = now
+            if stop.is_set() and all(t.done() for t in self.tasks):
+                return
+            await asyncio.sleep(self.poll_s)

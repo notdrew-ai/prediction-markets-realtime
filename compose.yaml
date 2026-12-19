@@ -1,0 +1,247 @@
+# The platform on one host: Redpanda, capture, the normalizer, ClickHouse and the sink.
+# The same file runs in CI and on the VM. Secrets come from .env (see .env.example),
+# never from this file. Every port is bound to the host's loopback only.
+#
+#   docker compose up -d --wait            # start, and wait until healthy
+#   docker compose logs -f capture normalizer sink
+#   curl -s localhost:9108/metrics | grep pmrt_    # capture; 9109 normalizer, 9110 sink
+#
+# Monitoring (Prometheus, Alertmanager, the alert log, Grafana, node exporter) is a profile:
+#   docker compose --profile monitoring up -d --wait
+#   then Grafana on 127.0.0.1:3000, Prometheus on :9090, Alertmanager on :9093 (on the VM,
+#   through an SSH tunnel: ssh -L 3000:127.0.0.1:3000 ...)
+name: pmrt
+
+services:
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v26.3.2
+    entrypoint: ["/bin/bash", "/opt/pmrt/start.sh"]
+    command:
+      - --overprovisioned # shares cores with the other services
+      - --smp=${REDPANDA_CORES:-1}
+      - --memory=${REDPANDA_MEMORY:-1536M}
+      - --reserve-memory=0M
+      - --check=false
+      - --default-log-level=warn
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://127.0.0.1:19092
+      - --rpc-addr=0.0.0.0:33145
+      - --advertise-rpc-addr=redpanda:33145
+    environment:
+      KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:?set it in .env}
+      KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:?set it in .env}
+      RAW_RETENTION_MS: ${RAW_RETENTION_MS:-21600000}
+      RAW_RETENTION_BYTES: ${RAW_RETENTION_BYTES:-42949672960}
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+      - ./docker/redpanda/start.sh:/opt/pmrt/start.sh:ro
+    ports:
+      - "127.0.0.1:19092:19092" # Kafka (SASL) for tools on the host only
+      - "127.0.0.1:9644:9644" # Admin API, host only
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/pmrt-ready"]
+      interval: 2s
+      timeout: 2s
+      retries: 90
+    restart: unless-stopped
+
+  capture:
+    image: pmrt-app:local
+    build:
+      context: .
+      dockerfile: docker/pmrt.Dockerfile
+    command: ["pmrt.capture"]
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:?set it in .env}
+      KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:?set it in .env}
+      VOLUME_MIN: ${VOLUME_MIN:-1000}
+      TOKENS_PER_CONNECTION: ${TOKENS_PER_CONNECTION:-494}
+      UNIVERSE_REFRESH_S: ${UNIVERSE_REFRESH_S:-300}
+      UNIVERSE_CACHE: /var/lib/pmrt/universe.json # a restart reconnects from the last listing
+      METRICS_PORT: "9108"
+    volumes:
+      - capture-state:/var/lib/pmrt
+    ports:
+      - "127.0.0.1:9108:9108" # Prometheus metrics, host only
+    stop_grace_period: 90s # time to flush what's in flight
+    restart: unless-stopped
+
+  normalizer:
+    image: pmrt-app:local
+    build:
+      context: .
+      dockerfile: docker/pmrt.Dockerfile
+    command: ["pmrt.normalize"]
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:?set it in .env}
+      KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:?set it in .env}
+      METRICS_PORT: "9109"
+      CHECKPOINT_PATH: /var/lib/pmrt/normalizer.ckpt.json.gz
+      CHECKPOINT_EVERY_S: ${CHECKPOINT_EVERY_S:-300}
+    volumes:
+      - normalizer-state:/var/lib/pmrt # the checkpoint, so a restart doesn't replay 6 hours
+    ports:
+      - "127.0.0.1:9109:9109"
+    stop_grace_period: 90s
+    restart: unless-stopped
+
+  sink:
+    image: pmrt-app:local
+    build:
+      context: .
+      dockerfile: docker/pmrt.Dockerfile
+    command: ["pmrt.sink"]
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:?set it in .env}
+      KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:?set it in .env}
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-pmrt}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set it in .env}
+      METRICS_PORT: "9110"
+    ports:
+      - "127.0.0.1:9110:9110"
+    stop_grace_period: 60s
+    restart: unless-stopped
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8
+    environment:
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-pmrt}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set it in .env}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "0"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./docker/clickhouse/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
+      - ./docker/clickhouse/prometheus.xml:/etc/clickhouse-server/config.d/prometheus.xml:ro
+    ports:
+      - "127.0.0.1:8123:8123" # HTTP, host only
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"]
+      interval: 2s
+      timeout: 2s
+      retries: 90
+    restart: unless-stopped
+
+  # --- monitoring (profile) ---------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v3.13.5 # the long-term-support line, supported to July 2027
+    profiles: [monitoring]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=2GB
+    volumes:
+      - ./docker/monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./docker/monitoring/prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  alertmanager:
+    image: prom/alertmanager:v0.34.2
+    profiles: [monitoring]
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --cluster.listen-address= # one instance: no gossip port
+    volumes:
+      - ./docker/monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9093/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  alertlog: # Alertmanager's receiver until a phone or email channel is chosen
+    image: pmrt-app:local
+    build:
+      context: .
+      dockerfile: docker/pmrt.Dockerfile
+    profiles: [monitoring]
+    command: ["pmrt.alertlog", "--out", "/var/log/pmrt/alerts.jsonl"]
+    volumes:
+      - alertlog-data:/var/log/pmrt
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    profiles: [monitoring]
+    # Refuses to start without an admin password from .env (not Grafana's default admin/admin)
+    entrypoint:
+      - /bin/sh
+      - -c
+      - '[ -n "$$GF_SECURITY_ADMIN_PASSWORD" ] || { echo "set GRAFANA_ADMIN_PASSWORD in .env" >&2; exit 1; }; exec /run.sh'
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/pmrt-overview.json
+    volumes:
+      - ./docker/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: unless-stopped
+
+  node-exporter: # the host's CPU, memory and disk
+    image: prom/node-exporter:v1.10.2
+    profiles: [monitoring]
+    command:
+      - --path.rootfs=/host
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.diskstats
+      - --collector.filesystem
+      - --collector.loadavg
+      - --collector.meminfo
+      - --collector.netdev
+      - --collector.pressure
+      - --collector.stat
+      - --collector.uname
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    restart: unless-stopped
+
+volumes:
+  redpanda-data:
+  clickhouse-data:
+  normalizer-state:
+  capture-state:
+  prometheus-data:
+  alertmanager-data:
+  alertlog-data:
+  grafana-data:

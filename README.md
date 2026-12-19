@@ -1,35 +1,80 @@
 # Prediction Markets Realtime
 
-A real-time market data platform over Polymarket's public order-book WebSocket:
-capture → broker → stream processing → tick store → replay. It is the streaming
-companion to the [Prediction Markets Pipeline](https://github.com/notdrew-ai/prediction-markets-pipeline),
+A real-time market data platform over Polymarket's public order-book WebSocket. Capture
+→ broker → stream processing → tick store, with replay, checkpoints, monitoring and a
+chaos test. It's the streaming companion to the [Prediction Markets Pipeline](https://github.com/notdrew-ai/prediction-markets-pipeline),
 which loads the same markets once a day.
 
-**Status:** design. Step one is measuring the feed before building on it.
+**Status:** the platform is built and tested on live data on GitHub-hosted runners: capture
+(M1), books and the tick store (M2), failure tests, checkpoints and monitoring (M3, in
+review). It isn't running 24/7 yet: the free Oracle Cloud Arm VM it's meant for has had
+no capacity since 2026-12-18.
+
+## What's measured
+
+Every number comes from a run you can open; runners are 2 vCPUs shared by every service.
+
+| | Result | Run |
+| --- | --- | --- |
+| The feed | 16,102 markets, 32,204 tokens on 66 connections; 11,040 messages a second on average (p99 15,327), ~568 GB of JSON a day | [50386014868](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50386014868) |
+| Nothing lost from capture to the broker | 3,579,697 records numbered by capture, 3,579,697 on the broker, none missing or repeated | [50389547992](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50389547992) |
+| Six failures in one run | Normalizer, sink and capture killed with `kill -9`, ClickHouse down 3 minutes, capture's network cut for 60 s, Redpanda restarted: 15,838,957 raw records, none missing or repeated inside a session, and ClickHouse held exactly the rows a replay of the raw topic implies, in all six tables | [50427894064](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50427894064) |
+| Restarts | Capture streams again 14 s after a `kill -9` (it used to list every market first: gaps averaged 109 s, now 28 s), and the normalizer resumes from its checkpoint instead of replaying the buffer | [50442316329](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50442316329) |
+| Books rebuilt correctly | The rebuilt best bid and ask equal the ones Polymarket sends with each change on 5,819,852 of 5,819,852 messages | [50394243182](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50394243182) |
+| Latency | Polymarket's event time to stored: p50 0.70 s, p99 1.37 s at 15,600 records a second (that includes Polymarket's own lag, which varies: on some later runs its p99 alone was 10–30 s) | [50430117746](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50430117746) |
+| Storage | ~3.9 GB a day of derived data (top of book at 6.2 bytes a row); the retention plan fits a 200 GB disk | [50423646617](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50423646617) |
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    WS["Polymarket market WebSocket"] -->|"66 connections × ≤494 tokens,<br/>each market on one"| CAP["capture"]
+    CAP -->|"raw frames, numbered"| RAW[("pm.raw.v1<br/>one partition, 6 h")]
+    RAW --> NORM["normalizer<br/>books in memory, checkpoints"]
+    NORM --> OUT[("trades, top of book,<br/>1-min depth, 15-min books,<br/>gaps, lifecycle")]
+    NORM -->|"unreadable"| DLQ[("pm.dlq.v1")]
+    OUT --> SINK["sink"] --> CH[("ClickHouse")]
+    CAP & NORM & SINK -.->|"metrics"| PROM["Prometheus,<br/>Alertmanager, Grafana"]
+```
+
+| Piece | What it does |
+| --- | --- |
+| `pmrt.capture` | Opens one WebSocket per group of markets (≤ 494 tokens, a market's tokens together), stamps and numbers every frame, and writes it unparsed to `pm.raw.v1`. Lists the markets again every 5 minutes, and after a restart reconnects from the last list |
+| Redpanda | The broker, with SASL on. The raw topic has one partition, so its order is capture's receive order (replays need it), kept 6 hours or 40 GiB. Derived topics are kept 24 hours |
+| `pmrt.normalize` | Rebuilds every order book, checks it against `seq` and Polymarket's own best prices, and publishes trades, top-of-book changes, per-minute depth, 15-minute books, gaps and market events. Saves a checkpoint every 5 minutes, so a restart doesn't replay the buffer |
+| `pmrt.sink` | Loads the derived topics into ClickHouse, committing offsets only after the insert. Rows ClickHouse rejects go to `pm.dlq.v1` |
+| ClickHouse | The tick store. Each table's sorting key is the row's identity, so a replay or redelivery stores a row once |
+| Monitoring | Prometheus, 26 alerts each with a [runbook](docs/runbook.md) section, Alertmanager, and a generated Grafana dashboard |
+
+## How it's checked
+
+- **`pmrt.verify_raw`** reads the raw topic back. Every session must be numbered 1..N with nothing missing or repeated, and match capture's own count.
+- **`pmrt.verify_store`** replays the raw topic through the normalizer's own code and compares, per table, the number of distinct rows and a fingerprint of their identities with ClickHouse. It reads no service's counters, so it holds across crashes.
+- **The chaos test** (`scripts/chaos.sh`) runs everything from compose on live data and breaks each part in turn. Then both checks above must pass, and the alerts must behave: the outages must raise their alerts and deliver them, and no alert that means lost data may fire.
+- **Every pull request** that touches the pipeline runs a 5-minute live smoke test, integration tests against a real Redpanda and ClickHouse, and the alert rules' unit tests.
+
+## Run it
+
+```bash
+cp .env.example .env                        # then set the passwords: openssl rand -hex 24
+docker compose up -d --wait                 # broker, ClickHouse, capture, normalizer, sink
+docker compose --profile monitoring up -d   # Grafana on 127.0.0.1:3000, Prometheus on :9090
+```
+
+Every port is bound to 127.0.0.1. On a server, reach Grafana through an SSH tunnel.
 
 ## Measure first
 
-`src/pmrt/measure.py` is a read-only capture that sizes the feed:
-
-1. Lists every open market with at least $1,000 of lifetime volume from Polymarket's
-   Gamma API (the pipeline's universe) and collects their outcome tokens.
-2. Deals the tokens out across several WebSocket connections (500 each by default),
-   subscribes, and sends the documented `PING` every 10 seconds.
-3. Runs single-connection probes with more tokens (2,000 and 5,000 by default) to see
-   how many get an order-book snapshot, since Polymarket documents no per-connection limit.
-4. Writes one JSON summary: events and bytes per second (p50/p95/p99/max), event mix,
-   message sizes, latency against each event's own timestamp, the burst after a
-   subscribe, reconnects and server closes, the busiest categories, and storage per day.
-
-No raw messages are stored; the summary holds aggregates only.
+`pmrt.measure` is a read-only capture that sizes the feed before anything is built on it:
+event rates, message sizes, latency against each event's own timestamp, the burst after
+subscribing, and how many tokens one connection can carry (books stop arriving above ~500).
+It writes one JSON summary of aggregates; no raw messages are kept. The summaries are
+in [`measurements/`](measurements/).
 
 ```bash
 uv sync
 uv run python -m pmrt.measure --minutes 30 --out out/summary.json
 ```
-
-In GitHub Actions: **Actions → measure → Run workflow** (inputs: minutes, shard size,
-probe sizes).
 
 ## Data source and terms
 
@@ -42,6 +87,7 @@ Kalshi data stays out without written permission.
 
 ```bash
 uv sync                 # Python 3.12, pinned by uv.lock
-uv run pytest           # unit tests and a local fake of the market channel
+uv run pytest           # unit tests, with a local fake of the market channel
 uv run ruff check . && uv run ruff format --check .
+uv run python scripts/dashboards.py   # regenerate the Grafana dashboard after editing it
 ```

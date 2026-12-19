@@ -1,0 +1,173 @@
+"""The normalizer service: derived rows keyed by market, offsets committed after delivery."""
+
+from __future__ import annotations
+
+import orjson
+
+from pmrt.capture.frames import DATA
+from pmrt.normalize.service import Normalizer
+
+from .test_books import change
+from .test_derived import message, snap
+
+S = 1_000
+
+
+class Raw:
+    def __init__(self, conn: str, payload: bytes, recv_ms: int, offset: int, kind: str = DATA) -> None:
+        self._key, self._value, self._offset = conn.encode(), payload, offset
+        self._headers = [
+            ("session", b"s1"),
+            ("seq", str(offset + 1).encode()),
+            ("kind", kind.encode()),
+            ("recv_ns", str(recv_ms * 1_000_000).encode()),
+        ]
+
+    def key(self) -> bytes:
+        return self._key
+
+    def value(self) -> bytes:
+        return self._value
+
+    def headers(self):
+        return self._headers
+
+    def partition(self) -> int:
+        return 3
+
+    def offset(self) -> int:
+        return self._offset
+
+    def error(self) -> None:
+        return None
+
+
+class FakeProducer:
+    def __init__(self, *, full_once: bool = False) -> None:
+        self.queue: list[dict] = []
+        self.delivered: list[dict] = []
+        self.full_once = full_once
+        self.polls = 0
+
+    def produce(self, topic: str, **kwargs) -> None:
+        if self.full_once:
+            self.full_once = False
+            raise BufferError("queue full")
+        self.queue.append({"topic": topic, **kwargs})
+
+    def poll(self, timeout: float = 0) -> int:
+        self.polls += 1
+        self.delivered += self.queue
+        self.queue = []
+        return 0
+
+    def flush(self, timeout: float = 0) -> int:
+        self.poll()
+        return 0
+
+
+class FakeConsumer:
+    def __init__(self, records: list[Raw], producer: FakeProducer) -> None:
+        self.records = list(records)
+        self.producer = producer
+        self.commits: list[int] = []  # rows still queued in the producer at each commit
+        self.subscribed: list[str] = []
+
+    def subscribe(self, topics, on_assign=None) -> None:
+        self.subscribed = topics
+
+    def consume(self, num_messages: int, timeout: float) -> list[Raw]:
+        out, self.records = self.records[:num_messages], self.records[num_messages:]
+        return out
+
+    def commit(self, offsets=None, asynchronous: bool = True) -> None:
+        self.commits.append(len(self.producer.queue))
+        self.offsets = offsets
+
+
+def trade(ts: int) -> bytes:
+    return orjson.dumps(
+        {
+            "event_type": "last_trade_price",
+            "market": "m",
+            "asset_id": "a",
+            "price": "0.42",
+            "size": "10",
+            "side": "BUY",
+            "timestamp": str(ts),
+            "transaction_hash": "0xabc",
+        }
+    )
+
+
+def run(records: list[Raw], producer: FakeProducer) -> tuple[Normalizer, FakeConsumer]:
+    consumer = FakeConsumer(records, producer)
+    normalizer = Normalizer(consumer, producer, commit_every_s=0)
+    normalizer.run(lambda: not consumer.records)
+    return normalizer, consumer
+
+
+def test_rows_go_to_their_topics_keyed_by_market_and_commits_follow_delivery():
+    producer = FakeProducer()
+    normalizer, consumer = run(
+        [
+            Raw("c0", snap("a", 1 * S), 1 * S, 0),
+            Raw("c0", message(2 * S, change("a", 11, "BUY", "0.41", "7", "0.41", "0.42")), 2 * S, 1),
+            Raw("c0", trade(3 * S), 3 * S, 2),
+        ],
+        producer,
+    )
+    topics = {row["topic"] for row in producer.delivered}
+    assert {"pm.tob.v1", "pm.trades.v1", "pm.depth_1m.v1"} <= topics
+    assert all(row["key"] == b"m" for row in producer.delivered)
+    assert consumer.subscribed == ["pm.raw.v1"]
+    assert consumer.commits and all(queued == 0 for queued in consumer.commits)  # delivered first
+    assert normalizer.records == 3 and normalizer.published == len(producer.delivered)
+    tob = [orjson.loads(r["value"]) for r in producer.delivered if r["topic"] == "pm.tob.v1"]
+    assert tob[-1]["bid"] == 410_000 and tob[-1]["bid_size"] == 7.0
+    assert normalizer.json_bytes["tob"] == sum(
+        len(r["value"]) for r in producer.delivered if "tob" in r["topic"]
+    )
+
+
+def test_unreadable_frames_go_to_the_dead_letter_topic_with_their_offset():
+    producer = FakeProducer()
+    normalizer, _ = run([Raw("c4", b"{not json", 1 * S, 41)], producer)
+    [dead] = [row for row in producer.delivered if row["topic"] == "pm.dlq.v1"]
+    headers = dict(dead["headers"])
+    assert dead["value"] == b"{not json"
+    assert headers["source"] == b"normalizer" and headers["conn"] == b"c4"
+    assert headers["raw"] == b"pm.raw.v1/3/41"
+    assert normalizer.dead_letters == 1
+
+
+def test_a_full_producer_queue_is_drained_then_the_row_is_sent_once():
+    producer = FakeProducer(full_once=True)
+    normalizer, _ = run([Raw("c0", trade(3 * S), 3 * S, 0)], producer)
+    trades = [row for row in producer.delivered if row["topic"] == "pm.trades.v1"]
+    assert len(trades) == 1 and producer.polls >= 1
+    assert normalizer.published == len(producer.delivered)
+
+
+def test_identical_trades_in_separate_records_are_two_trades_and_replay_the_same():
+    def ids():
+        producer = FakeProducer()
+        normalizer, _ = run(
+            [Raw("c0", trade(3 * S), 3 * S, 0), Raw("c0", trade(3 * S), 3 * S + 40, 1)], producer
+        )
+        rows = [orjson.loads(r["value"]) for r in producer.delivered if r["topic"] == "pm.trades.v1"]
+        assert normalizer.processor.counts["trades.identical.same_bytes"] == 1
+        return [row["id"] for row in rows]
+
+    first = ids()
+    assert len(first) == 2 and first[0] != first[1]  # two maker fills, not one trade sent twice
+    assert ids() == first  # the same raw records give the same ids
+
+
+def test_the_lag_histogram_reports_bucket_bounds():
+    from pmrt.normalize.service import LagHistogram
+
+    h = LagHistogram()
+    for ms in [3] * 90 + [40] * 9 + [700]:
+        h.add(ms)
+    assert h.summary() == {"p50": 5, "p90": 5, "p99": 50, "p99.9": 1_000}

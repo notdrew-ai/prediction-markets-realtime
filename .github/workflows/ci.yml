@@ -51,3 +51,74 @@ jobs:
 
       - name: Unit tests
         run: uv run pytest
+
+      - name: Alert rules, their tests, Alertmanager's routes, the dashboards
+        # promtool and amtool from the same images compose runs
+        run: |
+          prom=(docker run --rm -v "$PWD/docker/monitoring/prometheus:/etc/prometheus:ro" --entrypoint promtool prom/prometheus:v3.13.5)
+          "${prom[@]}" check config /etc/prometheus/prometheus.yml
+          "${prom[@]}" test rules /etc/prometheus/tests/pmrt.test.yml
+          am=(docker run --rm -v "$PWD/docker/monitoring/alertmanager:/etc/alertmanager:ro" --entrypoint amtool prom/alertmanager:v0.34.2)
+          "${am[@]}" check-config /etc/alertmanager/alertmanager.yml
+          "${am[@]}" config routes test --config.file=/etc/alertmanager/alertmanager.yml \
+            --verify.receivers=log alertname=TargetDown job=clickhouse severity=critical
+          "${am[@]}" config routes test --config.file=/etc/alertmanager/alertmanager.yml \
+            --verify.receivers=heartbeat alertname=Watchdog severity=none
+          uv run python scripts/dashboards.py --check
+
+  integration:
+    # Capture against a real Redpanda broker, and raw records through the normalizer and
+    # the sink into a real ClickHouse, all started from the same compose file the VM uses.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Install pinned dependencies
+        run: uv sync --frozen
+
+      - name: Start Redpanda and ClickHouse (throwaway passwords)
+        run: |
+          umask 077
+          {
+            echo "KAFKA_SASL_USERNAME=pmrt"
+            echo "KAFKA_SASL_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_USER=pmrt"
+            echo "CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)"
+            echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)"
+          } > .env
+          docker compose up -d --wait --wait-timeout 180 redpanda clickhouse
+
+      - name: Integration tests
+        run: |
+          set -a; source ./.env; set +a
+          KAFKA_BROKERS=127.0.0.1:19092 CLICKHOUSE_URL=http://127.0.0.1:8123 uv run pytest tests/integration -v
+
+      - name: Monitoring against the real broker and ClickHouse (metric names, rules, Grafana)
+        # The integration tests above left consumer groups and tables behind, so Redpanda's
+        # and ClickHouse's metrics are there. Our own services don't run in this job; the
+        # chaos test checks their side.
+        run: |
+          set -a; source ./.env; set +a
+          docker compose --profile monitoring up -d --wait --wait-timeout 180 prometheus alertmanager node-exporter grafana
+          sleep 45 # three scrapes, and every rule evaluated
+          uv run python -m pmrt.monitoring metrics --external-only
+          curl -fsS -u "admin:$GRAFANA_ADMIN_PASSWORD" http://127.0.0.1:3000/api/dashboards/uid/pmrt-overview \
+            | jq -e '{title: .dashboard.title, panels: (.dashboard.panels | length)} | ., (.panels > 30)' > /dev/null
+          curl -fsS -u "admin:$GRAFANA_ADMIN_PASSWORD" http://127.0.0.1:3000/api/datasources/uid/prometheus/health \
+            | jq -e '.status == "OK"'
+
+      - name: Build the services' image
+        run: docker compose build capture normalizer sink
+
+      - name: Logs on failure
+        if: failure()
+        run: |
+          docker compose --profile monitoring ps -a
+          docker compose --profile monitoring logs --no-color redpanda clickhouse prometheus grafana | tail -n 300
