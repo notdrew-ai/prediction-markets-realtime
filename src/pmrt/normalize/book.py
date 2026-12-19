@@ -13,14 +13,14 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 SCALE = 1_000_000  # price units per 1.0
-_UNITS: dict[str, int] = {}  # price text -> units: prices sit on a tick grid, so few distinct texts
-_UNITS_MAX = 100_000
+PRICE_UNITS: dict[str, int] = {}  # price text -> units: prices sit on a tick grid, so few distinct texts
+PRICE_UNITS_MAX = 100_000
 
 
 def to_units(price: Any) -> int | None:
     """A price as an integer number of millionths, or None if it isn't a number."""
     if type(price) is str:
-        units = _UNITS.get(price)
+        units = PRICE_UNITS.get(price)
         if units is not None:
             return units
     if price is None or price == "":
@@ -29,8 +29,8 @@ def to_units(price: Any) -> int | None:
         units = round(float(price) * SCALE)
     except (TypeError, ValueError):
         return None
-    if type(price) is str and len(_UNITS) < _UNITS_MAX:
-        _UNITS[price] = units
+    if type(price) is str and len(PRICE_UNITS) < PRICE_UNITS_MAX:
+        PRICE_UNITS[price] = units
     return units
 
 
