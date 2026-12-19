@@ -61,7 +61,10 @@ services:
       VOLUME_MIN: ${VOLUME_MIN:-1000}
       TOKENS_PER_CONNECTION: ${TOKENS_PER_CONNECTION:-494}
       UNIVERSE_REFRESH_S: ${UNIVERSE_REFRESH_S:-300}
+      UNIVERSE_CACHE: /var/lib/pmrt/universe.json # a restart reconnects from the last listing
       METRICS_PORT: "9108"
+    volumes:
+      - capture-state:/var/lib/pmrt
     ports:
       - "127.0.0.1:9108:9108" # Prometheus metrics, host only
     stop_grace_period: 90s # time to flush what's in flight
@@ -237,6 +240,7 @@ volumes:
   redpanda-data:
   clickhouse-data:
   normalizer-state:
+  capture-state:
   prometheus-data:
   alertmanager-data:
   alertlog-data:

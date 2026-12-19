@@ -73,9 +73,19 @@ sleep "$STEP_S"; log "restart Redpanda"
 log "Redpanda back"
 
 sleep "$STEP_S"; log "kill -9 capture, back in 10 s (every connection reconnects: a snapshot storm)"
+killed=$SECONDS
 "${COMPOSE[@]}" kill -s SIGKILL capture; sleep 10; "${COMPOSE[@]}" start capture
+# How long until frames flow again: a restart reconnects from the saved market list
+# instead of listing ~16,000 markets first (that took ~2 minutes per connection).
+until curl -fs 127.0.0.1:9108/metrics | grep -Eq '^pmrt_capture_bytes_total [1-9]'; do
+  ((SECONDS - killed < STEP_S)) || break
+  sleep 1
+done
+how=$("${COMPOSE[@]}" logs --no-color capture 2>&1 | grep -Eo 'reconnecting from the saved universe[^;]*' | tail -n 1 || true)
+log "capture streaming again $((SECONDS - killed)) s after the kill (${how:-listed the markets first})"
+sleep $((STEP_S > SECONDS - killed ? STEP_S - (SECONDS - killed) : 0))
 
-sleep "$STEP_S"; log "check the monitoring while everything runs (targets, metrics, recording rules)"
+log "check the monitoring while everything runs (targets, metrics, recording rules)"
 uv run python -m pmrt.monitoring metrics --out "$OUT/monitoring-metrics.json" > /dev/null \
   || log "monitoring check failed (see monitoring-metrics.json)"
 ended=$(date +%s)

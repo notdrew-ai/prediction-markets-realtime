@@ -10,7 +10,8 @@ books.
 
 Every ``refresh_s`` the universe is listed again. New markets go to the connection
 with the most room (or a new one), and markets that closed are unsubscribed, all on
-the open sockets.
+the open sockets. Given the last listing (``cached``), the service connects from it
+without waiting for a new one, and lists again at once (see ``universe_cache``).
 """
 
 from __future__ import annotations
@@ -72,9 +73,11 @@ class CaptureService:
         on_plan: Callable[[int, int], None] | None = None,
         on_started: Callable[[], None] | None = None,
         connection_kwargs: dict[str, Any] | None = None,
+        cached: measure.Universe | None = None,
     ) -> None:
         self.sink = sink
         self.fetch_universe = fetch_universe
+        self.cached = cached
         self.max_tokens = max_tokens
         self.refresh_s = refresh_s
         self.stagger_s = stagger_s
@@ -91,10 +94,17 @@ class CaptureService:
         self.tasks: list[asyncio.Task[None]] = []
         self.refreshes = 0
         self.started_at = 0.0
+        self.started_from_cache = False
 
     async def run(self, stop: asyncio.Event) -> None:
         self.started_at = time.time()
-        markets = Markets.from_universe(await asyncio.to_thread(self.fetch_universe))
+        first_refresh_s = self.refresh_s
+        if self.cached is not None and self.cached.tokens:
+            universe = self.cached  # reconnect now; the fresh listing follows at once
+            self.started_from_cache, first_refresh_s = True, 0.0
+        else:
+            universe = await asyncio.to_thread(self.fetch_universe)
+        markets = Markets.from_universe(universe)
         poller = asyncio.create_task(self._poll(stop))
         try:
             for tokens in plan(markets, self.max_tokens):
@@ -107,7 +117,7 @@ class CaptureService:
             self._report_plan()
             if self.on_started:
                 self.on_started()
-            await self._refresh_loop(stop)
+            await self._refresh_loop(stop, first_refresh_s)
         finally:
             stop.set()
             await asyncio.gather(*self.tasks, return_exceptions=True)
@@ -167,10 +177,12 @@ class CaptureService:
         if self.on_plan:
             self.on_plan(len(self.connections), sum(len(c.tokens) for c in self.connections))
 
-    async def _refresh_loop(self, stop: asyncio.Event) -> None:
+    async def _refresh_loop(self, stop: asyncio.Event, first_wait_s: float) -> None:
+        wait_s = first_wait_s
         while not stop.is_set():
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), timeout=self.refresh_s)
+                await asyncio.wait_for(stop.wait(), timeout=wait_s)
+            wait_s = self.refresh_s
             if stop.is_set():
                 return
             try:
