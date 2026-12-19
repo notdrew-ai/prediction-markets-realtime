@@ -128,6 +128,7 @@ jobs:
       - name: Storage and resources
         if: always()
         run: |
+          echo "runner CPU: $(lscpu | sed -n 's/^Model name: *//p') x $(nproc)" | tee out/cpu.txt
           docker compose exec -T redpanda du -sb /var/lib/redpanda/data/kafka/pm.raw.v1 | cut -f1 > out/raw_topic_bytes_on_disk.txt || true
           docker compose exec -T clickhouse du -sb /var/lib/clickhouse/store | cut -f1 > out/clickhouse_bytes_on_disk.txt || true
           docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' > out/docker_stats.txt || true
