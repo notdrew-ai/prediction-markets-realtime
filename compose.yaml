@@ -5,6 +5,11 @@
 #   docker compose up -d --wait            # start, and wait until healthy
 #   docker compose logs -f capture normalizer sink
 #   curl -s localhost:9108/metrics | grep pmrt_    # capture; 9109 normalizer, 9110 sink
+#
+# Monitoring (Prometheus, Alertmanager, the alert log, Grafana, node exporter) is a profile:
+#   docker compose --profile monitoring up -d --wait
+#   then Grafana on 127.0.0.1:3000, Prometheus on :9090, Alertmanager on :9093 (on the VM,
+#   through an SSH tunnel: ssh -L 3000:127.0.0.1:3000 ...)
 name: pmrt
 
 services:
@@ -118,6 +123,7 @@ services:
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - ./docker/clickhouse/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
+      - ./docker/clickhouse/prometheus.xml:/etc/clickhouse-server/config.d/prometheus.xml:ro
     ports:
       - "127.0.0.1:8123:8123" # HTTP, host only
     ulimits:
@@ -129,7 +135,109 @@ services:
       retries: 90
     restart: unless-stopped
 
+  # --- monitoring (profile) ---------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v3.13.5 # the long-term-support line, supported to July 2027
+    profiles: [monitoring]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=2GB
+    volumes:
+      - ./docker/monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./docker/monitoring/prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  alertmanager:
+    image: prom/alertmanager:v0.34.2
+    profiles: [monitoring]
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --cluster.listen-address= # one instance: no gossip port
+    volumes:
+      - ./docker/monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9093/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  alertlog: # Alertmanager's receiver until a phone or email channel is chosen
+    image: pmrt-app:local
+    build:
+      context: .
+      dockerfile: docker/pmrt.Dockerfile
+    profiles: [monitoring]
+    command: ["pmrt.alertlog", "--out", "/var/log/pmrt/alerts.jsonl"]
+    volumes:
+      - alertlog-data:/var/log/pmrt
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    profiles: [monitoring]
+    # Refuses to start without an admin password from .env (not Grafana's default admin/admin)
+    entrypoint:
+      - /bin/sh
+      - -c
+      - '[ -n "$$GF_SECURITY_ADMIN_PASSWORD" ] || { echo "set GRAFANA_ADMIN_PASSWORD in .env" >&2; exit 1; }; exec /run.sh'
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/pmrt-overview.json
+    volumes:
+      - ./docker/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: unless-stopped
+
+  node-exporter: # the host's CPU, memory and disk
+    image: prom/node-exporter:v1.10.2
+    profiles: [monitoring]
+    command:
+      - --path.rootfs=/host
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.diskstats
+      - --collector.filesystem
+      - --collector.loadavg
+      - --collector.meminfo
+      - --collector.netdev
+      - --collector.pressure
+      - --collector.stat
+      - --collector.uname
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    restart: unless-stopped
+
 volumes:
   redpanda-data:
   clickhouse-data:
   normalizer-state:
+  prometheus-data:
+  alertmanager-data:
+  alertlog-data:
+  grafana-data:

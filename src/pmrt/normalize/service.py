@@ -14,9 +14,9 @@ frames go to the dead-letter topic.
 
 from __future__ import annotations
 
-import bisect
 import logging
 import time
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -26,6 +26,7 @@ import orjson
 from pmrt.capture.frames import RAW_TOPIC
 from pmrt.normalize import checkpoint
 from pmrt.normalize.derived import TOPICS
+from pmrt.normalize.histogram import LagHistogram
 from pmrt.normalize.processor import Processor
 from pmrt.normalize.replay import feed
 from pmrt.sink.clickhouse import DLQ_TOPIC
@@ -38,34 +39,6 @@ def _recv_ns(msg: Any) -> int:
         if key == "recv_ns" and value:
             return int(value)
     return 0
-
-
-class LagHistogram:
-    """Milliseconds in fixed buckets: enough for p50/p90/p99 without keeping every value."""
-
-    BOUNDS = (5, 10, 25, 50, 100, 250, 500, 1_000, 2_000, 5_000, 10_000, 30_000, 60_000)
-
-    def __init__(self) -> None:
-        self.counts = [0] * (len(self.BOUNDS) + 1)
-        self.total = 0
-
-    def add(self, ms: float) -> None:
-        self.counts[bisect.bisect_left(self.BOUNDS, ms)] += 1
-        self.total += 1
-
-    def quantile(self, q: float) -> float | None:
-        """The bucket bound below which ``q`` of the values fall (an upper estimate)."""
-        if not self.total:
-            return None
-        seen = 0
-        for bound, count in zip((*self.BOUNDS, float("inf")), self.counts, strict=True):
-            seen += count
-            if seen >= q * self.total:
-                return bound
-        return None
-
-    def summary(self) -> dict[str, float | None]:
-        return {f"p{int(q * 1000) / 10:g}": self.quantile(q) for q in (0.5, 0.9, 0.99, 0.999)}
 
 
 class Normalizer:
@@ -99,7 +72,9 @@ class Normalizer:
         self.checkpoint_every_s = checkpoint_every_s
         self.last_saved = time.monotonic()
         self.resumed_from: int | None = None  # the checkpoint offset this run started at, if any
-        self.saves: list[dict[str, float]] = []  # each checkpoint save: seconds and bytes
+        self.saves: deque[dict[str, float]] = deque(maxlen=20)  # recent saves: seconds and bytes
+        self.saves_total = 0
+        self.last_saved_unix: float | None = None
 
     def run(self, should_stop: Callable[[], bool]) -> None:
         from confluent_kafka import OFFSET_BEGINNING
@@ -184,6 +159,8 @@ class Normalizer:
             size = checkpoint.save(self.checkpoint_path, self.raw_topic, offset, self.processor.state())
             self.last_saved = time.monotonic()
             self.saves.append({"seconds": round(self.last_saved - started, 2), "bytes": size})
+            self.saves_total += 1
+            self.last_saved_unix = time.time()
             log.info(
                 "checkpoint saved at offset %d: %d bytes in %.2f s", offset, size, self.last_saved - started
             )

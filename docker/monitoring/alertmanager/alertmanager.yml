@@ -1,0 +1,39 @@
+# Alertmanager: groups alerts, holds back the ones a firing root cause already explains,
+# and sends the rest on. Until a phone or email channel is chosen, every alert goes to the
+# platform's own alert log (pmrt.alertlog): `docker compose logs alertlog` shows them, and
+# the chaos test reads the file to check that alerts arrived. Adding a channel is one more
+# receiver here; its secret goes in .env, never in this file.
+route:
+  receiver: log
+  group_by: [alertname, job]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # The always-firing Watchdog proves the pipeline works; a dead man's switch service
+    # (alerts if it stops hearing it) is the receiver it's meant for.
+    - receiver: heartbeat
+      matchers: ['alertname="Watchdog"']
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 5m
+
+receivers:
+  - name: log
+    webhook_configs:
+      - url: http://alertlog:9095/alerts
+        send_resolved: true
+  - name: heartbeat
+
+# One cause, one alert: when a service is down, the alerts that follow from it are held.
+inhibit_rules:
+  - source_matchers: ['alertname="TargetDown"', 'job="clickhouse"']
+    target_matchers: ['alertname=~"SinkInsertsFailing|SinkStalled|SinkBehind"']
+  - source_matchers: ['alertname="TargetDown"', 'job="capture"']
+    target_matchers: ['alertname=~"CaptureConnectionsDown|NormalizerStalled|SourceGaps"']
+  - source_matchers: ['alertname="TargetDown"', 'job="redpanda"']
+    target_matchers: ['alertname=~"CaptureOverflowing|CaptureDeliverySlow|NormalizerStalled|SinkStalled"']
+  # The critical version of an alert holds back its warning (DiskSpace, NormalizerBehind)
+  - source_matchers: ['severity="critical"']
+    target_matchers: ['severity="warning"']
+    equal: [alertname, instance]

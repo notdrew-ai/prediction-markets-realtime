@@ -38,6 +38,7 @@ from pmrt.capture.frames import CONTROL
 from pmrt.measure import as_int
 from pmrt.normalize import derived
 from pmrt.normalize.book import PRICE_UNITS, Book, to_size, to_units
+from pmrt.normalize.histogram import LagHistogram
 
 Emit = Callable[[str, dict[str, Any]], None]
 RECENT_MARKETS = 50_000  # lifecycle events are de-duplicated against this many recent markets
@@ -99,6 +100,7 @@ class Processor:
         self.active_by_minute: dict[int, set[str]] = {}  # minutes not yet swept
         self.active_counts: deque[int] = deque(maxlen=MINUTES_KEPT)  # tokens changed, swept minutes
         self.emitted: Counter[str] = Counter()
+        self.source_lag = LagHistogram()  # price changes: event time to receive time, ms
         self.clock: int | None = None  # newest event time seen, ms
         self.swept_minute: int | None = None
         self.swept_quarter: int | None = None
@@ -249,6 +251,8 @@ class Processor:
         elif type(ts) is not int:
             ts = as_int(ts)
         if kind == "price_change":
+            if recv_ms is not None and ts is not None:
+                self.source_lag.add(recv_ms - ts)  # Polymarket's event time to capture's receive time
             self._price_change(conn, event, ts)
         elif kind == "book":
             # When it was received, not its own timestamp (when the book last changed).

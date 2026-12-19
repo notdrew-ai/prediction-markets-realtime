@@ -3,7 +3,8 @@ name: Chaos test
 # Runs the whole platform from compose on the live market channel, breaks each part in
 # turn (kill -9 the normalizer, the sink and capture; ClickHouse down for 3 minutes;
 # capture's network cut for 60 s; Redpanda restarted), drains, then checks that nothing
-# was lost inside the platform or stored twice. Aggregates only leave the runner.
+# was lost inside the platform or stored twice, and that the failures raised the alerts
+# they should (and none that mean lost data). Aggregates only leave the runner.
 # Runs on pull requests that change the test itself; otherwise by hand.
 on:
   pull_request:
@@ -11,6 +12,7 @@ on:
       - .github/workflows/chaos.yml
       - scripts/chaos.sh
       - docker/chaos.compose.yaml
+      - src/pmrt/monitoring.py
   workflow_dispatch:
     inputs:
       step_seconds:
@@ -67,22 +69,37 @@ jobs:
         run: scripts/chaos.sh
 
       - name: Check the raw topic (nothing lost or repeated inside a session)
+        if: ${{ !cancelled() }}
         run: |
           set -a; source ./.env; set +a
           uv run python -m pmrt.verify_raw --brokers 127.0.0.1:19092 \
             --capture-summary out/capture.json --out out/verify.json > /dev/null
 
       - name: Check ClickHouse holds exactly the rows the raw topic implies
+        if: ${{ !cancelled() }}
         run: |
           set -a; source ./.env; set +a
           uv run python -m pmrt.verify_store --brokers 127.0.0.1:19092 --out out/store.json > /dev/null
 
       - name: Check nothing went to the dead-letter topic
+        if: ${{ !cancelled() }}
         run: |
           set -a; source ./.env; set +a
           uv run python -c 'from pmrt.sink.report import topic_messages; import json, sys
           n = topic_messages("127.0.0.1:19092", ["pm.dlq.v1"])["pm.dlq.v1"]
           print(json.dumps({"dead_letters": n})); sys.exit(1 if n else 0)' | tee out/dlq.json
+
+      - name: Check the monitoring (targets, metrics, recording rules; then the alerts fired)
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          echo "== while running"; jq -c . out/monitoring-metrics.json || status=1
+          jq -e .ok out/monitoring-metrics.json > /dev/null || status=1
+          uv run python -m pmrt.monitoring alerts --start "$(jq .start out/chaos-times.json)" \
+            --end "$(jq .end out/chaos-times.json)" --alert-log out/alerts.jsonl \
+            --out out/monitoring-alerts.json > /dev/null || status=1
+          echo "== alerts"; jq -c . out/monitoring-alerts.json || true
+          exit "$status"
 
       - name: Size the storage (every table merged first)
         if: always()
@@ -103,7 +120,9 @@ jobs:
         if: always()
         run: |
           cat out/chaos-events.txt 2>/dev/null || true
-          for f in out/verify.json out/store.json out/dlq.json out/pipeline.json; do echo "== $f"; jq -c . "$f" 2>/dev/null || true; done
+          for f in out/verify.json out/store.json out/dlq.json out/pipeline.json out/monitoring-metrics.json out/monitoring-alerts.json; do
+            echo "== $f"; jq -c . "$f" 2>/dev/null || true
+          done
           echo "== out/gaps.json"; cat out/gaps.json 2>/dev/null || true
           {
             echo '## Chaos test'
@@ -113,6 +132,7 @@ jobs:
             echo '```json'
             jq '{records, sessions, missing_inside_sessions, repeated, sessions_not_starting_at_1, against_capture}' out/verify.json 2>/dev/null || echo '{}'
             jq '{ok, raw_records_replayed, replay_seconds, tables}' out/store.json 2>/dev/null || echo '{}'
+            jq '{ok, fired, required_missing, forbidden_fired, delivery}' out/monitoring-alerts.json 2>/dev/null || echo '{}'
             echo '```'
             echo '```'
             cat out/gaps.json 2>/dev/null || true
@@ -131,8 +151,11 @@ jobs:
             out/dlq.json
             out/pipeline.json
             out/gaps.json
+            out/monitoring-metrics.json
+            out/monitoring-alerts.json
+            out/alerts.jsonl
           retention-days: 30
 
       - name: Logs on failure
         if: failure()
-        run: docker compose logs --no-color --tail 80
+        run: docker compose --profile monitoring logs --no-color --tail 80

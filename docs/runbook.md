@@ -1,0 +1,205 @@
+# Runbook
+
+One section per alert in `docker/monitoring/prometheus/rules/pmrt.yml`: what it means,
+what to look at first, and what usually fixes it. Every alert links here.
+
+Commands run on the host from the repository's folder. Grafana's **Platform overview**
+dashboard (127.0.0.1:3000, through an SSH tunnel on the VM) shows most of what's below.
+
+```bash
+docker compose ps                                   # what's running, what's restarting
+docker compose logs --tail 100 capture              # or normalizer, sink, redpanda, clickhouse
+docker compose --profile monitoring logs alertlog   # alerts received so far
+curl -s 127.0.0.1:9108/metrics | grep ^pmrt_        # capture's metrics (9109 normalizer, 9110 sink)
+```
+
+Severity: **critical** means data is being lost or soon will be; **warning** means
+something is degraded and needs a look within hours. A critical alert holds back its own
+warning, and an alert a down service explains is held back while that service is down.
+
+## TargetDown
+
+Prometheus couldn't scrape a service for a minute: it's stopped, restarting in a loop, or
+unreachable.
+
+- `docker compose ps`: is it up, and how many restarts? `docker compose logs --tail 200 <service>`.
+- Capture down: no data is being received. Each connection's gap is recorded when it comes back.
+- Normalizer or sink down: nothing is lost (the broker keeps 6 hours of raw records and a
+  day of derived rows); they catch up when restarted.
+- ClickHouse down: the sink retries until it's back, then catches up.
+- Start it again with `docker compose up -d <service>`; if it keeps exiting, the log's last
+  lines say why (a full disk and a bad `.env` are the usual causes).
+
+## CaptureNotStreaming
+
+Capture is up but has received no frames for 5 minutes.
+
+- `docker compose logs --tail 100 capture`: is it stuck listing markets (Polymarket's
+  Gamma API down or slow), or are connections opening and closing?
+- Check Polymarket's status and whether the market WebSocket address still answers.
+- A restart (`docker compose restart capture`) re-lists the markets and reconnects.
+
+## CaptureConnectionsDown
+
+More than 10% of the WebSocket connections have been closed for 2 minutes. Capture
+reconnects with backoff, so this means reconnecting keeps failing.
+
+- Closes by reason (Grafana, or `pmrt_capture_closes_total`): `1006` is the network, `4000
+  no PONG` a stalled connection, others come from the server.
+- Check the host's network and Polymarket's status.
+
+## CaptureOverflowing
+
+Capture can't hand records to Redpanda fast enough and is holding them in memory (up to
+512 MB, then it drops). Usually Redpanda is down, restarting or out of disk.
+
+- `docker compose ps redpanda`, `docker compose logs --tail 100 redpanda`.
+- Watch `pmrt_capture_sink{stat="overflow_bytes"}`: it should fall to 0 once the broker is back.
+
+## CaptureDroppingRecords
+
+The overflow filled up and capture dropped records: those messages are lost for good.
+Gaps are recorded for the affected connections.
+
+- Fix what stopped the broker (see CaptureOverflowing) first.
+- Note the time span in the incident log: the stored data has a hole there.
+
+## CaptureDeliverySlow
+
+The slowest 1% of records take more than 5 s to be acknowledged by Redpanda. The broker
+is overloaded or the host's disk is slow.
+
+- Host CPU and disk in Grafana; `docker stats` for who is using the cores.
+
+## UniverseRefreshStale
+
+Capture hasn't refreshed the market list for 30 minutes (it does every 5), so new markets
+aren't being subscribed. Usually Polymarket's Gamma API is failing.
+
+- `docker compose logs capture | grep -i universe`.
+
+## NormalizerBehind
+
+The newest record the normalizer has processed was received by capture more than 2 minutes
+ago (warning) or 15 minutes ago (critical), while capture is streaming.
+
+- CPU: the normalizer is one process on one core; `pmrt:process_cpu:cores` near 1.0 means
+  it's at its limit (the feed peaks near 18k records a second; on two shared cores it keeps
+  up to about 15-16k).
+- Right after a restart it's expected for a few minutes: it resumes from its checkpoint.
+- Raw records are kept 6 hours: behind for longer than that would lose data.
+
+## NormalizerStalled
+
+The normalizer processed nothing for 3 minutes while capture streams.
+
+- `docker compose logs --tail 100 normalizer`: a stuck consumer or a crash loop.
+- `docker compose restart normalizer`; it resumes from its checkpoint.
+
+## SourceLagging
+
+1% of price changes reach capture more than 30 s after Polymarket's own timestamp on
+them, for 10 minutes. Usually Polymarket's side (a slow feed, or a burst), sometimes the
+host (capture short of CPU, so frames wait in the socket).
+
+- Capture's CPU (`pmrt:process_cpu:cores{job="capture"}`) and the host's load: if capture is
+  busy, frames queue before they're read.
+- If the host is quiet, it's the source: note the span; the data is late, not lost.
+
+## SourceGaps
+
+More than 20 gaps were recorded in 5 minutes: many connections closed (or capture
+restarted) at once. Books are rebuilt from fresh snapshots, so the data recovers, but the
+gap spans may be missing updates.
+
+- Usually follows CaptureConnectionsDown, a capture restart, or a host network blip.
+- `SELECT reason, count(), sum(seconds) FROM pm.gaps WHERE time > now() - INTERVAL 1 HOUR GROUP BY reason`.
+
+## BooksDisagree
+
+More than 1% of rebuilt books disagree with the best prices Polymarket sends with each
+change. Either updates are being missed or the book logic has a bug.
+
+- Look for seq gaps (`pmrt_normalizer_seq_missing_updates_total`) and recent deploys.
+- A replay check (`python -m pmrt.normalize.check`) compares every book in detail.
+
+## BooksUnsynced
+
+More than 1% of books have had no fresh snapshot since their connection closed. Polymarket
+sends a snapshot when a token is subscribed; missing ones mean subscriptions failed (for
+example too many tokens on one connection).
+
+- `docker compose logs capture | grep -i subscribe`; restart capture to resubscribe everything.
+
+## DeadLetters
+
+Messages were set aside in `pm.dlq.v1`: frames the normalizer couldn't read, or rows
+ClickHouse rejected. Usually a change in Polymarket's message format (schema drift).
+
+- Read a few: `rpk topic consume pm.dlq.v1 -n 5` (inside the redpanda container, with the
+  SASL options from `.env`). The headers say where each came from.
+- Fix the parser or the schema, then replay the raw topic for the affected span.
+
+## CheckpointStale
+
+The normalizer hasn't saved a checkpoint for 3 intervals (normally every 5 minutes), so a
+restart would replay more of the raw buffer than it should.
+
+- `docker compose logs normalizer | grep -i checkpoint`: a full disk or a permissions
+  problem on the `normalizer-state` volume are the usual causes.
+
+## SinkInsertsFailing
+
+The sink's inserts have failed for a minute; it keeps retrying with backoff, and nothing
+is committed until rows are stored, so nothing is lost.
+
+- `docker compose logs --tail 50 sink`: the ClickHouse error. Connection refused means
+  ClickHouse is down (see TargetDown); "too many parts" see ClickHouseTooManyParts.
+
+## SinkStalled
+
+Nothing was stored for 10 minutes while the normalizer publishes.
+
+- `docker compose logs --tail 100 sink`; `docker compose restart sink`.
+
+## SinkBehind
+
+The sink has more than 2 million derived rows still to store (about 6 minutes at the
+measured rate). Derived topics are kept 24 hours.
+
+- ClickHouse slow (inserts, merges, memory)? The sink's insert time in Grafana.
+
+## ClickHouseTooManyParts
+
+A partition has more than 300 active parts (warning), or ClickHouse refused inserts
+(critical). Merges aren't keeping up: too many small inserts, or the host is short of CPU
+or disk.
+
+- `SELECT table, partition, count() FROM system.parts WHERE active GROUP BY table, partition ORDER BY 3 DESC LIMIT 5`.
+- Bigger sink batches, or less load on the host, let merges catch up.
+
+## DiskSpace
+
+The host's disk is more than 70% full (warning) or 85% (critical), or Redpanda reports
+its disk low. Retention is set to fit 200 GB: ClickHouse TTLs (top of book 21 days, depth
+60, 15-minute books 14), the raw topic 6 hours or 40 GiB, derived topics 24 hours.
+
+- `docker system df`, `du -sh /var/lib/docker/volumes/*`.
+- Shorten a TTL (`ALTER TABLE ... MODIFY TTL`) or the raw topic's retention.
+
+## Watchdog
+
+Always firing on purpose: it proves rules are evaluated and alerts can reach a receiver.
+Pointed at a dead man's switch service, its silence would be the alert.
+
+## AlertsNotDelivered
+
+Alertmanager can't deliver notifications to a receiver: alerts may be going unseen.
+
+- `docker compose --profile monitoring logs --tail 50 alertmanager alertlog`.
+
+## RulesFailing
+
+Prometheus failed to evaluate some rules (a bad expression, or a query too heavy).
+
+- Prometheus's Rules page (127.0.0.1:9090/rules) shows the error for each rule.

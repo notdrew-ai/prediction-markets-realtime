@@ -9,9 +9,10 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, start_http_server
+from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
 
 from pmrt.capture.frames import Record
+from pmrt.metrics import serve
 
 NAMESPACE = "pmrt_capture"
 
@@ -58,7 +59,7 @@ class Metrics:
         )
 
     def serve(self, port: int, addr: str = "0.0.0.0") -> None:  # noqa: S104 (inside the container network)
-        start_http_server(port, addr=addr, registry=self.registry)
+        serve(self.registry, port, addr)
 
     # Events, called by connections
     def frame(self, conn: str, size: int) -> None:

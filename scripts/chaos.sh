@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Chaos test: run the whole platform from compose on the live market channel, break each
 # part in turn, drain, then check that nothing was lost inside the platform or stored
-# twice. For CI or a throwaway host only: it kills services and cuts the network.
+# twice. Prometheus and Alertmanager run alongside, so the same failures also test the
+# alerts (pmrt.monitoring). For CI or a throwaway host only: it kills services and cuts
+# the network.
 #
 #   STEP_S=120 scripts/chaos.sh    # seconds between failures (default 120)
 #
@@ -10,7 +12,7 @@ set -euo pipefail
 
 STEP_S=${STEP_S:-120}
 OUT=out
-COMPOSE=(docker compose -f compose.yaml -f docker/chaos.compose.yaml)
+COMPOSE=(docker compose --profile monitoring -f compose.yaml -f docker/chaos.compose.yaml)
 mkdir -p "$OUT" && chmod 777 "$OUT" # capture runs as uid 10001 and writes its summary here
 
 log() { echo "$(date -u +%FT%TZ) $*" | tee -a "$OUT/chaos-events.txt"; }
@@ -33,7 +35,7 @@ wait_caught_up() { # group, timeout in seconds
 }
 
 log "start"
-"${COMPOSE[@]}" up -d --wait --wait-timeout 300
+"${COMPOSE[@]}" up -d --wait --wait-timeout 300 --scale grafana=0 # dashboards aren't needed here
 log "raw topic partitions: $("${COMPOSE[@]}" exec -T redpanda bash -c 'rpk topic describe pm.raw.v1 \
   -X brokers=127.0.0.1:9092 -X user="$KAFKA_SASL_USERNAME" -X pass="$KAFKA_SASL_PASSWORD" \
   -X sasl.mechanism=SCRAM-SHA-256' | awk '$1 == "PARTITIONS" {print $2}')"
@@ -43,11 +45,16 @@ until curl -fs 127.0.0.1:9108/metrics | grep -Eq '^pmrt_capture_bytes_total [1-9
   sleep 5
 done
 log "capture streaming"
+started=$(date +%s)
 
 sleep "$STEP_S"; log "kill -9 normalizer (mid-batch), back in 15 s"
 "${COMPOSE[@]}" kill -s SIGKILL normalizer; sleep 15; "${COMPOSE[@]}" start normalizer
 
-sleep "$STEP_S"; log "kill -9 sink (mid-batch), back in 15 s"
+sleep "$STEP_S"
+resumed=$("${COMPOSE[@]}" logs --no-color normalizer 2>&1 \
+  | grep -Eo 'resumed from the checkpoint.*|starting from the beginning' | tail -n 1 || true)
+log "normalizer restarted: ${resumed:-no checkpoint line in its log}"
+log "kill -9 sink (mid-batch), back in 15 s"
 "${COMPOSE[@]}" kill -s SIGKILL sink; sleep 15; "${COMPOSE[@]}" start sink
 
 sleep "$STEP_S"; log "ClickHouse down for 3 minutes"
@@ -55,7 +62,10 @@ sleep "$STEP_S"; log "ClickHouse down for 3 minutes"
 log "ClickHouse back"
 
 sleep "$STEP_S"; log "capture's network cut for 60 s (Polymarket and the broker both unreachable)"
-docker network disconnect pmrt_default pmrt-capture-1; sleep 60; docker network connect pmrt_default pmrt-capture-1
+# Reconnected with its service name, as before the cut: without --alias, "capture" stops
+# resolving on the network and Prometheus can't scrape it (the first monitored run found it).
+docker network disconnect pmrt_default pmrt-capture-1; sleep 60
+docker network connect --alias capture pmrt_default pmrt-capture-1
 log "capture's network back"
 
 sleep "$STEP_S"; log "restart Redpanda"
@@ -65,7 +75,13 @@ log "Redpanda back"
 sleep "$STEP_S"; log "kill -9 capture, back in 10 s (every connection reconnects: a snapshot storm)"
 "${COMPOSE[@]}" kill -s SIGKILL capture; sleep 10; "${COMPOSE[@]}" start capture
 
-sleep "$STEP_S"; log "stop capture (graceful), then drain"
+sleep "$STEP_S"; log "check the monitoring while everything runs (targets, metrics, recording rules)"
+uv run python -m pmrt.monitoring metrics --out "$OUT/monitoring-metrics.json" > /dev/null \
+  || log "monitoring check failed (see monitoring-metrics.json)"
+ended=$(date +%s)
+printf '{"start": %s, "end": %s}\n' "$started" "$ended" > "$OUT/chaos-times.json"
+
+log "stop capture (graceful), then drain"
 "${COMPOSE[@]}" stop capture
 wait_caught_up pmrt-normalizer 1200
 "${COMPOSE[@]}" stop normalizer # writes the rows still open, then commits

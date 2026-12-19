@@ -18,11 +18,13 @@ import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from prometheus_client import CollectorRegistry, Counter, Gauge, start_http_server
+from prometheus_client import CollectorRegistry
 
 from pmrt.kafka import client_config
+from pmrt.metrics import serve
 from pmrt.normalize.derived import TOPICS
 from pmrt.sink.clickhouse import DLQ_TOPIC, ClickHouseHttp, Loader, SinkStats, apply_schema, run
+from pmrt.sink.metrics import SinkCollector
 
 log = logging.getLogger("pmrt.sink")
 
@@ -51,13 +53,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         stream=sys.stdout,
     )
 
-    registry = CollectorRegistry()
-    rows = Counter("pmrt_sink_rows", "Rows stored, by table", ["table"], registry=registry)
-    dead = Gauge("pmrt_sink_dead_letters", "Rows sent to the dead-letter topic", registry=registry)
-    retries = Gauge("pmrt_sink_retries", "Insert retries", registry=registry)
-    if args.metrics_port:
-        start_http_server(args.metrics_port, registry=registry)
-
     stopping = False
 
     def stop(*_: object) -> None:
@@ -67,12 +62,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 
+    # Metrics are served from the start, so a sink waiting for ClickHouse shows as up and failing.
+    stats = SinkStats()
+    registry = CollectorRegistry()
+    registry.register(SinkCollector(stats))
+    serve(registry, args.metrics_port)
+
     clickhouse = ClickHouseHttp(
         args.clickhouse_url,
         os.environ.get("CLICKHOUSE_USER", "pmrt"),
         os.environ.get("CLICKHOUSE_PASSWORD", ""),
     )
-    wait_for_clickhouse(clickhouse, lambda: stopping)
+    wait_for_clickhouse(clickhouse, lambda: stopping, stats)
     log.info("schema applied (%d statements)", apply_schema(clickhouse))
 
     consumer = Consumer(
@@ -99,18 +100,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if dlq.flush(30):
             raise RuntimeError("dead-letter row not delivered")
 
-    loader = Loader(clickhouse, dead_letter, stop=lambda: stopping)
-    seen: dict[str, int] = {}
+    loader = Loader(clickhouse, dead_letter, stop=lambda: stopping, stats=stats)
     last_batch: list[float | None] = [None]  # the idle timer starts with the first batch
 
     def on_batch(stats: SinkStats) -> None:
-        for table, count in stats.rows.items():
-            delta = count - seen.get(table, 0)
-            if delta:
-                rows.labels(table).inc(delta)
-            seen[table] = count
-        dead.set(stats.dead_letters)
-        retries.set(stats.retries)
         last_batch[0] = time.monotonic()
 
     def should_stop() -> bool:
@@ -134,15 +127,23 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def wait_for_clickhouse(
-    clickhouse: ClickHouseHttp, stopping: Callable[[], bool], timeout_s: float = 300
+    clickhouse: ClickHouseHttp,
+    stopping: Callable[[], bool],
+    stats: SinkStats | None = None,
+    timeout_s: float = 300,
 ) -> None:
-    """ClickHouse can come up after the sink (compose, a reboot): wait for it, up to ``timeout_s``."""
+    """ClickHouse can come up after the sink (compose, a reboot): wait for it, up to ``timeout_s``.
+    While it waits, ``stats`` shows inserts as failing."""
     deadline = time.monotonic() + timeout_s
     while True:
         try:
             clickhouse.query("SELECT 1")
+            if stats is not None:
+                stats.failing_since = None
             return
         except Exception as exc:  # any failure here means "not ready yet"
+            if stats is not None and stats.failing_since is None:
+                stats.failing_since = time.time()
             if time.monotonic() > deadline or stopping():
                 raise SystemExit(f"ClickHouse not reachable: {exc!r}") from exc
             log.info("waiting for ClickHouse: %r", exc)
