@@ -2,8 +2,8 @@
 
 ``feed`` turns one Kafka message into ``Processor.record``'s arguments, including the
 record's position (session and number), which trades take their id from. ``replay``
-reads a topic from the start to the end offsets seen when it began, so a check run
-after the services stop sees exactly what they saw.
+reads a topic from the start to the end offsets seen when it began, in receive order
+across partitions, so a check run after the services stop derives what they derived.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from typing import Any
 
 from pmrt.capture.frames import parse_headers
 from pmrt.kafka import client_config
+from pmrt.normalize.merge import TimeOrderedMerge
 from pmrt.normalize.processor import Processor
 
 
@@ -29,9 +30,19 @@ def feed(processor: Processor, msg: Any) -> None:
     )
 
 
+def pace(consumer: Any, topic: str, merge: TimeOrderedMerge) -> None:
+    """Pause partitions far ahead in time of the others, and resume them once drained."""
+    from confluent_kafka import TopicPartition
+
+    if paused := merge.to_pause():
+        consumer.pause([TopicPartition(topic, p) for p in paused])
+    if resumed := merge.to_resume():
+        consumer.resume([TopicPartition(topic, p) for p in resumed])
+
+
 def replay(brokers: str, topic: str, processor: Processor, timeout_s: float = 1800.0) -> int:
-    """Every record of ``topic`` up to the end offsets seen at the start; returns the count.
-    Each partition is read in order (a connection's records are all on one partition)."""
+    """Every record of ``topic`` up to the end offsets seen at the start, released across
+    partitions in receive order (see ``merge``); returns the count."""
     from confluent_kafka import Consumer, TopicPartition
 
     consumer = Consumer(
@@ -45,6 +56,7 @@ def replay(brokers: str, topic: str, processor: Processor, timeout_s: float = 18
         )
     )
     records = 0
+    merge = TimeOrderedMerge()
     try:
         metadata = consumer.list_topics(topic, timeout=30)
         ends: dict[int, int] = {}
@@ -55,17 +67,24 @@ def replay(brokers: str, topic: str, processor: Processor, timeout_s: float = 18
                 ends[p] = high
                 assignment.append(TopicPartition(topic, p, low))
         consumer.assign(assignment)
+        merge.assign(ends)
+        reading = set(ends)
         deadline = time.monotonic() + timeout_s
-        while ends and time.monotonic() < deadline:
+        while (reading or merge.buffered()) and time.monotonic() < deadline:
             for msg in consumer.consume(num_messages=5000, timeout=1.0):
-                if msg.error() or msg.partition() not in ends:
-                    continue
+                p = msg.partition()
+                if msg.error() or p not in reading or msg.offset() >= ends[p]:
+                    continue  # an error event, or newer than the end seen at the start
+                merge.add(msg)
+                if msg.offset() + 1 >= ends[p]:
+                    merge.end(p)
+                    reading.discard(p)
+            for msg in merge.ready():
                 feed(processor, msg)
                 records += 1
-                if msg.offset() + 1 >= ends[msg.partition()]:
-                    ends.pop(msg.partition())
-        if ends:
-            raise TimeoutError(f"partitions not read to the end in {timeout_s} s: {sorted(ends)}")
+            pace(consumer, topic, merge)
+        if reading or merge.buffered():
+            raise TimeoutError(f"partitions not read to the end in {timeout_s} s: {sorted(reading)}")
     finally:
         consumer.close()
     return records

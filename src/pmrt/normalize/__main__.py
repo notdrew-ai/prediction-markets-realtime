@@ -69,7 +69,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 
-    consumer = Consumer(client_config(args.brokers, **{"group.id": args.group, "enable.auto.commit": False}))
+    consumer = Consumer(
+        client_config(
+            args.brokers,
+            **{
+                "group.id": args.group,
+                "enable.auto.commit": False,
+                "enable.partition.eof": True,  # the merge needs to know when a partition is at its end
+                "fetch.wait.max.ms": 100,
+            },
+        )
+    )
     producer = Producer(
         client_config(
             args.brokers,

@@ -77,6 +77,13 @@ jobs:
           set -a; source ./.env; set +a
           uv run python -m pmrt.verify_store --brokers 127.0.0.1:19092 --out out/store.json > /dev/null
 
+      - name: Check nothing went to the dead-letter topic
+        run: |
+          set -a; source ./.env; set +a
+          uv run python -c 'from pmrt.sink.report import topic_messages; import json, sys
+          n = topic_messages("127.0.0.1:19092", ["pm.dlq.v1"])["pm.dlq.v1"]
+          print(json.dumps({"dead_letters": n})); sys.exit(1 if n else 0)' | tee out/dlq.json
+
       - name: Gaps the platform recorded
         if: always()
         run: |
@@ -89,13 +96,13 @@ jobs:
       - name: Summary
         if: always()
         run: |
-          cat out/chaos-events.txt out/restarts.txt 2>/dev/null || true
-          for f in out/verify.json out/store.json; do echo "== $f"; jq -c . "$f" 2>/dev/null || true; done
+          cat out/chaos-events.txt 2>/dev/null || true
+          for f in out/verify.json out/store.json out/dlq.json; do echo "== $f"; jq -c . "$f" 2>/dev/null || true; done
           echo "== out/gaps.json"; cat out/gaps.json 2>/dev/null || true
           {
             echo '## Chaos test'
             echo '```'
-            cat out/chaos-events.txt out/restarts.txt 2>/dev/null || true
+            cat out/chaos-events.txt 2>/dev/null || true
             echo '```'
             echo '```json'
             jq '{records, sessions, missing_inside_sessions, repeated, sessions_not_starting_at_1, against_capture}' out/verify.json 2>/dev/null || echo '{}'
@@ -113,9 +120,9 @@ jobs:
           name: chaos-${{ github.run_id }}
           path: |
             out/chaos-events.txt
-            out/restarts.txt
             out/verify.json
             out/store.json
+            out/dlq.json
             out/gaps.json
           retention-days: 30
 

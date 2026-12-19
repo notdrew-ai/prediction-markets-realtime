@@ -70,7 +70,3 @@ log "normalizer stopped"
 wait_caught_up pmrt-sink 900
 "${COMPOSE[@]}" stop sink
 log "sink stopped; drained"
-
-for service in capture normalizer sink clickhouse redpanda; do
-  echo "$service restarts: $(docker inspect -f '{{.RestartCount}}' "pmrt-$service-1")"
-done | tee "$OUT/restarts.txt"

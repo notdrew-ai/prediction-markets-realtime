@@ -159,7 +159,11 @@ def normalize(topic: str, expected: int) -> Recording:
     from confluent_kafka import Consumer, Producer
 
     group = f"test-normalizer-{uuid.uuid4().hex[:8]}"
-    consumer = Consumer(client_config(BROKERS, **{"group.id": group, "enable.auto.commit": False}))
+    consumer = Consumer(
+        client_config(
+            BROKERS, **{"group.id": group, "enable.auto.commit": False, "enable.partition.eof": True}
+        )
+    )
     producer = Producer(client_config(BROKERS, **{"acks": "all", "enable.idempotence": True}))
     normalizer = Recording(consumer, producer, raw_topic=topic)
     deadline = time.monotonic() + 60

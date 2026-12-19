@@ -80,8 +80,9 @@ class FakeConsumer:
         out, self.records = self.records[:num_messages], self.records[num_messages:]
         return out
 
-    def commit(self, asynchronous: bool = True) -> None:
+    def commit(self, offsets=None, asynchronous: bool = True) -> None:
         self.commits.append(len(self.producer.queue))
+        self.offsets = offsets
 
 
 def trade(ts: int) -> bytes:
