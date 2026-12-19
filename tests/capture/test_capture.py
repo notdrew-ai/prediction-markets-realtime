@@ -138,6 +138,10 @@ def test_add_and_remove_tokens_on_an_open_connection():
     ]
     assert list(conn.tokens) == ["t2", "t3"]
     assert events(sink.records)[2:4] == ["subscribe", "unsubscribe"]
+    # The normalizer drops books by these lists: the whole set at connect, and what left.
+    controls = [json.loads(r.payload) for r in sink.records if r.kind == CONTROL]
+    assert controls[1] == {"event": "subscribed", "tokens": 1, "assets": ["t1"]}
+    assert controls[3] == {"event": "unsubscribe", "tokens": 1, "total": 2, "assets": ["t1"]}
 
 
 def test_no_pong_closes_and_reconnects():

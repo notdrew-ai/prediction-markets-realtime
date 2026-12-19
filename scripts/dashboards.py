@@ -197,8 +197,9 @@ OVERVIEW = [
                 [
                     Q("sum(pmrt_normalizer_books)", "in memory"),
                     Q("sum(pmrt_normalizer_books_unsynced)", "waiting for a snapshot"),
+                    Q("sum(increase(pmrt_normalizer_books_evicted_total[1h]))", "dropped in the last hour"),
                 ],
-                "One book per outcome token",
+                "One book per subscribed outcome token; a closed market's books are dropped",
             ),
             Panel(
                 "Gaps and missed updates",

@@ -58,6 +58,11 @@ class NormalizerCollector(Collector):
             dict(p.late_by_conn),
         )
         yield gauge("pmrt_normalizer_books", "Books in memory", len(p.books))
+        yield counter(
+            "pmrt_normalizer_books_evicted",
+            "Books dropped because capture no longer subscribes their token (its market closed)",
+            p.counts["books_evicted"],
+        )
         yield gauge(
             "pmrt_normalizer_books_unsynced",
             "Books whose connection closed since their last snapshot",
