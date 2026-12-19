@@ -84,7 +84,8 @@ jobs:
           set -a; source ./.env; set +a
           mkdir -p out
           /usr/bin/time -v -o out/time-normalizer.txt .venv/bin/python -m pmrt.normalize --metrics-port 0 \
-            --until-idle-s 45 --summary-out out/normalizer.json > out/normalizer.log 2>&1 &
+            --until-idle-s 45 --summary-out out/normalizer.json \
+            --checkpoint-path out/normalizer.ckpt.json.gz --checkpoint-every-s 60 > out/normalizer.log 2>&1 &
           normalizer=$!
           /usr/bin/time -v -o out/time-sink.txt .venv/bin/python -m pmrt.sink --metrics-port 0 \
             --until-idle-s 120 --summary-out out/sink.json > out/sink.log 2>&1 &

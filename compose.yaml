@@ -76,6 +76,10 @@ services:
       KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:?set it in .env}
       KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:?set it in .env}
       METRICS_PORT: "9109"
+      CHECKPOINT_PATH: /var/lib/pmrt/normalizer.ckpt.json.gz
+      CHECKPOINT_EVERY_S: ${CHECKPOINT_EVERY_S:-300}
+    volumes:
+      - normalizer-state:/var/lib/pmrt # the checkpoint, so a restart doesn't replay 6 hours
     ports:
       - "127.0.0.1:9109:9109"
     stop_grace_period: 90s
@@ -128,3 +132,4 @@ services:
 volumes:
   redpanda-data:
   clickhouse-data:
+  normalizer-state:

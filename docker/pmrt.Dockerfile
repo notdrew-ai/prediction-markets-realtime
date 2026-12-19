@@ -19,7 +19,8 @@ COPY README.md ./
 COPY src ./src
 RUN uv sync --frozen --no-dev --no-editable
 
-RUN useradd --system --uid 10001 --no-create-home pmrt
+RUN useradd --system --uid 10001 --no-create-home pmrt \
+    && mkdir -p /var/lib/pmrt && chown pmrt /var/lib/pmrt  # the normalizer's checkpoint lives here
 USER pmrt
 
 ENV PATH="/app/.venv/bin:$PATH"
