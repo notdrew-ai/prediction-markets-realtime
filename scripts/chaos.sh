@@ -34,6 +34,9 @@ wait_caught_up() { # group, timeout in seconds
 
 log "start"
 "${COMPOSE[@]}" up -d --wait --wait-timeout 300
+log "raw topic partitions: $("${COMPOSE[@]}" exec -T redpanda bash -c 'rpk topic describe pm.raw.v1 \
+  -X brokers=127.0.0.1:9092 -X user="$KAFKA_SASL_USERNAME" -X pass="$KAFKA_SASL_PASSWORD" \
+  -X sasl.mechanism=SCRAM-SHA-256' | awk '$1 == "PARTITIONS" {print $2}')"
 deadline=$((SECONDS + 600))
 until curl -fs 127.0.0.1:9108/metrics | grep -Eq '^pmrt_capture_bytes_total [1-9]'; do
   ((SECONDS < deadline)) || { log "capture never started streaming"; exit 1; }
