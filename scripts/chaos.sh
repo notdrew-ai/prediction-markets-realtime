@@ -94,6 +94,8 @@ printf '{"start": %s, "end": %s}\n' "$started" "$ended" > "$OUT/chaos-times.json
 log "stop capture (graceful), then drain"
 "${COMPOSE[@]}" stop capture
 wait_caught_up pmrt-normalizer 1200
+dropped=$(curl -fs 127.0.0.1:9109/metrics | awk '$1 == "pmrt_normalizer_books_evicted_total" {print int($2)}')
+log "normalizer dropped ${dropped:-?} books since its restart (tokens capture unsubscribed, or moved)"
 "${COMPOSE[@]}" stop normalizer # writes the rows still open, then commits
 log "normalizer stopped"
 wait_caught_up pmrt-sink 900
