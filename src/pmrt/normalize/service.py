@@ -105,7 +105,9 @@ class Normalizer:
         last_commit = time.monotonic()
         try:
             while not should_stop():
-                for msg in self.consumer.consume(num_messages=5_000, timeout=0.5):
+                # consume() waits to fill its batch, so the batch size is latency: 500 records
+                # are ~30 ms at a busy 16k a second (5,000 were ~300 ms).
+                for msg in self.consumer.consume(num_messages=500, timeout=0.1):
                     if msg.error():
                         log.warning("consumer error: %s", msg.error())
                         continue
