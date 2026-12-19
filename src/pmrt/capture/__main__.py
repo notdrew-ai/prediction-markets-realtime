@@ -108,6 +108,7 @@ def summarize(service: CaptureService, sink: Sink, pending: int, started: float)
         "tokens": sum(len(c.tokens) for c in service.connections),
         "universe_refreshes": service.refreshes,
         "started_from_saved_universe": service.started_from_cache,
+        "resumed_saved_plan": service.resumed_plan,
         "sessions": sessions,
         "records_numbered": sum(s["last_seq"] for s in sessions),
         "sink": sink.stats(),
@@ -139,23 +140,27 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
         universe = measure.fetch_universe(args.volume_min, max_markets=args.max_markets)
         metrics.universe_refresh.set(time.time())
         log.info("universe: %d markets, %d tokens", universe.markets_used, len(universe.tokens))
-        if args.universe_cache and universe.tokens:
-            try:
-                universe_cache.save(args.universe_cache, universe, args.volume_min)
-            except OSError:
-                log.exception("couldn't save the universe to %s", args.universe_cache)
         return universe
 
-    cached = None
+    def on_planned(universe: measure.Universe, plan: list[list[str]]) -> None:
+        """Save each listing the service applied, with each connection's tokens."""
+        if args.universe_cache and universe.tokens:
+            try:
+                universe_cache.save(args.universe_cache, universe, args.volume_min, plan)
+            except OSError:
+                log.exception("couldn't save the universe to %s", args.universe_cache)
+
+    cached = cached_plan = None
     if args.universe_cache:
         saved = universe_cache.load(args.universe_cache, args.volume_min, args.universe_cache_max_age_s)
         if saved is not None:
-            cached, saved_unix = saved
+            cached, saved_unix, cached_plan = saved
             metrics.universe_refresh.set(saved_unix)
             log.info(
-                "reconnecting from the saved universe (%d tokens, %.0f s old); listing again now",
+                "reconnecting from the saved universe (%d tokens, %.0f s old, %s); listing again now",
                 len(cached.tokens),
                 time.time() - saved_unix,
+                f"same {len(cached_plan)} connections" if cached_plan else "dealt again",
             )
 
     def on_plan(connections: int, tokens: int) -> None:
@@ -177,6 +182,8 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
         on_plan=on_plan,
         on_started=on_started,
         cached=cached,
+        cached_plan=cached_plan,
+        on_planned=on_planned,
     )
     started = time.time()
     await service.run(stop)
