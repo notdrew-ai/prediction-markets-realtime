@@ -130,6 +130,10 @@ class SinkStats:
     dead_letters: int = 0
     retries: int = 0
     splits: int = 0
+    inserts: int = 0  # successful INSERTs, and the seconds they took in total
+    insert_seconds: float = 0.0
+    failing_since: float | None = None  # unix time inserts started failing; None while they work
+    last_stored: float | None = None  # unix time of the last successful insert
 
 
 class Loader:
@@ -143,13 +147,14 @@ class Loader:
         backoff_s: tuple[float, float] = (1.0, 30.0),
         sleep: Callable[[float], None] = time.sleep,
         stop: Callable[[], bool] = lambda: False,
+        stats: SinkStats | None = None,
     ) -> None:
         self.inserter = inserter
         self.dead_letter = dead_letter
         self.backoff_s = backoff_s
         self.sleep = sleep
         self.stop = stop
-        self.stats = SinkStats()
+        self.stats = stats if stats is not None else SinkStats()
 
     def load(self, batch: dict[str, list[bytes]]) -> bool:
         """Insert every table's rows; False only if stopped before everything was stored."""
@@ -164,11 +169,14 @@ class Loader:
         while True:
             try:
                 self._insert_isolating(table, rows)
+                self.stats.failing_since = None
                 return True
             except InsertError as exc:
                 log.warning("insert into %s failed, retrying in %.0f s: %s", table, delay, exc)
             except OSError as exc:  # connection refused, reset, timeout
                 log.warning("insert into %s failed, retrying in %.0f s: %r", table, delay, exc)
+            if self.stats.failing_since is None:
+                self.stats.failing_since = time.time()
             if self.stop():
                 return False
             self.stats.retries += 1
@@ -176,6 +184,7 @@ class Loader:
             delay = min(self.backoff_s[1], delay * 2)
 
     def _insert_isolating(self, table: str, rows: list[bytes]) -> None:
+        started = time.monotonic()
         try:
             self.inserter.insert(table, rows)
         except InsertError as exc:
@@ -191,6 +200,9 @@ class Loader:
             self._insert_isolating(table, rows[half:])
             return
         self.stats.rows[table] = self.stats.rows.get(table, 0) + len(rows)
+        self.stats.inserts += 1
+        self.stats.insert_seconds += time.monotonic() - started
+        self.stats.last_stored = time.time()
 
 
 def run(

@@ -19,10 +19,12 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from prometheus_client import CollectorRegistry, Gauge, start_http_server
+from prometheus_client import CollectorRegistry
 
 from pmrt.capture.frames import RAW_TOPIC
 from pmrt.kafka import client_config
+from pmrt.metrics import serve
+from pmrt.normalize.metrics import NormalizerCollector
 from pmrt.normalize.service import Normalizer
 
 log = logging.getLogger("pmrt.normalize")
@@ -57,22 +59,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
         stream=sys.stdout,
     )
-
-    registry = CollectorRegistry()
-    records = Gauge("pmrt_normalizer_records", "Raw records processed", registry=registry)
-    published = Gauge("pmrt_normalizer_published", "Derived rows published", registry=registry)
-    books = Gauge("pmrt_normalizer_books", "Books in memory", registry=registry)
-    missing = Gauge("pmrt_normalizer_seq_missing", "Updates missed at the source (seq)", registry=registry)
-    match = Gauge(
-        "pmrt_normalizer_best_price_match_rate",
-        "Messages whose rebuilt best prices match Polymarket's",
-        registry=registry,
-    )
-    dead = Gauge(
-        "pmrt_normalizer_dead_letters", "Raw frames sent to the dead-letter topic", registry=registry
-    )
-    if args.metrics_port:
-        start_http_server(args.metrics_port, registry=registry)
 
     stopping = False
 
@@ -109,25 +95,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     )
 
-    def progress(n: Normalizer) -> None:
-        summary = n.processor
-        records.set(n.records)
-        published.set(n.published)
-        books.set(len(summary.books))
-        missing.set(summary.missing)
-        dead.set(n.dead_letters)
-        total = sum(v for k, v in summary.check.items() if k.startswith("message.synced"))
-        if total:
-            match.set(summary.check["message.synced.match"] / total)
-
     normalizer = Normalizer(
         consumer,
         producer,
         raw_topic=args.topic,
-        on_progress=progress,
         checkpoint_path=args.checkpoint_path,
         checkpoint_every_s=args.checkpoint_every_s,
     )
+    registry = CollectorRegistry()
+    registry.register(NormalizerCollector(normalizer))
+    serve(registry, args.metrics_port)
 
     def should_stop() -> bool:  # the idle timer starts with the first raw record
         last = normalizer.last_record_at
@@ -153,8 +130,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "published": normalizer.published,
         "dead_letters": normalizer.dead_letters,
         "resumed_from_offset": normalizer.resumed_from,
-        "checkpoint_saves": normalizer.saves[-5:],
+        "checkpoint_saves": list(normalizer.saves)[-5:],
         "receive_to_processed_ms_at_most": normalizer.lag_ms.summary(),
+        "source_event_to_receive_ms_at_most": normalizer.processor.source_lag.summary(),
         "derived_json_bytes": dict(sorted(normalizer.json_bytes.items())),
         **normalizer.processor.summary(),
     }

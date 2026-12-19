@@ -1,0 +1,294 @@
+# Recording and alerting rules for the platform. Tested by promtool in CI
+# (docker/monitoring/prometheus/tests/pmrt.test.yml) and against real failures by the
+# chaos test. Each alert has a section in docs/runbook.md: what it means, what to check.
+#
+# Severity: critical = data is being lost or will be soon; warning = something is degraded
+# or will need a person within hours. Annotations use labels only (no values), so the
+# messages are stable and the tests can match them exactly.
+groups:
+  - name: pmrt-recording
+    rules:
+      - record: pmrt:capture_frames:rate1m
+        expr: sum(rate(pmrt_capture_frames_total[1m]))
+      - record: pmrt:normalizer_records:rate1m
+        expr: sum(rate(pmrt_normalizer_records_total[1m]))
+      - record: pmrt:normalizer_rows:rate1m
+        expr: sum by (kind) (rate(pmrt_normalizer_rows_total[1m]))
+      - record: pmrt:sink_rows:rate1m
+        expr: sum by (table) (rate(pmrt_sink_rows_total[1m]))
+      - record: pmrt:capture_delivery_seconds:p50
+        expr: histogram_quantile(0.5, sum by (le) (rate(pmrt_capture_delivery_seconds_bucket[5m])))
+      - record: pmrt:capture_delivery_seconds:p99
+        expr: histogram_quantile(0.99, sum by (le) (rate(pmrt_capture_delivery_seconds_bucket[5m])))
+      - record: pmrt:normalizer_receive_to_processed_seconds:p99
+        expr: histogram_quantile(0.99, sum by (le) (rate(pmrt_normalizer_receive_to_processed_seconds_bucket[5m])))
+      # Polymarket's own lag: its event time to capture receiving the event (price changes)
+      - record: pmrt:source_lag_seconds:p50
+        expr: histogram_quantile(0.5, sum by (le) (rate(pmrt_normalizer_source_lag_seconds_bucket[5m])))
+      - record: pmrt:source_lag_seconds:p99
+        expr: histogram_quantile(0.99, sum by (le) (rate(pmrt_normalizer_source_lag_seconds_bucket[5m])))
+      # How far behind capture the normalizer is, in seconds of capture's receive time.
+      - record: pmrt:normalizer_behind:seconds
+        expr: time() - max(pmrt_normalizer_newest_received_timestamp_seconds)
+      # Records each consumer group still has to read: the newest offset of each partition
+      # minus the group's committed offset there.
+      - record: pmrt:consumer_lag:records
+        expr: |
+          sum by (redpanda_group) (
+            max by (redpanda_topic, redpanda_partition) (redpanda_kafka_max_offset{redpanda_namespace="kafka"})
+            - on (redpanda_topic, redpanda_partition) group_right
+            max by (redpanda_group, redpanda_topic, redpanda_partition) (redpanda_kafka_consumer_group_committed_offset)
+          )
+      - record: pmrt:disk_used:ratio
+        expr: |
+          1 - node_filesystem_avail_bytes{mountpoint="/", fstype!~"tmpfs|ramfs"}
+            / node_filesystem_size_bytes{mountpoint="/", fstype!~"tmpfs|ramfs"}
+      # CPU cores each of the platform's processes uses (from each service's own metrics)
+      - record: pmrt:process_cpu:cores
+        expr: sum by (job) (rate(process_cpu_seconds_total{job=~"capture|normalizer|sink"}[1m]))
+
+  - name: pmrt-availability
+    rules:
+      - alert: TargetDown
+        expr: up{job=~"capture|normalizer|sink|redpanda|clickhouse|node|alertmanager"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} has not answered Prometheus for a minute"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#targetdown
+
+  - name: pmrt-capture
+    rules:
+      - alert: CaptureNotStreaming
+        expr: up{job="capture"} == 1 unless on () (pmrt:capture_frames:rate1m > 0)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Capture is up but has received no frames for 5 minutes"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#capturenotstreaming
+      - alert: CaptureConnectionsDown
+        expr: (pmrt_capture_connections - pmrt_capture_connections_open) / pmrt_capture_connections > 0.1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 10% of capture's WebSocket connections are closed"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#captureconnectionsdown
+      - alert: CaptureOverflowing
+        expr: pmrt_capture_sink{stat="overflow_bytes"} > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Capture is holding records in memory: the broker is slow or down"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#captureoverflowing
+      - alert: CaptureDroppingRecords
+        expr: increase(pmrt_capture_sink{stat="dropped"}[10m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Capture dropped records (its overflow was full): raw data was lost"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#capturedroppingrecords
+      - alert: CaptureDeliverySlow
+        expr: pmrt:capture_delivery_seconds:p99 > 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "1% of records take more than 5 s from capture to the broker"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#capturedeliveryslow
+      - alert: UniverseRefreshStale
+        expr: time() - pmrt_capture_universe_refresh_timestamp_seconds > 1800
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Capture hasn't refreshed the market list for 30 minutes"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#universerefreshstale
+
+  - name: pmrt-normalizer
+    rules:
+      - alert: NormalizerBehind
+        expr: pmrt:normalizer_behind:seconds > 120 and on () pmrt:capture_frames:rate1m > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The normalizer is more than 2 minutes behind capture"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#normalizerbehind
+      - alert: NormalizerBehind
+        expr: pmrt:normalizer_behind:seconds > 900 and on () pmrt:capture_frames:rate1m > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The normalizer is more than 15 minutes behind capture"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#normalizerbehind
+      - alert: NormalizerStalled
+        expr: pmrt:normalizer_records:rate1m == 0 and on () pmrt:capture_frames:rate1m > 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The normalizer has processed nothing for 3 minutes while capture streams"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#normalizerstalled
+      - alert: SourceLagging
+        expr: pmrt:source_lag_seconds:p99 > 30
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "1% of Polymarket's price changes arrive more than 30 s after their own timestamp"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#sourcelagging
+      - alert: SourceGaps
+        expr: increase(pmrt_normalizer_rows_total{kind="gap"}[5m]) > 20
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 20 gaps recorded in 5 minutes: many connections lost data at once"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#sourcegaps
+      - alert: BooksDisagree
+        expr: |
+          sum(rate(pmrt_normalizer_book_checks_total{source="message", state="synced", outcome!="match"}[10m]))
+            / sum(rate(pmrt_normalizer_book_checks_total{source="message", state="synced"}[10m])) > 0.01
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 1% of rebuilt books disagree with Polymarket's best prices"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#booksdisagree
+      - alert: BooksUnsynced
+        expr: pmrt_normalizer_books_unsynced / pmrt_normalizer_books > 0.01
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 1% of books have had no snapshot since their connection closed"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#booksunsynced
+      - alert: NormalizerDeadLetters
+        expr: increase(pmrt_normalizer_dead_letters_total[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "The normalizer sent raw frames to the dead-letter topic"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#deadletters
+      - alert: CheckpointStale
+        expr: |
+          (time() - pmrt_normalizer_checkpoint_last_saved_timestamp_seconds
+            > on (job, instance) 3 * pmrt_normalizer_checkpoint_interval_seconds)
+          or
+          (pmrt_normalizer_checkpoint_saves_total == 0
+            and on (job, instance)
+            (time() - process_start_time_seconds{job="normalizer"}
+              > on (job, instance) 3 * pmrt_normalizer_checkpoint_interval_seconds))
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The normalizer hasn't saved a checkpoint for 3 intervals"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#checkpointstale
+
+  - name: pmrt-sink
+    rules:
+      - alert: SinkInsertsFailing
+        expr: pmrt_sink_insert_failing == 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The sink's inserts into ClickHouse have been failing for a minute (it keeps retrying)"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#sinkinsertsfailing
+      - alert: SinkStalled
+        expr: sum(rate(pmrt_sink_rows_total[5m])) == 0 and on () sum(rate(pmrt_normalizer_rows_total[5m])) > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Nothing stored for 10 minutes while the normalizer publishes"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#sinkstalled
+      - alert: SinkBehind
+        expr: pmrt:consumer_lag:records{redpanda_group="pmrt-sink"} > 2e6
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The sink has more than 2 million derived rows still to store"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#sinkbehind
+      - alert: SinkDeadLetters
+        expr: increase(pmrt_sink_dead_letters_total[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "ClickHouse rejected rows; they're in the dead-letter topic"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#deadletters
+
+  - name: pmrt-storage
+    rules:
+      - alert: ClickHouseTooManyParts
+        expr: ClickHouseAsyncMetrics_MaxPartCountForPartition > 300
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A ClickHouse partition has more than 300 active parts: merges are falling behind"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#clickhousetoomanyparts
+      - alert: ClickHouseInsertsRejected
+        expr: increase(ClickHouseProfileEvents_RejectedInserts[10m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "ClickHouse refused inserts (too many parts)"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#clickhousetoomanyparts
+      - alert: DiskSpace
+        expr: pmrt:disk_used:ratio > 0.70
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The host's disk is more than 70% full"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#diskspace
+      - alert: DiskSpace
+        expr: pmrt:disk_used:ratio > 0.85
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The host's disk is more than 85% full"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#diskspace
+      - alert: RedpandaDiskSpace
+        expr: redpanda_storage_disk_free_space_alert > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Redpanda reports its disk low on space"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#diskspace
+
+  - name: pmrt-meta
+    rules:
+      # Always firing, so the path from Prometheus to a receiver is proven all the time.
+      # Routed to the heartbeat receiver (a dead man's switch, once one is set up).
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: "Always firing: shows alerts can reach a receiver"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#watchdog
+      - alert: AlertsNotDelivered
+        expr: sum(rate(alertmanager_notifications_failed_total[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Alertmanager is failing to deliver notifications"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#alertsnotdelivered
+      - alert: RulesFailing
+        expr: increase(prometheus_rule_evaluation_failures_total[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus failed to evaluate some rules"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#rulesfailing
