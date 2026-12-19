@@ -1,0 +1,202 @@
+"""The derived events the normalizer publishes, one builder per topic.
+
+Every event has an ``id`` computed from its content, so the same fact produced twice
+(a replay, a redelivery, a late correction) has the same id and is stored once.
+Prices are integer millionths, sizes are shares, times are milliseconds since the Unix
+epoch from Polymarket's own timestamps. Each topic is keyed by market, so both tokens
+of a market stay in order on one partition.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from typing import Any
+
+import orjson
+
+from pmrt.normalize.book import SCALE, Book
+
+TOPICS = {
+    "trade": "pm.trades.v1",
+    "tob": "pm.tob.v1",
+    "depth_1m": "pm.depth_1m.v1",
+    "book_15m": "pm.books_15m.v1",
+    "gap": "pm.gaps.v1",
+    "lifecycle": "pm.lifecycle.v1",
+}
+MINUTE_MS = 60_000
+QUARTER_MS = 15 * MINUTE_MS
+BOOK_LEVELS = 50  # levels per side kept in the 15-minute books
+CENT = SCALE // 100
+
+
+def event_id(*parts: Any) -> str:
+    """A stable 128-bit id for a fact, from the values that identify it."""
+    text = "\x1f".join("" if p is None else str(p) for p in parts)
+    return hashlib.blake2b(text.encode(), digest_size=16).hexdigest()
+
+
+def top(book: Book) -> tuple[int | None, float | None, int | None, float | None]:
+    bid_size, ask_size = book.top_sizes()
+    return book.best_bid, bid_size, book.best_ask, ask_size
+
+
+def tob(market: str, book: Book, ts: int | None) -> dict[str, Any]:
+    bid, bid_size, ask, ask_size = top(book)
+    return {
+        # ts too: every column of the table's sorting key follows from the id, so one id
+        # can never be stored as two rows
+        "id": event_id("tob", book.asset, book.epoch, book.seq, ts),
+        "market": market,
+        "asset_id": book.asset,
+        "ts": ts,
+        "epoch": book.epoch,
+        "seq": book.seq,
+        "bid": bid,
+        "bid_size": bid_size,
+        "ask": ask,
+        "ask_size": ask_size,
+    }
+
+
+def trade(
+    event: dict[str, Any], price: int | None, size: float | None, ts: int | None, position: str | None = None
+) -> dict[str, Any]:
+    """A trade's id is where it was received (``position``: the raw record's session and
+    number, and its place in the frame), not its content. The events carry no fill id
+    and, measured, no transaction hash, and one match sends a byte-identical event per
+    maker fill of the same size, so content would merge real fills. A replay of the
+    raw topic gives the same positions, so it is still stored once."""
+    asset, side, tx = str(event.get("asset_id")), event.get("side"), event.get("transaction_hash")
+    return {
+        "id": event_id("trade", asset, position)
+        if position
+        else event_id("trade", asset, tx, price, size, side, ts),
+        "market": str(event.get("market")),
+        "asset_id": asset,
+        "ts": ts,
+        "price": price,
+        "size": size,
+        "side": side,
+        "fee_rate_bps": event.get("fee_rate_bps"),
+        "tx_hash": tx,
+    }
+
+
+def _within(levels: dict[int, float], lo: int, hi: int) -> float:
+    return sum(size for price, size in levels.items() if lo <= price <= hi)
+
+
+def depth(market: str, book: Book, minute: int) -> dict[str, Any]:
+    """The book at the end of a minute: best prices, spread and size near the mid."""
+    bid, bid_size, ask, ask_size = top(book)
+    row: dict[str, Any] = {
+        "id": event_id("depth_1m", book.asset, minute),
+        "market": market,
+        "asset_id": book.asset,
+        "minute": minute,
+        "bid": bid,
+        "bid_size": bid_size,
+        "ask": ask,
+        "ask_size": ask_size,
+        "bid_levels": len(book.bids),
+        "ask_levels": len(book.asks),
+        "mid": None,
+        "spread": None,
+    }
+    for cents in (1, 5, 10):
+        row[f"bid_depth_{cents}c"] = None
+        row[f"ask_depth_{cents}c"] = None
+    row["bid_notional_5c"] = row["ask_notional_5c"] = None
+    if bid is not None and ask is not None:
+        mid = (bid + ask) // 2
+        row["mid"], row["spread"] = mid, ask - bid
+        for cents in (1, 5, 10):
+            row[f"bid_depth_{cents}c"] = _within(book.bids, mid - cents * CENT, mid)
+            row[f"ask_depth_{cents}c"] = _within(book.asks, mid, mid + cents * CENT)
+        row["bid_notional_5c"] = sum(p * s for p, s in book.bids.items() if p >= mid - 5 * CENT) / SCALE
+        row["ask_notional_5c"] = sum(p * s for p, s in book.asks.items() if p <= mid + 5 * CENT) / SCALE
+    return row
+
+
+def book_15m(market: str, book: Book, at: int) -> dict[str, Any]:
+    levels = book.depth(BOOK_LEVELS)
+    return {
+        "id": event_id("book_15m", book.asset, at),
+        "market": market,
+        "asset_id": book.asset,
+        "at": at,
+        "epoch": book.epoch,
+        "seq": book.seq,
+        "bids": [[p, s] for p, s in levels["bids"]],
+        "asks": [[p, s] for p, s in levels["asks"]],
+        "bid_levels": len(book.bids),
+        "ask_levels": len(book.asks),
+    }
+
+
+def seq_gap(market: str, asset: str, epoch: str, first: int, last: int, ts: int | None) -> dict[str, Any]:
+    return {
+        "id": event_id("gap", "seq", asset, epoch, first),
+        "kind": "seq",
+        "market": market,
+        "asset_id": asset,
+        "epoch": epoch,
+        "first_missing_seq": first,
+        "last_missing_seq": last,
+        "missing": last - first + 1,
+        "ts": ts,
+    }
+
+
+def session_gap(conn: str, closed_ns: int, reopened_ns: int, reason: str | None) -> dict[str, Any]:
+    return {
+        "id": event_id("gap", "session", conn, closed_ns),
+        "kind": "session",
+        "market": None,
+        "conn": conn,
+        "from_ns": closed_ns,
+        "to_ns": reopened_ns,
+        "seconds": round((reopened_ns - closed_ns) / 1e9, 3),
+        "reason": reason,
+    }
+
+
+def _as_list(value: Any) -> list[str] | None:
+    """A list of strings, from a list or a JSON-encoded list (Gamma sends some that way)."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = orjson.loads(value)
+        except orjson.JSONDecodeError:
+            return [value]
+    return [str(v) for v in value] if isinstance(value, list) else [str(value)]
+
+
+def lifecycle(kind: str, event: dict[str, Any], ts: int | None) -> dict[str, Any]:
+    market = str(event.get("market") or event.get("id"))
+    row: dict[str, Any] = {"kind": kind, "market": market, "ts": ts}
+    if kind == "new_market":
+        row |= {
+            "id": event_id("lifecycle", kind, market),
+            "slug": event.get("slug"),
+            "question": event.get("question"),
+            "assets_ids": _as_list(event.get("assets_ids") or event.get("clob_token_ids")),
+            "outcomes": _as_list(event.get("outcomes")),
+        }
+    elif kind == "market_resolved":
+        row |= {
+            "id": event_id("lifecycle", kind, market),
+            "winning_asset_id": event.get("winning_asset_id"),
+            "winning_outcome": event.get("winning_outcome"),
+        }
+    else:  # tick_size_change
+        asset = str(event.get("asset_id"))
+        row |= {
+            "id": event_id("lifecycle", kind, asset, ts, event.get("new_tick_size")),
+            "asset_id": asset,
+            "old_tick_size": event.get("old_tick_size"),
+            "new_tick_size": event.get("new_tick_size"),
+        }
+    return row

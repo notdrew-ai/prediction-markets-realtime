@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/notdrew-ai/prediction-markets-realtime/contracts/pm.trades.v1.json",
+  "title": "pm.trades.v1",
+  "description": "A trade (last_trade_price). Prices are integer millionths, sizes shares, times ms since the Unix epoch.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "market",
+    "asset_id",
+    "ts",
+    "price",
+    "size",
+    "side",
+    "fee_rate_bps",
+    "tx_hash"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "market": {
+      "type": "string",
+      "minLength": 1
+    },
+    "asset_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ts": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "price": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "size": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "side": {
+      "enum": [
+        "BUY",
+        "SELL",
+        null
+      ]
+    },
+    "fee_rate_bps": {
+      "type": [
+        "string",
+        "number",
+        "null"
+      ]
+    },
+    "tx_hash": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

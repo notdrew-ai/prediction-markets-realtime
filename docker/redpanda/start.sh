@@ -41,6 +41,17 @@ if ! rpk topic list "${auth[@]}" 2>/dev/null | awk '{print $1}' | grep -qx pm.ra
     -c compression.type=producer >/dev/null
 fi
 
+# Derived topics are keyed by market and kept 48 hours (ClickHouse is their store);
+# the dead-letter topic is kept a week.
+existing=$(rpk topic list "${auth[@]}" 2>/dev/null | awk 'NR>1 {print $1}')
+for topic in pm.trades.v1 pm.tob.v1 pm.depth_1m.v1 pm.books_15m.v1 pm.gaps.v1 pm.lifecycle.v1; do
+  grep -qx "$topic" <<<"$existing" || rpk topic create "$topic" "${auth[@]}" -p 4 -r 1 \
+    -c retention.ms="${DERIVED_RETENTION_MS:-172800000}" -c max.message.bytes=4194304 \
+    -c compression.type=producer >/dev/null
+done
+grep -qx pm.dlq.v1 <<<"$existing" || rpk topic create pm.dlq.v1 "${auth[@]}" -p 1 -r 1 \
+  -c retention.ms=604800000 -c compression.type=producer >/dev/null
+
 touch "$READY"
-echo "redpanda ready: SASL on, pm.raw.v1 present"
+echo "redpanda ready: SASL on, raw, derived and dead-letter topics present"
 wait "$broker"
