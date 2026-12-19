@@ -37,7 +37,7 @@ import orjson
 from pmrt.capture.frames import CONTROL
 from pmrt.measure import as_int
 from pmrt.normalize import derived
-from pmrt.normalize.book import Book, to_size, to_units
+from pmrt.normalize.book import PRICE_UNITS, Book, to_size, to_units
 
 Emit = Callable[[str, dict[str, Any]], None]
 RECENT_MARKETS = 50_000  # lifecycle events are de-duplicated against this many recent markets
@@ -65,11 +65,15 @@ class Processor:
         lateness_ms: int = 5_000,
         on_bad: Callable[[str, bytes, str], None] | None = None,
         check_entries: bool = False,
+        check_bba: bool = False,
     ) -> None:
         self.emit_fn = emit
-        # Also compare the best prices after every entry, not just every message (a
-        # diagnostic: it showed entries carry the state after their whole message).
+        # Two diagnostics, off in the service (they cost a third of its time and their
+        # findings are in): best prices after every entry, not only every message (entries
+        # carry the state after their whole message), and against best_bid_ask events
+        # (sent just before the change they describe).
         self.check_entries = check_entries
+        self.check_bba = check_bba
         self.on_bad = on_bad  # (conn, payload, reason) for frames that can't be read
         self.lateness_ms = lateness_ms
         self.books: dict[str, Book] = {}
@@ -122,9 +126,12 @@ class Processor:
                 self.on_bad(conn, payload, "unparsable JSON")
             return
         recv_ms = recv_ns // 1_000_000 if recv_ns else None
+        if type(data) is dict:  # most frames hold one event
+            self._event(conn, data, recv_ms, position, 0)
+            return
         for i, event in enumerate(data if isinstance(data, list) else [data]):
             if isinstance(event, dict):
-                self._event(conn, event, recv_ms, f"{position}/{i}" if position else None)
+                self._event(conn, event, recv_ms, position, i)
             else:
                 self.counts["non_object_events"] += 1
 
@@ -166,11 +173,24 @@ class Processor:
             self._emit("gap", derived.session_gap(conn, closed_ns, recv_ns, reason))
 
     def _event(
-        self, conn: str, event: dict[str, Any], recv_ms: int | None = None, position: str | None = None
+        self,
+        conn: str,
+        event: dict[str, Any],
+        recv_ms: int | None = None,
+        position: str | None = None,
+        index: int = 0,
     ) -> None:
+        """One event; ``position`` and ``index`` say where it was received (trades' ids)."""
         kind = event.get("event_type")
         self.events[kind] += 1
-        ts = as_int(event.get("timestamp"))
+        ts = event.get("timestamp")
+        if type(ts) is str:
+            try:
+                ts = int(ts)
+            except ValueError:
+                ts = as_int(ts)
+        elif type(ts) is not int:
+            ts = as_int(ts)
         if kind == "price_change":
             self._price_change(conn, event, ts)
         elif kind == "book":
@@ -184,7 +204,8 @@ class Processor:
             self._identical_trades(
                 conn, event, derived.event_id(event.get("asset_id"), price, size, ts), recv_ms
             )
-            self._emit("trade", derived.trade(event, price, size, ts, position))
+            where = f"{position}/{index}" if position else None
+            self._emit("trade", derived.trade(event, price, size, ts, where))
         elif kind == "new_market":
             market = str(event.get("id") or event.get("market"))
             if _first_time(self.new_markets, market):  # sent to every connection; keep one
@@ -259,17 +280,27 @@ class Processor:
         self._touch(asset, ts)
 
     def _price_change(self, conn: str, event: dict[str, Any], ts: int | None) -> None:
-        by_asset: dict[str, list[dict[str, Any]]] = {}
-        for change in event.get("price_changes") or []:
-            if isinstance(change, dict):
-                by_asset.setdefault(str(change.get("asset_id")), []).append(change)
-        for asset, changes in by_asset.items():
-            book = self.books.get(asset)
+        # The busiest path (most events, about two entries each), so it's written flat.
+        by_asset: dict[Any, list[dict[str, Any]]] = {}
+        for change in event.get("price_changes") or ():
+            if type(change) is dict:
+                asset_id = change.get("asset_id")
+                group = by_asset.get(asset_id)
+                if group is None:
+                    by_asset[asset_id] = [change]
+                else:
+                    group.append(change)
+        books = self.books
+        for asset_id, changes in by_asset.items():
+            asset = asset_id if type(asset_id) is str else str(asset_id)
+            book = books.get(asset)
             if book is None:
                 self.seq["before_snapshot"] += len(changes)
                 continue
             self._roll(asset, ts)
-            top_before = derived.top(book)
+            bids, asks = book.bids, book.asks
+            bid_before, ask_before = book.best_bid, book.best_ask
+            sizes_before = (bids.get(bid_before), asks.get(ask_before))
             last = None
             for change in changes:
                 if self._apply(book, change, ts):
@@ -277,19 +308,28 @@ class Processor:
             if last is None:
                 continue
             self._compare(book, last.get("best_bid"), last.get("best_ask"), "message", asset)
-            pending = self.pending_bba.pop(asset, None)
-            if pending is not None:
-                self._compare(book, pending[0], pending[1], "bba_next", asset)
+            if self.check_bba:
+                pending = self.pending_bba.pop(asset, None)
+                if pending is not None:
+                    self._compare(book, pending[0], pending[1], "bba_next", asset)
             self._touch(asset, ts)
-            top_after = derived.top(book)
-            if top_after != top_before:
-                moved = (top_after[0], top_after[2]) != (top_before[0], top_before[2])
-                self.top_changes["price" if moved else "size_only"] += 1
-                self._emit("tob", derived.tob(self.tracks[asset].market, book, ts))
+            bid_after, ask_after = book.best_bid, book.best_ask
+            if bid_after != bid_before or ask_after != ask_before:
+                self.top_changes["price"] += 1
+            elif (bids.get(bid_after), asks.get(ask_after)) != sizes_before:
+                self.top_changes["size_only"] += 1
+            else:
+                continue
+            self._emit("tob", derived.tob(self.tracks[asset].market, book, ts))
 
     def _apply(self, book: Book, change: dict[str, Any], ts: int | None) -> bool:
         """Apply one entry after the seq check; True if it was applied."""
-        epoch, seq = _epoch(change.get("epoch")), as_int(change.get("seq"))
+        epoch = change.get("epoch")
+        if type(epoch) is not str:
+            epoch = _epoch(epoch)
+        seq = change.get("seq")
+        if type(seq) is not int:
+            seq = as_int(seq)
         if seq is None:
             self.seq["unparsable"] += 1
         elif epoch != book.epoch:
@@ -310,8 +350,12 @@ class Processor:
             return False  # older than the book: applying it would undo newer state
         if seq is not None:
             book.epoch, book.seq = epoch, seq
-        side, price, size = change.get("side"), to_units(change.get("price")), to_size(change.get("size"))
-        if side not in ("BUY", "SELL") or price is None or size is None:
+        side, price, size = change.get("side"), change.get("price"), change.get("size")
+        price = PRICE_UNITS.get(price) if type(price) is str else None
+        if price is None:
+            price = to_units(change.get("price"))
+        size = to_size(size)
+        if price is None or size is None or (side != "BUY" and side != "SELL"):
             self.counts["bad_changes"] += 1
             return False
         book.set_level(side == "BUY", price, size)
@@ -320,6 +364,8 @@ class Processor:
         return True
 
     def _best_bid_ask(self, event: dict[str, Any]) -> None:
+        if not self.check_bba:
+            return
         book = self.books.get(str(event.get("asset_id")))
         if book is None:
             self.check["bba.before_snapshot"] += 1

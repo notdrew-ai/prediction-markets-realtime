@@ -58,6 +58,16 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def run_loop(main: Any) -> Any:
+    """uvloop where it's installed (Linux and macOS): a faster event loop for ~18k frames
+    a second across ~66 sockets. The standard loop otherwise."""
+    try:
+        import uvloop
+    except ImportError:
+        return asyncio.run(main)
+    return uvloop.run(main)
+
+
 def make_sink(args: argparse.Namespace, metrics: Metrics) -> Sink:
     if not args.brokers:
         log.warning("no --brokers: dry run, records are kept in memory and discarded")
@@ -69,6 +79,7 @@ def make_sink(args: argparse.Namespace, metrics: Metrics) -> Sink:
         password=env("KAFKA_SASL_PASSWORD"),
         mechanism=env("KAFKA_SASL_MECHANISM", "SCRAM-SHA-256") or "SCRAM-SHA-256",
         on_delivery=metrics.delivered,
+        on_delivery_every=16,  # the delivery-time histogram samples 1 record in 16
     )
 
 
@@ -149,7 +160,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
         stream=sys.stdout,
     )
-    summary = asyncio.run(amain(args))
+    summary = run_loop(amain(args))
     if args.summary_out:
         args.summary_out.parent.mkdir(parents=True, exist_ok=True)
         args.summary_out.write_text(json.dumps(summary, indent=2) + "\n")

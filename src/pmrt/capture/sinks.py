@@ -65,11 +65,18 @@ class KafkaSink:
         *,
         max_overflow_bytes: int = 512 << 20,
         on_delivery: Callable[[Record, bool], None] | None = None,
+        on_delivery_every: int = 1,
     ) -> None:
+        """``on_delivery`` hears about every ``on_delivery_every``-th delivery and every
+        failure (capture uses 16 for its delivery-time histogram: a busy capture sends
+        ~18k records a second, and a histogram update for each cost real CPU)."""
         self.producer = producer
         self.topic = topic
         self.max_overflow_bytes = max_overflow_bytes
         self.on_delivery = on_delivery
+        self.on_delivery_every = max(1, on_delivery_every)
+        self._key_bytes: dict[str, bytes] = {}  # conn -> encoded once
+        self._session_bytes: dict[str, bytes] = {}
         self.overflow: deque[Record] = deque()
         self.overflow_bytes = 0
         self.max_overflow_seen = 0
@@ -148,12 +155,27 @@ class KafkaSink:
         }
 
     def _produce(self, record: Record) -> bool:
+        # The same headers as Record.headers(), with the per-connection and per-session
+        # parts encoded once instead of for every record.
+        key = self._key_bytes.get(record.conn)
+        if key is None:
+            key = self._key_bytes[record.conn] = record.conn.encode()
+        session = self._session_bytes.get(record.session)
+        if session is None:
+            if len(self._session_bytes) > 10_000:
+                self._session_bytes.clear()
+            session = self._session_bytes[record.session] = record.session.encode()
         try:
             self.producer.produce(
                 self.topic,
-                key=record.conn.encode(),
+                key=key,
                 value=record.payload,
-                headers=record.headers(),
+                headers=[
+                    ("session", session),
+                    ("seq", b"%d" % record.seq),
+                    ("recv_ns", b"%d" % record.recv_ns),
+                    ("kind", record.kind.encode()),
+                ],
                 on_delivery=lambda err, msg, record=record: self._delivered(err, msg, record),
             )
         except BufferError:
@@ -187,5 +209,5 @@ class KafkaSink:
                 self.on_delivery(record, False)
             return
         self.delivered += 1
-        if self.on_delivery:
+        if self.on_delivery and self.delivered % self.on_delivery_every == 0:
             self.on_delivery(record, True)

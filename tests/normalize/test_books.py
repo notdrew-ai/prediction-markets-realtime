@@ -58,7 +58,11 @@ def test_prices_are_exact_levels_and_best_prices_follow_changes():
 
 def test_changes_update_books_and_match_polymarkets_best_prices():
     tob = []
-    p = Processor(emit=lambda kind, event: tob.append(event) if kind == "tob" else None, check_entries=True)
+    p = Processor(
+        emit=lambda kind, event: tob.append(event) if kind == "tob" else None,
+        check_entries=True,
+        check_bba=True,
+    )
     p.record(
         "c000",
         DATA,
@@ -91,7 +95,7 @@ def test_changes_update_books_and_match_polymarkets_best_prices():
 
 
 def test_seq_gaps_repeats_and_stale_changes():
-    p = Processor(check_entries=True)
+    p = Processor(check_entries=True, check_bba=True)
     p.record("c000", DATA, orjson.dumps([snapshot("a", seq=10)]))
     p.record("c000", DATA, frame(change("a", 13, "BUY", "0.38", "5", "0.40", "0.42")))  # 11, 12 missing
     p.record("c000", DATA, frame(change("a", 13, "BUY", "0.38", "5", "0.40", "0.42")))  # repeat
@@ -105,7 +109,7 @@ def test_seq_gaps_repeats_and_stale_changes():
 
 
 def test_mismatches_are_counted_and_closed_sessions_mark_books_unsynced():
-    p = Processor(check_entries=True)
+    p = Processor(check_entries=True, check_bba=True)
     p.record("c000", DATA, orjson.dumps([snapshot("a")]))
     p.record("c000", DATA, frame(change("a", 11, "BUY", "0.38", "5", "0.41", "0.42")))  # Polymarket says 0.41
     p.record("c000", CONTROL, orjson.dumps({"event": "closed", "reason": "1001 server shutting down"}))
@@ -127,7 +131,7 @@ def test_mismatches_are_counted_and_closed_sessions_mark_books_unsynced():
 
 
 def test_empty_sides_and_bad_input_are_counted_not_fatal():
-    p = Processor(check_entries=True)
+    p = Processor(check_entries=True, check_bba=True)
     p.record("c000", DATA, orjson.dumps([snapshot("a", asks=())]))
     p.record("c000", DATA, frame(change("a", 11, "BUY", "0.40", "10", "0.40", "0")))
     p.record("c000", DATA, b"not json")
@@ -142,7 +146,7 @@ def test_empty_sides_and_bad_input_are_counted_not_fatal():
 
 
 def test_message_level_check_uses_the_state_after_every_entry():
-    p = Processor(check_entries=True)
+    p = Processor(check_entries=True, check_bba=True)
     p.record("c000", DATA, orjson.dumps([snapshot("a")]))
     # Two levels of one token in one message, both entries carrying the final best prices.
     p.record(
@@ -159,7 +163,7 @@ def test_message_level_check_uses_the_state_after_every_entry():
 
 
 def test_best_bid_ask_is_also_checked_against_the_next_change():
-    p = Processor(check_entries=True)
+    p = Processor(check_entries=True, check_bba=True)
     p.record("c000", DATA, orjson.dumps([snapshot("a")]))
     p.record(
         "c000",
@@ -173,7 +177,7 @@ def test_best_bid_ask_is_also_checked_against_the_next_change():
 
 
 def test_top_of_book_change_rates_and_active_tokens():
-    p = Processor(check_entries=True)
+    p = Processor(check_entries=True, check_bba=True)
     p.record("c000", DATA, orjson.dumps([snapshot("a"), snapshot("b")]))
     msgs = [
         (0, change("a", 11, "BUY", "0.41", "5", "0.41", "0.42")),  # price

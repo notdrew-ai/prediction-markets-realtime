@@ -32,7 +32,7 @@ def run(brokers: str, topic: str, timeout_s: float) -> dict[str, Any]:
     def measure_row(kind: str, row: dict[str, Any]) -> None:  # sizes the derived data, as JSON
         derived_bytes[kind] = derived_bytes.get(kind, 0) + len(orjson.dumps(row))
 
-    processor = Processor(measure_row, check_entries=True)
+    processor = Processor(measure_row, check_entries=True, check_bba=True)
     started = time.monotonic()
     records = replay(brokers, topic, processor, timeout_s)
     processor.finish()
