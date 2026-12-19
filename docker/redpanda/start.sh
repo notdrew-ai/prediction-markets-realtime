@@ -32,21 +32,24 @@ rpk cluster config set enable_sasl true >/dev/null
 
 auth=(-X brokers=127.0.0.1:9092 -X user="$KAFKA_SASL_USERNAME" -X pass="$KAFKA_SASL_PASSWORD" -X sasl.mechanism="$MECHANISM")
 if ! rpk topic list "${auth[@]}" 2>/dev/null | awk '{print $1}' | grep -qx pm.raw.v1; then
-  # Keyed by connection, so 8 partitions keep each connection's records in order.
-  # Kept 6 hours (the replay window) or 6 GiB per partition, whichever comes first.
-  rpk topic create pm.raw.v1 "${auth[@]}" -p "${RAW_PARTITIONS:-8}" -r 1 \
+  # One partition: its order is the order capture received every frame in, across all
+  # connections. A token moves to another connection when capture restarts, so a reader
+  # needs that global order to apply its updates in sequence (the chaos test showed it).
+  # Kept 6 hours (the replay window) or 40 GiB, whichever comes first.
+  rpk topic create pm.raw.v1 "${auth[@]}" -p 1 -r 1 \
     -c retention.ms="${RAW_RETENTION_MS:-21600000}" \
-    -c retention.bytes="${RAW_RETENTION_BYTES_PER_PARTITION:-6442450944}" \
+    -c retention.bytes="${RAW_RETENTION_BYTES:-42949672960}" \
     -c max.message.bytes=4194304 \
     -c compression.type=producer >/dev/null
 fi
 
-# Derived topics are keyed by market and kept 48 hours (ClickHouse is their store);
-# the dead-letter topic is kept a week.
+# Derived topics are keyed by market and kept 24 hours: ClickHouse is their store, and a
+# day covers a long sink outage (~10 GB at the measured rate). The dead-letter topic is
+# kept a week.
 existing=$(rpk topic list "${auth[@]}" 2>/dev/null | awk 'NR>1 {print $1}')
 for topic in pm.trades.v1 pm.tob.v1 pm.depth_1m.v1 pm.books_15m.v1 pm.gaps.v1 pm.lifecycle.v1; do
   grep -qx "$topic" <<<"$existing" || rpk topic create "$topic" "${auth[@]}" -p 4 -r 1 \
-    -c retention.ms="${DERIVED_RETENTION_MS:-172800000}" -c max.message.bytes=4194304 \
+    -c retention.ms="${DERIVED_RETENTION_MS:-86400000}" -c max.message.bytes=4194304 \
     -c compression.type=producer >/dev/null
 done
 grep -qx pm.dlq.v1 <<<"$existing" || rpk topic create pm.dlq.v1 "${auth[@]}" -p 1 -r 1 \

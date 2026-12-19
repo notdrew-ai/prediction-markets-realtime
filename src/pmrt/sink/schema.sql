@@ -8,6 +8,11 @@
 -- a late correction to a minute's depth row replaces the early one. Read with FINAL (or
 -- argMax) for exact counts before background merges finish.
 --
+-- Retention is sized for one 200 GB disk (measured in a 19-minute chaos run, merged
+-- parts, ~16k raw records a second): top of book ~2.2 GB a day, kept 21 days; per-
+-- minute depth ~0.9 GB a day, 60 days; 15-minute books ~0.8 GB a day, 14 days; trades,
+-- gaps and lifecycle events are small and kept. About 110 GB at that rate.
+--
 -- The three big tables (tob, depth_1m, books_15m) don't store the row id: their sorting
 -- key is the same identity the id is computed from, and a 128-bit random id would be
 -- most of each row's compressed size. `id` is EPHEMERAL there: accepted on insert, not
@@ -51,7 +56,7 @@ CREATE TABLE IF NOT EXISTS pm.tob
 ENGINE = ReplacingMergeTree(_inserted)
 PARTITION BY toYYYYMMDD(fromUnixTimestamp64Milli(ts))
 ORDER BY (asset_id, ts, epoch, seq)
-TTL toDateTime(fromUnixTimestamp64Milli(ts)) + INTERVAL 30 DAY DELETE;
+TTL toDateTime(fromUnixTimestamp64Milli(ts)) + INTERVAL 21 DAY DELETE;
 
 CREATE TABLE IF NOT EXISTS pm.depth_1m
 (
@@ -81,7 +86,7 @@ CREATE TABLE IF NOT EXISTS pm.depth_1m
 ENGINE = ReplacingMergeTree(_inserted)
 PARTITION BY toYYYYMM(fromUnixTimestamp64Milli(minute))
 ORDER BY (asset_id, minute)
-TTL toDateTime(fromUnixTimestamp64Milli(minute)) + INTERVAL 180 DAY DELETE;
+TTL toDateTime(fromUnixTimestamp64Milli(minute)) + INTERVAL 60 DAY DELETE;
 
 CREATE TABLE IF NOT EXISTS pm.books_15m
 (
@@ -101,7 +106,7 @@ CREATE TABLE IF NOT EXISTS pm.books_15m
 ENGINE = ReplacingMergeTree(_inserted)
 PARTITION BY toYYYYMM(fromUnixTimestamp64Milli(at))
 ORDER BY (asset_id, at)
-TTL toDateTime(fromUnixTimestamp64Milli(at)) + INTERVAL 90 DAY DELETE;
+TTL toDateTime(fromUnixTimestamp64Milli(at)) + INTERVAL 14 DAY DELETE;
 
 CREATE TABLE IF NOT EXISTS pm.gaps
 (

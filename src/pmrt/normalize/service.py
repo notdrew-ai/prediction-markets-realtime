@@ -1,15 +1,19 @@
 """The normalizer: raw topic in, derived topics out, at least once.
 
 It reads ``pm.raw.v1`` from the start of the retained buffer every time it starts, so
-every book is rebuilt from its snapshot (books live only in memory; checkpoints come
-with the failure tests). Derived rows go to their topics keyed by market. Raw offsets
-are committed only after the producer has delivered every row from them, so a crash
-re-derives a stretch it had already published; the rows' content ids make the repeat
-harmless downstream. Frames that can't be read go to the dead-letter topic.
+every book is rebuilt from its snapshot (books live only in memory). The raw topic has
+one partition, so records are processed in the order capture received them, across
+connections: a token that moved to another connection when capture restarted is still
+applied in order, and a catch-up after a restart derives what a live run did. Derived
+rows go to their topics keyed by market. A raw offset is committed only after the
+record was processed and every row from it delivered, so a crash re-derives a stretch
+it had already published; the rows' ids make the repeat harmless downstream. Unreadable
+frames go to the dead-letter topic.
 """
 
 from __future__ import annotations
 
+import bisect
 import logging
 import time
 from collections.abc import Callable
@@ -17,12 +21,48 @@ from typing import Any
 
 import orjson
 
-from pmrt.capture.frames import RAW_TOPIC, parse_headers
+from pmrt.capture.frames import RAW_TOPIC
 from pmrt.normalize.derived import TOPICS
 from pmrt.normalize.processor import Processor
+from pmrt.normalize.replay import feed
 from pmrt.sink.clickhouse import DLQ_TOPIC
 
 log = logging.getLogger(__name__)
+
+
+def _recv_ns(msg: Any) -> int:
+    for key, value in msg.headers() or []:
+        if key == "recv_ns" and value:
+            return int(value)
+    return 0
+
+
+class LagHistogram:
+    """Milliseconds in fixed buckets: enough for p50/p90/p99 without keeping every value."""
+
+    BOUNDS = (5, 10, 25, 50, 100, 250, 500, 1_000, 2_000, 5_000, 10_000, 30_000, 60_000)
+
+    def __init__(self) -> None:
+        self.counts = [0] * (len(self.BOUNDS) + 1)
+        self.total = 0
+
+    def add(self, ms: float) -> None:
+        self.counts[bisect.bisect_left(self.BOUNDS, ms)] += 1
+        self.total += 1
+
+    def quantile(self, q: float) -> float | None:
+        """The bucket bound below which ``q`` of the values fall (an upper estimate)."""
+        if not self.total:
+            return None
+        seen = 0
+        for bound, count in zip((*self.BOUNDS, float("inf")), self.counts, strict=True):
+            seen += count
+            if seen >= q * self.total:
+                return bound
+        return None
+
+    def summary(self) -> dict[str, float | None]:
+        return {f"p{int(q * 1000) / 10:g}": self.quantile(q) for q in (0.5, 0.9, 0.99, 0.999)}
 
 
 class Normalizer:
@@ -48,11 +88,15 @@ class Normalizer:
         self.json_bytes: dict[str, int] = {}  # published bytes per kind, to size the derived data
         self.last_record_at: float | None = None  # monotonic time of the newest raw record
         self._current: tuple[int, int] = (-1, -1)  # partition, offset of the record being processed
+        self.lag_ms = LagHistogram()  # capture's receive time to this record being processed
+        self.processed: dict[int, int] = {}  # partition -> next offset after the last record processed
 
     def run(self, should_stop: Callable[[], bool]) -> None:
         from confluent_kafka import OFFSET_BEGINNING
 
         def from_the_start(consumer: Any, partitions: list[Any]) -> None:
+            if len(partitions) > 1:  # see pmrt.normalize.replay.single_partition
+                raise SystemExit(f"{self.raw_topic} has {len(partitions)} partitions; it needs exactly 1")
             for partition in partitions:
                 partition.offset = OFFSET_BEGINNING  # rebuild every book from its snapshot
             consumer.assign(partitions)
@@ -74,27 +118,25 @@ class Normalizer:
             self.checkpoint()
 
     def handle(self, msg: Any) -> None:
-        headers = parse_headers(msg.headers())
         self._current = (msg.partition(), msg.offset())
-        session, seq = headers.get("session"), headers.get("seq")
-        self.processor.record(
-            (msg.key() or b"").decode(),
-            headers.get("kind", ""),
-            msg.value() or b"",
-            int(headers.get("recv_ns", "0") or 0),
-            f"{session}:{seq}" if session and seq else None,
-        )
+        received = _recv_ns(msg)
+        if received:
+            self.lag_ms.add((time.time_ns() - received) / 1e6)
+        feed(self.processor, msg)
+        self.processed[msg.partition()] = msg.offset() + 1
         self.records += 1
         self.last_record_at = time.monotonic()
 
     def checkpoint(self) -> None:
         """Deliver everything published so far, then commit the raw offsets behind it."""
+        from confluent_kafka import TopicPartition
+
         from pmrt.sink.clickhouse import commit
 
         remaining = self.producer.flush(60)
         if remaining:
             raise RuntimeError(f"{remaining} derived rows not delivered; not committing")
-        commit(self.consumer)
+        commit(self.consumer, [TopicPartition(self.raw_topic, p, o) for p, o in self.processed.items()])
         if self.on_progress:
             self.on_progress(self)
 

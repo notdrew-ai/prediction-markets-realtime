@@ -151,21 +151,26 @@ def per_day(table: str, stats: dict[str, Any], span_s: float) -> dict[str, Any] 
 def evaluate(
     topics: dict[str, int],
     tables: dict[str, dict[str, Any]],
-    normalizer: dict[str, Any],
-    sink: dict[str, Any],
+    normalizer: dict[str, Any] | None,
+    sink: dict[str, Any] | None,
 ) -> dict[str, Any]:
+    """The checks; the two that need a service's own counts are skipped (``None``) without
+    them, as after a test that restarts the services."""
     derived_topics = sum(count for topic, count in topics.items() if topic != DLQ_TOPIC)
+    sink = sink or {}
     sink_rows = sum(sink.get("rows", {}).values())
-    checks = {
-        "published_rows_all_on_topics": normalizer.get("published") == derived_topics,
-        "sink_loaded_every_message": sink_rows + sink.get("dead_letters", 0) == derived_topics,
+    checks: dict[str, bool | None] = {
+        "published_rows_all_on_topics": normalizer.get("published") == derived_topics if normalizer else None,
+        "sink_loaded_every_message": sink_rows + sink.get("dead_letters", 0) == derived_topics
+        if sink
+        else None,
         "no_row_stored_twice": all(
             t.get("rows_final") == t.get("distinct_rows") for t in tables.values() if "distinct_rows" in t
         ),
         "nothing_dead_lettered": topics.get(DLQ_TOPIC, 0) == 0,
     }
     return {
-        "ok": all(checks.values()),
+        "ok": all(v for v in checks.values() if v is not None),
         "checks": checks,
         "derived_messages": derived_topics,
         "sink_rows": sink_rows,
@@ -181,8 +186,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--brokers", default=os.environ.get("KAFKA_BROKERS", "127.0.0.1:19092"))
     parser.add_argument("--clickhouse-url", default=os.environ.get("CLICKHOUSE_URL", "http://127.0.0.1:8123"))
-    parser.add_argument("--normalizer-summary", type=Path, required=True)
-    parser.add_argument("--sink-summary", type=Path, required=True)
+    parser.add_argument("--normalizer-summary", type=Path, default=None)
+    parser.add_argument("--sink-summary", type=Path, default=None)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--optimize", action="store_true", help="merge every table before sizing it")
     args = parser.parse_args(argv)
@@ -192,8 +197,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         os.environ.get("CLICKHOUSE_USER", "pmrt"),
         os.environ.get("CLICKHOUSE_PASSWORD", ""),
     )
-    normalizer = json.loads(args.normalizer_summary.read_text())
-    sink = json.loads(args.sink_summary.read_text())
+    normalizer = json.loads(args.normalizer_summary.read_text()) if args.normalizer_summary else None
+    sink = json.loads(args.sink_summary.read_text()) if args.sink_summary else None
     topics = topic_messages(args.brokers, [*TOPICS.values(), DLQ_TOPIC])
     tables = table_stats(clickhouse)
     checked = evaluate(topics, tables, normalizer, sink)  # before any merge changes the counts
@@ -214,7 +219,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     print(json.dumps({k: result[k] for k in ("ok", "checks", "derived_messages", "sink_rows")}, indent=2))
     if not result["ok"]:
-        print("::error::pipeline check failed: " + ", ".join(k for k, v in result["checks"].items() if not v))
+        failed = [k for k, v in result["checks"].items() if v is False]
+        print("::error::pipeline check failed: " + ", ".join(failed))
         return 1
     return 0
 

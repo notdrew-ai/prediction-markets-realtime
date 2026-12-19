@@ -229,12 +229,15 @@ def run(
             return
 
 
-def commit(consumer: Any) -> None:
-    """Commit what was consumed; a batch with nothing new to commit isn't an error."""
+def commit(consumer: Any, offsets: list[Any] | None = None) -> None:
+    """Commit what was consumed (or ``offsets``); nothing new to commit isn't an error."""
     from confluent_kafka import KafkaError, KafkaException
 
     try:
-        consumer.commit(asynchronous=False)
+        if offsets is None:
+            consumer.commit(asynchronous=False)
+        elif offsets:
+            consumer.commit(offsets=offsets, asynchronous=False)
     except KafkaException as exc:
         if exc.args[0].code() != KafkaError._NO_OFFSET:
             raise

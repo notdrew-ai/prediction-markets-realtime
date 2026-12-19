@@ -26,7 +26,7 @@ services:
       KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:?set it in .env}
       KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:?set it in .env}
       RAW_RETENTION_MS: ${RAW_RETENTION_MS:-21600000}
-      RAW_RETENTION_BYTES_PER_PARTITION: ${RAW_RETENTION_BYTES_PER_PARTITION:-6442450944}
+      RAW_RETENTION_BYTES: ${RAW_RETENTION_BYTES:-42949672960}
     volumes:
       - redpanda-data:/var/lib/redpanda/data
       - ./docker/redpanda/start.sh:/opt/pmrt/start.sh:ro

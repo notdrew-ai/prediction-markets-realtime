@@ -78,7 +78,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     consumer = Consumer(
         client_config(
             args.brokers,
-            **{"group.id": args.group, "enable.auto.commit": False, "auto.offset.reset": "earliest"},
+            **{
+                "group.id": args.group,
+                "enable.auto.commit": False,
+                "auto.offset.reset": "earliest",
+                # Retrying an insert blocks polling; stay in the group through a long outage
+                "max.poll.interval.ms": 3_600_000,
+            },
         )
     )
     consumer.subscribe(list(TOPICS.values()))

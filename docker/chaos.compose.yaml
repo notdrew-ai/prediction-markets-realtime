@@ -1,0 +1,7 @@
+# Overrides for the chaos test (scripts/chaos.sh): capture writes its per-session summary
+# to ./out when it stops, so the last run's sessions can be checked against the broker.
+services:
+  capture:
+    command: ["pmrt.capture", "--summary-out", "/out/capture.json"]
+    volumes:
+      - ./out:/out

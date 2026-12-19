@@ -24,6 +24,8 @@ from pmrt.kafka import client_config
 from pmrt.normalize.derived import TOPICS
 from pmrt.normalize.service import Normalizer
 from pmrt.sink.clickhouse import DLQ_TOPIC, TABLE_FOR_TOPIC, ClickHouseHttp, Loader, apply_schema, run
+from pmrt.verify_store import IDENTITY_SQL, Expected, compare
+from pmrt.verify_store import stored as stored_fingerprints
 
 from .test_redpanda import BROKERS, admin
 
@@ -47,7 +49,7 @@ def raw_topic():
 
     name = f"test.raw.{uuid.uuid4().hex[:8]}"
     client = admin()
-    client.create_topics([NewTopic(name, num_partitions=2, replication_factor=1)])[name].result(timeout=30)
+    client.create_topics([NewTopic(name, num_partitions=1, replication_factor=1)])[name].result(timeout=30)
     yield name
     client.delete_topics([name])[name].result(timeout=30)
 
@@ -144,10 +146,12 @@ class Recording(Normalizer):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.distinct: dict[str, set[Any]] = {}
+        self.expected = Expected()
 
     def _publish(self, kind: str, row: dict[str, Any]) -> None:
         table = TABLE_FOR_TOPIC[TOPICS[kind]]
         self.distinct.setdefault(table, set()).add(IDENTITY.get(table, lambda r: r["id"])(row))
+        self.expected(kind, row)
         super()._publish(kind, row)
 
 
@@ -244,6 +248,13 @@ def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
         f"WHERE asset_id = '{ids['a1']}' AND at = {boundary} FORMAT TSV"
     ).strip()
     assert a1_book == "[(410000,7),(400000,100)]\t[(420000,80)]"  # the book at the boundary
+
+    # The store check's fingerprints agree with ClickHouse's own (MD5 on both sides).
+    tokens = f"asset_id IN ('{ids['a1']}', '{ids['a2']}', '{ids['b1']}')"
+    markets = f"market IN ('{ids['m1']}', '{ids['m2']}')"
+    where = {table: markets if table in ("pm.lifecycle", "pm.gaps") else tokens for table in IDENTITY_SQL}
+    result = compare(normalizer.expected.tables(), stored_fingerprints(ch, where))
+    assert result["ok"], result
     lifecycle = ch.query(
         f"SELECT question, assets_ids FROM pm.lifecycle FINAL WHERE market = '{ids['m2']}' FORMAT TSV"  # noqa: S608
     ).strip()

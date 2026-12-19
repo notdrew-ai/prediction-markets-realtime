@@ -116,6 +116,15 @@ jobs:
           for f in out/pipeline.json out/normalizer.json out/sink.json; do echo "== $f"; jq -c . "$f"; done
           exit "$status"
 
+      - name: Where the normalizer spends its time (a profiled replay; function names and times only)
+        if: always()
+        run: |
+          set -a; source ./.env; set +a
+          uv run python -m cProfile -o out/replay.prof -m pmrt.normalize.check --brokers 127.0.0.1:19092 \
+            --out out/books.json > /dev/null
+          uv run python -c 'import pstats; pstats.Stats("out/replay.prof").sort_stats("tottime").print_stats(30)' \
+            | grep -v "^$" | tail -n 35
+
       - name: Storage and resources
         if: always()
         run: |

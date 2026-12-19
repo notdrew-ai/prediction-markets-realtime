@@ -64,8 +64,12 @@ class Processor:
         *,
         lateness_ms: int = 5_000,
         on_bad: Callable[[str, bytes, str], None] | None = None,
+        check_entries: bool = False,
     ) -> None:
         self.emit_fn = emit
+        # Also compare the best prices after every entry, not just every message (a
+        # diagnostic: it showed entries carry the state after their whole message).
+        self.check_entries = check_entries
         self.on_bad = on_bad  # (conn, payload, reason) for frames that can't be read
         self.lateness_ms = lateness_ms
         self.books: dict[str, Book] = {}
@@ -73,7 +77,9 @@ class Processor:
         self.asset_conn: dict[str, str] = {}
         self.unsynced: set[str] = set()  # assets whose connection closed since their last snapshot
         self.closed_at: dict[str, tuple[int, str | None]] = {}  # conn -> (closed recv_ns, reason)
+        self.last_recv_ns: dict[str, int] = {}  # conn -> newest record's receive time
         self.counts: Counter[str] = Counter()
+        self.events: Counter[Any] = Counter()  # by event_type; merged into counts in the summary
         self.seq: Counter[str] = Counter()
         self.missing = 0
         self.check: Counter[str] = Counter()
@@ -103,7 +109,10 @@ class Processor:
         trades take their id from it."""
         if kind == CONTROL:
             self._control(conn, payload, recv_ns)
+            self.last_recv_ns[conn] = recv_ns
             return
+        if recv_ns:
+            self.last_recv_ns[conn] = recv_ns
         self.counts["frames"] += 1
         try:
             data = orjson.loads(payload)
@@ -138,6 +147,15 @@ class Processor:
             self.counts["bad_control_records"] += 1
             return
         self.counts[f"control.{event}"] += 1
+        if event == "connected" and conn in self.last_recv_ns and conn not in self.closed_at:
+            # A new session with no "closed" before it: capture stopped abruptly (a crash or
+            # a kill), so the gap runs from the last record the old session delivered.
+            self.counts["sessions_ended_without_close"] += 1
+            event, recv_ns, control = (
+                "closed",
+                self.last_recv_ns[conn],
+                {"reason": "capture stopped abruptly"},
+            )
         if event == "closed":
             self.closed_at[conn] = (recv_ns, control.get("reason"))
             for asset, owner in self.asset_conn.items():
@@ -151,7 +169,7 @@ class Processor:
         self, conn: str, event: dict[str, Any], recv_ms: int | None = None, position: str | None = None
     ) -> None:
         kind = event.get("event_type")
-        self.counts[f"events.{kind}"] += 1
+        self.events[kind] += 1
         ts = as_int(event.get("timestamp"))
         if kind == "price_change":
             self._price_change(conn, event, ts)
@@ -297,7 +315,8 @@ class Processor:
             self.counts["bad_changes"] += 1
             return False
         book.set_level(side == "BUY", price, size)
-        self._compare(book, change.get("best_bid"), change.get("best_ask"), "change", book.asset)
+        if self.check_entries:
+            self._compare(book, change.get("best_bid"), change.get("best_ask"), "change", book.asset)
         return True
 
     def _best_bid_ask(self, event: dict[str, Any]) -> None:
@@ -311,31 +330,34 @@ class Processor:
     def _compare(self, book: Book, bid: Any, ask: Any, source: str, asset: str) -> None:
         want_bid, want_ask = to_units(bid), to_units(ask)
         if book.best_bid is None:
-            self.empty_forms[f"bid:{bid!r}"[:24]] += 1
+            self.empty_forms[_form("bid", bid)] += 1
         if book.best_ask is None:
-            self.empty_forms[f"ask:{ask!r}"[:24]] += 1
+            self.empty_forms[_form("ask", ask)] += 1
         bid_ok = book.best_bid == want_bid or (book.best_bid is None and want_bid in BID_EMPTY)
         ask_ok = book.best_ask == want_ask or (book.best_ask is None and want_ask in ASK_EMPTY)
-        state = "unsynced" if asset in self.unsynced else "synced"
-        if bid_ok and ask_ok:
-            self.check[f"{source}.{state}.match"] += 1
-        elif bid_ok:
-            self.check[f"{source}.{state}.ask_differs"] += 1
-        elif ask_ok:
-            self.check[f"{source}.{state}.bid_differs"] += 1
-        else:
-            self.check[f"{source}.{state}.both_differ"] += 1
+        outcome = (
+            "match"
+            if bid_ok and ask_ok
+            else "ask_differs"
+            if bid_ok
+            else "bid_differs"
+            if ask_ok
+            else "both_differ"
+        )
+        self.check[_CHECK_KEYS[source, asset in self.unsynced, outcome]] += 1
 
     # --- minute and quarter-hour rows --------------------------------------------------
 
     def _roll(self, asset: str, ts: int | None) -> None:
         """Before a token's book changes: close any minute or quarter-hour it has left."""
-        track = self.tracks[asset]
         if ts is None:
             return
+        track = self.tracks[asset]
         if track.minute is not None and ts // derived.MINUTE_MS > track.minute:
             self._write_depth(asset, track)
-        self._write_books_until(asset, track, ts // derived.QUARTER_MS)
+        quarter = ts // derived.QUARTER_MS
+        if track.quarter is not None and quarter > track.quarter:
+            self._write_books_until(asset, track, quarter)
 
     def _touch(self, asset: str, ts: int | None) -> None:
         """After a token's book changed at ``ts``."""
@@ -346,8 +368,10 @@ class Processor:
         track.depth_written = False
         if track.quarter is None:
             track.quarter = ts // derived.QUARTER_MS
-        self.first_ms = ts if self.first_ms is None else min(self.first_ms, ts)
-        self.last_ms = ts if self.last_ms is None else max(self.last_ms, ts)
+        if self.first_ms is None or ts < self.first_ms:
+            self.first_ms = ts
+        if self.last_ms is None or ts > self.last_ms:
+            self.last_ms = ts
         if self.swept_minute is None or track.minute >= self.swept_minute:
             self.active_by_minute.setdefault(track.minute, set()).add(asset)
 
@@ -405,7 +429,9 @@ class Processor:
         seconds = (self.last_ms - self.first_ms) / 1000 if self.first_ms is not None and self.last_ms else 0
         checked = sum(self.seq[k] for k in ("in_order", "repeat", "gap", "behind"))
         return {
-            "counts": dict(sorted(self.counts.items())),
+            "counts": dict(
+                sorted((self.counts + Counter({f"events.{k}": n for k, n in self.events.items()})).items())
+            ),
             "books": len(self.books),
             "seq": dict(sorted(self.seq.items())),
             "seq_missing_updates": self.missing,
@@ -435,6 +461,28 @@ def _spread(values: list[int]) -> dict[str, float] | None:
     if not inner:
         return None
     return {"minutes": len(inner), "mean": round(sum(inner) / len(inner), 1), "max": max(inner)}
+
+
+_CHECK_KEYS = {
+    (source, unsynced, outcome): f"{source}.{'unsynced' if unsynced else 'synced'}.{outcome}"
+    for source in ("change", "message", "bba", "bba_next")
+    for unsynced in (False, True)
+    for outcome in ("match", "ask_differs", "bid_differs", "both_differ")
+}
+_FORMS: dict[tuple[str, Any], str] = {}
+
+
+def _form(side: str, value: Any) -> str:
+    """How an empty side was written, as a short label (cached: there are only a few)."""
+    try:
+        return _FORMS[side, value]
+    except KeyError:
+        label = f"{side}:{value!r}"[:24]
+        if len(_FORMS) < 1_000:
+            _FORMS[side, value] = label
+        return label
+    except TypeError:  # an unhashable value
+        return f"{side}:{value!r}"[:24]
 
 
 def _first_time(recent: dict[str, None], key: str) -> bool:
