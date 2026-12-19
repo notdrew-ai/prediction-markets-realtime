@@ -16,6 +16,7 @@ so this adds little delay; in a replay, the order is the same every time.
 
 from __future__ import annotations
 
+import heapq
 from collections import deque
 from collections.abc import Iterable, Iterator
 from typing import Any
@@ -76,10 +77,17 @@ class TimeOrderedMerge:
         return under
 
     def ready(self) -> Iterator[Any]:
-        """Release records oldest first for as long as the order is certain."""
-        while not self.waiting_on():
-            heads = [(buf[0][0], p, buf[0][1]) for p, buf in self.buffers.items() if buf]
-            if not heads:
-                return
-            _, p, _ = min(heads)
-            yield self.buffers[p].popleft()[2]
+        """Release records oldest first for as long as the order is certain: until a
+        partition that may still deliver an older record has nothing buffered."""
+        if self.waiting_on():
+            return
+        heads = [(buf[0][0], p, buf[0][1]) for p, buf in self.buffers.items() if buf]
+        heapq.heapify(heads)
+        while heads:
+            _, p, _ = heapq.heappop(heads)
+            buf = self.buffers[p]
+            yield buf.popleft()[2]
+            if buf:
+                heapq.heappush(heads, (buf[0][0], p, buf[0][1]))
+            elif p in self.assigned and p not in self.at_end:
+                return  # its next record could be older than every head left

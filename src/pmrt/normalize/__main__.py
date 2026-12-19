@@ -123,6 +123,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "records": normalizer.records,
         "published": normalizer.published,
         "dead_letters": normalizer.dead_letters,
+        "receive_to_processed_ms_at_most": normalizer.lag_ms.summary(),
         "derived_json_bytes": dict(sorted(normalizer.json_bytes.items())),
         **normalizer.processor.summary(),
     }

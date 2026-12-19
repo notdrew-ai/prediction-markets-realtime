@@ -72,3 +72,12 @@ def test_a_partition_far_ahead_is_paused_and_resumed_once_drained():
     merge.end(1)
     assert len(released(merge)) == 5  # all of 0 is older than 1's first record
     assert merge.to_resume() == {0}
+
+
+def test_the_lag_histogram_reports_bucket_bounds():
+    from pmrt.normalize.service import LagHistogram
+
+    h = LagHistogram()
+    for ms in [3] * 90 + [40] * 9 + [700]:
+        h.add(ms)
+    assert h.summary() == {"p50": 5, "p90": 5, "p99": 50, "p99.9": 1_000}

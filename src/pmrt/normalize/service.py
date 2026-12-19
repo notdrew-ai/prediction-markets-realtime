@@ -13,6 +13,7 @@ topic.
 
 from __future__ import annotations
 
+import bisect
 import logging
 import time
 from collections.abc import Callable
@@ -22,12 +23,40 @@ import orjson
 
 from pmrt.capture.frames import RAW_TOPIC
 from pmrt.normalize.derived import TOPICS
-from pmrt.normalize.merge import TimeOrderedMerge
+from pmrt.normalize.merge import TimeOrderedMerge, recv_ns
 from pmrt.normalize.processor import Processor
 from pmrt.normalize.replay import feed, pace
 from pmrt.sink.clickhouse import DLQ_TOPIC
 
 log = logging.getLogger(__name__)
+
+
+class LagHistogram:
+    """Milliseconds in fixed buckets: enough for p50/p90/p99 without keeping every value."""
+
+    BOUNDS = (5, 10, 25, 50, 100, 250, 500, 1_000, 2_000, 5_000, 10_000, 30_000, 60_000)
+
+    def __init__(self) -> None:
+        self.counts = [0] * (len(self.BOUNDS) + 1)
+        self.total = 0
+
+    def add(self, ms: float) -> None:
+        self.counts[bisect.bisect_left(self.BOUNDS, ms)] += 1
+        self.total += 1
+
+    def quantile(self, q: float) -> float | None:
+        """The bucket bound below which ``q`` of the values fall (an upper estimate)."""
+        if not self.total:
+            return None
+        seen = 0
+        for bound, count in zip((*self.BOUNDS, float("inf")), self.counts, strict=True):
+            seen += count
+            if seen >= q * self.total:
+                return bound
+        return None
+
+    def summary(self) -> dict[str, float | None]:
+        return {f"p{int(q * 1000) / 10:g}": self.quantile(q) for q in (0.5, 0.9, 0.99, 0.999)}
 
 
 class Normalizer:
@@ -54,6 +83,7 @@ class Normalizer:
         self.last_record_at: float | None = None  # monotonic time of the newest raw record
         self._current: tuple[int, int] = (-1, -1)  # partition, offset of the record being processed
         self.merge = TimeOrderedMerge()
+        self.lag_ms = LagHistogram()  # capture's receive time to this record being processed
         self.processed: dict[int, int] = {}  # partition -> next offset after the last record processed
 
     def run(self, should_stop: Callable[[], bool]) -> None:
@@ -91,6 +121,9 @@ class Normalizer:
 
     def handle(self, msg: Any) -> None:
         self._current = (msg.partition(), msg.offset())
+        received = recv_ns(msg)
+        if received:
+            self.lag_ms.add((time.time_ns() - received) / 1e6)
         feed(self.processor, msg)
         self.processed[msg.partition()] = msg.offset() + 1
         self.records += 1
