@@ -42,7 +42,7 @@ from pmrt.normalize.histogram import LagHistogram
 
 Emit = Callable[[str, dict[str, Any]], None]
 RECENT_MARKETS = 50_000  # lifecycle events are de-duplicated against this many recent markets
-STATE_VERSION = 1  # of Processor.state(); a checkpoint with another version is not used
+STATE_VERSION = 2  # of Processor.state(); restore() also reads 1 (levels as [price, size] lists)
 RECENT_TRADES = 20_000  # recent trades kept for the identical-trade metric
 MINUTES_KEPT = 7 * 24 * 60  # per-minute activity counts kept for the summary
 ASK_EMPTY = {None, 0, 1_000_000}  # how an empty ask side is written: absent, "0" or "1"
@@ -113,13 +113,13 @@ class Processor:
         """Everything the derived rows depend on, so a restarted normalizer carries on as
         if it had never stopped: books, per-token minute and quarter-hour progress, the
         sweep clock, and what each connection last did. Counters and diagnostics start
-        again from zero; they describe a process, not the data."""
+        again from zero; they describe a process, not the data.
+
+        The books' price levels are the live dicts, not copies (copying ~3 million levels
+        was most of a save's time), so encode the state before processing anything else."""
         return {
             "version": STATE_VERSION,
-            "books": [
-                [asset, b.epoch, b.seq, list(b.bids.items()), list(b.asks.items())]
-                for asset, b in self.books.items()
-            ],
+            "books": [[asset, b.epoch, b.seq, b.bids, b.asks] for asset, b in self.books.items()],
             "tracks": [
                 [asset, t.market, t.minute, t.depth_written, t.quarter] for asset, t in self.tracks.items()
             ],
@@ -136,14 +136,14 @@ class Processor:
 
     def restore(self, state: dict[str, Any]) -> None:
         """Load what ``state()`` saved (after a round trip through JSON)."""
-        if state.get("version") != STATE_VERSION:
+        if state.get("version") not in (1, STATE_VERSION):
             raise ValueError(f"checkpoint state version {state.get('version')}, expected {STATE_VERSION}")
         self.books = {}
         for asset, epoch, seq, bids, asks in state["books"]:
             book = Book(asset)
             book.epoch, book.seq = epoch, seq
-            book.bids = {int(price): float(size) for price, size in bids}
-            book.asks = {int(price): float(size) for price, size in asks}
+            book.bids = {int(price): float(size) for price, size in _levels(bids)}
+            book.asks = {int(price): float(size) for price, size in _levels(asks)}
             book.best_bid = max(book.bids, default=None)
             book.best_ask = min(book.asks, default=None)
             self.books[asset] = book
@@ -568,6 +568,11 @@ def _spread(values: list[int]) -> dict[str, float] | None:
     if not inner:
         return None
     return {"minutes": len(inner), "mean": round(sum(inner) / len(inner), 1), "max": max(inner)}
+
+
+def _levels(side: Any) -> Any:
+    """A book side as saved: {price: size} (version 2) or [[price, size], ...] (version 1)."""
+    return side.items() if isinstance(side, dict) else side
 
 
 _CHECK_KEYS = {

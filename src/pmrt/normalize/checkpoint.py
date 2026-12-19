@@ -8,6 +8,11 @@ The file is gzip'd JSON, written to a temporary file, synced and renamed into pl
 a crash while saving leaves the previous checkpoint whole. The offset is the next raw
 record to process; everything derived from the records before it was delivered before
 the save, and everything after it is derived again (row identities absorb repeats).
+
+Saving is two steps: ``encode`` turns the state into bytes and must run before the
+processor changes again (the state shares its live books, so nothing is copied); ``write``
+compresses and stores those bytes and can run on another thread, since zlib and file
+writes let the processing go on (the service does that: see ``Normalizer.checkpoint``).
 """
 
 from __future__ import annotations
@@ -25,18 +30,29 @@ log = logging.getLogger(__name__)
 FILE_VERSION = 1
 
 
-def save(path: Path, topic: str, offset: int, state: dict[str, Any]) -> int:
-    """Write the checkpoint atomically; returns its size in bytes."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    body = orjson.dumps(
+def encode(topic: str, offset: int, state: dict[str, Any]) -> bytes:
+    """The checkpoint as JSON bytes. Books' price levels are dicts keyed by price, written
+    as JSON objects (keys become strings; ``Processor.restore`` turns them back)."""
+    return orjson.dumps(
         {
             "file_version": FILE_VERSION,
             "topic": topic,
             "offset": offset,
             "saved_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "state": state,
-        }
+        },
+        option=orjson.OPT_NON_STR_KEYS,
     )
+
+
+def save(path: Path, topic: str, offset: int, state: dict[str, Any]) -> int:
+    """Encode and write in one go; returns the file's size in bytes."""
+    return write(path, encode(topic, offset, state))
+
+
+def write(path: Path, body: bytes) -> int:
+    """Compress ``body`` into ``path`` atomically; returns the file's size in bytes."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     with tmp.open("wb") as raw:
         with gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=1) as out:

@@ -80,6 +80,9 @@ class NormalizerCollector(Collector):
                 n.checkpoint_every_s,
             )
             yield counter("pmrt_normalizer_checkpoint_saves", "Checkpoints saved", n.saves_total)
+            yield counter(
+                "pmrt_normalizer_checkpoint_errors", "Checkpoints that failed to write", n.save_errors
+            )
             if n.last_saved_unix is not None:
                 last = n.saves[-1]
                 yield gauge(
@@ -91,6 +94,11 @@ class NormalizerCollector(Collector):
                     "pmrt_normalizer_checkpoint_last_save_seconds",
                     "How long the last save took",
                     last["seconds"],
+                )
+                yield gauge(
+                    "pmrt_normalizer_checkpoint_last_pause_seconds",
+                    "How long the last save paused processing (the rest is written in the background)",
+                    last.get("paused_seconds", last["seconds"]),
                 )
                 yield gauge(
                     "pmrt_normalizer_checkpoint_last_bytes", "Size of the last checkpoint file", last["bytes"]

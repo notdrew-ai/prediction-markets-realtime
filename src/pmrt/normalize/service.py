@@ -18,6 +18,7 @@ import logging
 import time
 from collections import deque
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -74,7 +75,12 @@ class Normalizer:
         self.resumed_from: int | None = None  # the checkpoint offset this run started at, if any
         self.saves: deque[dict[str, float]] = deque(maxlen=20)  # recent saves: seconds and bytes
         self.saves_total = 0
+        self.save_errors = 0
         self.last_saved_unix: float | None = None
+        self._writer = (
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="checkpoint") if checkpoint_path else None
+        )
+        self._writing: Future[None] | None = None
 
     def run(self, should_stop: Callable[[], bool]) -> None:
         from confluent_kafka import OFFSET_BEGINNING
@@ -105,6 +111,8 @@ class Normalizer:
         finally:
             self.processor.finish()  # rows for the minutes still open
             self.checkpoint(save=True)
+            if self._writer is not None:
+                self._writer.shutdown(wait=True)
 
     def _resume_offset(self, consumer: Any, partition: int) -> int | None:
         """The checkpoint's offset, with its state restored, if there is a usable one."""
@@ -154,18 +162,54 @@ class Normalizer:
         commit(self.consumer, [TopicPartition(self.raw_topic, p, o) for p, o in self.processed.items()])
         due = time.monotonic() - self.last_saved >= self.checkpoint_every_s
         if self.checkpoint_path is not None and self.processed and (save or due):
-            started = time.monotonic()
-            [offset] = self.processed.values()  # one partition
-            size = checkpoint.save(self.checkpoint_path, self.raw_topic, offset, self.processor.state())
-            self.last_saved = time.monotonic()
-            self.saves.append({"seconds": round(self.last_saved - started, 2), "bytes": size})
+            self._save(final=save)
+        if self.on_progress:
+            self.on_progress(self)
+
+    def _save(self, *, final: bool) -> None:
+        """Encode the state here, before anything else changes it (a fraction of a second),
+        then compress and write it on the writer thread while processing goes on. A save
+        that comes due while the last one is still being written waits for the next
+        second; the final one waits for it, and is written before returning."""
+        if self._writing is not None and not self._writing.done():
+            if not final:
+                return
+            self._writing.result()
+        started = time.monotonic()
+        [offset] = self.processed.values()  # one partition
+        body = checkpoint.encode(self.raw_topic, offset, self.processor.state())
+        paused = time.monotonic() - started
+        self.last_saved = time.monotonic()
+        path = self.checkpoint_path
+        if path is None:  # the caller checks; this tells the type checker
+            return
+
+        def write() -> None:
+            began = time.monotonic()
+            try:
+                size = checkpoint.write(path, body)
+            except Exception:  # the next save tries again; the stale-checkpoint alert is the backstop
+                self.save_errors += 1
+                log.exception("checkpoint at offset %d not saved", offset)
+                return
+            wrote = time.monotonic() - began
+            self.saves.append(
+                {"seconds": round(paused + wrote, 2), "paused_seconds": round(paused, 3), "bytes": size}
+            )
             self.saves_total += 1
             self.last_saved_unix = time.time()
             log.info(
-                "checkpoint saved at offset %d: %d bytes in %.2f s", offset, size, self.last_saved - started
+                "checkpoint saved at offset %d: %d bytes; processing paused %.2f s, written in %.2f s",
+                offset,
+                size,
+                paused,
+                wrote,
             )
-        if self.on_progress:
-            self.on_progress(self)
+
+        if final or self._writer is None:
+            write()
+        else:
+            self._writing = self._writer.submit(write)
 
     def _publish(self, kind: str, row: dict[str, Any]) -> None:
         topic = TOPICS[kind]
