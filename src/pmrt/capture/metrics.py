@@ -7,6 +7,7 @@ overflow size, reconnects by reason, and how long each connection has been silen
 from __future__ import annotations
 
 import time
+from typing import Any
 
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, start_http_server
 
@@ -18,6 +19,7 @@ NAMESPACE = "pmrt_capture"
 class Metrics:
     def __init__(self, registry: CollectorRegistry | None = None) -> None:
         self.registry = registry or CollectorRegistry()
+        self._per_conn: dict[str, list[Any]] = {}  # conn -> [frames child, last_frame child, last set]
         r = self.registry
         self.frames = Counter(
             "frames", "Frames received from Polymarket", ["conn"], namespace=NAMESPACE, registry=r
@@ -60,9 +62,17 @@ class Metrics:
 
     # Events, called by connections
     def frame(self, conn: str, size: int) -> None:
-        self.frames.labels(conn).inc()
+        """Called for every frame (~18k a second when busy), so the per-connection metrics
+        are looked up once, and the last-frame time is set at most once a second."""
+        children = self._per_conn.get(conn)
+        if children is None:
+            children = self._per_conn[conn] = [self.frames.labels(conn), self.last_frame.labels(conn), 0.0]
+        children[0].inc()
         self.bytes.inc(size)
-        self.last_frame.labels(conn).set(time.time())
+        now = time.monotonic()
+        if now - children[2] >= 1.0:
+            children[1].set(time.time())
+            children[2] = now
 
     def opened(self, conn: str) -> None:
         self.opened_total.inc()
