@@ -17,20 +17,28 @@ import os
 import time
 from typing import Any
 
-from pmrt.capture.frames import parse_headers
 from pmrt.kafka import client_config
 from pmrt.normalize.processor import Processor
 
 
 def feed(processor: Processor, msg: Any) -> None:
-    headers = parse_headers(msg.headers())
-    session, seq = headers.get("session"), headers.get("seq")
+    session = seq = kind = b""
+    received = 0
+    for key, value in msg.headers() or ():
+        if key == "session":
+            session = value
+        elif key == "seq":
+            seq = value
+        elif key == "kind":
+            kind = value
+        elif key == "recv_ns" and value:
+            received = int(value)
     processor.record(
         (msg.key() or b"").decode(),
-        headers.get("kind", ""),
+        kind.decode() if kind else "",
         msg.value() or b"",
-        int(headers.get("recv_ns", "0") or 0),
-        f"{session}:{seq}" if session and seq else None,
+        received,
+        f"{session.decode()}:{seq.decode()}" if session and seq else None,
     )
 
 

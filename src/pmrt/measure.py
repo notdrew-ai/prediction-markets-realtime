@@ -376,6 +376,8 @@ class ConnState:
 
 def as_int(value: Any) -> int | None:
     """An integer from an int, an integral float, or a decimal or 0x-hex string; else None."""
+    if type(value) is int:  # the common case first (bool is a subclass, so not this branch)
+        return value
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
