@@ -84,6 +84,12 @@ jobs:
           n = topic_messages("127.0.0.1:19092", ["pm.dlq.v1"])["pm.dlq.v1"]
           print(json.dumps({"dead_letters": n})); sys.exit(1 if n else 0)' | tee out/dlq.json
 
+      - name: Size the storage (every table merged first)
+        if: always()
+        run: |
+          set -a; source ./.env; set +a
+          uv run python -m pmrt.sink.report --brokers 127.0.0.1:19092 --out out/pipeline.json --optimize > /dev/null
+
       - name: Gaps the platform recorded
         if: always()
         run: |
@@ -97,7 +103,7 @@ jobs:
         if: always()
         run: |
           cat out/chaos-events.txt 2>/dev/null || true
-          for f in out/verify.json out/store.json out/dlq.json; do echo "== $f"; jq -c . "$f" 2>/dev/null || true; done
+          for f in out/verify.json out/store.json out/dlq.json out/pipeline.json; do echo "== $f"; jq -c . "$f" 2>/dev/null || true; done
           echo "== out/gaps.json"; cat out/gaps.json 2>/dev/null || true
           {
             echo '## Chaos test'
@@ -123,6 +129,7 @@ jobs:
             out/verify.json
             out/store.json
             out/dlq.json
+            out/pipeline.json
             out/gaps.json
           retention-days: 30
 

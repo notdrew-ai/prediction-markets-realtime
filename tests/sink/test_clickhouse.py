@@ -173,3 +173,13 @@ def test_per_day_estimates_scale_by_rate_minute_or_boundary():
     )
     assert books["rows"] == 1_000 * 96
     assert per_day("pm.gaps", {"distinct_rows": 0}, span_s=100) is None
+
+
+def test_report_without_service_counts_skips_only_the_checks_that_need_them():
+    topics = {"pm.tob.v1": 10, "pm.dlq.v1": 0}
+    tables = {"pm.tob": {"rows": 12, "distinct_rows": 10, "rows_final": 10}}
+    result = evaluate(topics, tables, None, None)
+    assert result["ok"]
+    assert result["checks"]["published_rows_all_on_topics"] is None
+    assert result["checks"]["sink_loaded_every_message"] is None
+    assert result["checks"]["no_row_stored_twice"] is True
