@@ -101,6 +101,8 @@ class Processor:
         self.active_counts: deque[int] = deque(maxlen=MINUTES_KEPT)  # tokens changed, swept minutes
         self.emitted: Counter[str] = Counter()
         self.source_lag = LagHistogram()  # price changes: event time to receive time, ms
+        self.changes_by_conn: Counter[str] = Counter()  # price changes per connection
+        self.late_by_conn: Counter[str] = Counter()  # ... received more than LATE_MS after their time
         self.clock: int | None = None  # newest event time seen, ms
         self.swept_minute: int | None = None
         self.swept_quarter: int | None = None
@@ -252,7 +254,11 @@ class Processor:
             ts = as_int(ts)
         if kind == "price_change":
             if recv_ms is not None and ts is not None:
-                self.source_lag.add(recv_ms - ts)  # Polymarket's event time to capture's receive time
+                lag = recv_ms - ts  # Polymarket's event time to capture's receive time
+                self.source_lag.add(lag)
+                self.changes_by_conn[conn] += 1
+                if lag > LATE_MS:  # is the source's lag spread evenly, or on some connections?
+                    self.late_by_conn[conn] += 1
             self._price_change(conn, event, ts)
         elif kind == "book":
             # When it was received, not its own timestamp (when the book last changed).
@@ -528,6 +534,23 @@ class Processor:
 
     # --- output ----------------------------------------------------------------------
 
+    def _late_summary(self) -> dict[str, Any]:
+        """How the late price changes spread over connections: the ten with the most, as
+        late / all and their share of all late ones."""
+        late, total = self.late_by_conn, sum(self.late_by_conn.values())
+        top = late.most_common(10)
+        return {
+            "over_ms": LATE_MS,
+            "late": total,
+            "of": sum(self.changes_by_conn.values()),
+            "connections_with_any": len(late),
+            "connections": len(self.changes_by_conn),
+            "top": {
+                conn: [n, self.changes_by_conn[conn], round(n / total, 3) if total else None]
+                for conn, n in top
+            },
+        }
+
     def summary(self) -> dict[str, Any]:
         def rate(prefix: str) -> float | None:
             total = sum(v for k, v in self.check.items() if k.startswith(prefix))
@@ -542,6 +565,7 @@ class Processor:
             "books": len(self.books),
             "seq": dict(sorted(self.seq.items())),
             "seq_missing_updates": self.missing,
+            "late_price_changes": self._late_summary(),
             "seq_in_order_share": round(self.seq["in_order"] / checked, 6) if checked else None,
             "best_bid_ask_check": dict(sorted(self.check.items())),
             "change_match_rate_synced": rate("change.synced"),
@@ -568,6 +592,9 @@ def _spread(values: list[int]) -> dict[str, float] | None:
     if not inner:
         return None
     return {"minutes": len(inner), "mean": round(sum(inner) / len(inner), 1), "max": max(inner)}
+
+
+LATE_MS = 10_000  # a price change received this long after its own timestamp counts as late
 
 
 def _levels(side: Any) -> Any:

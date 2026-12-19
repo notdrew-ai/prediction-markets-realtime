@@ -50,6 +50,13 @@ class NormalizerCollector(Collector):
             dict(p.seq),
         )
         yield book_checks(dict(p.check))
+        yield by_label(
+            CounterMetricFamily,
+            "pmrt_normalizer_late_price_changes",
+            "Price changes received more than 10 s after their own timestamp, by connection",
+            "conn",
+            dict(p.late_by_conn),
+        )
         yield gauge("pmrt_normalizer_books", "Books in memory", len(p.books))
         yield gauge(
             "pmrt_normalizer_books_unsynced",
