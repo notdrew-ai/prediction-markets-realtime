@@ -39,6 +39,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--until-idle-s", type=float, default=None)
     parser.add_argument("--summary-out", type=Path, default=None)
     parser.add_argument(
+        "--checkpoint-path",
+        type=Path,
+        default=Path(os.environ["CHECKPOINT_PATH"]) if os.environ.get("CHECKPOINT_PATH") else None,
+        help="where to keep the checkpoint (none: always rebuild from the start of the buffer)",
+    )
+    parser.add_argument(
+        "--checkpoint-every-s", type=float, default=float(os.environ.get("CHECKPOINT_EVERY_S", "300"))
+    )
+    parser.add_argument(
         "--profile-out", type=Path, default=None, help="write the 30 costliest functions (cProfile) here"
     )
     parser.add_argument("--log-level", default=os.environ.get("LOG_LEVEL", "INFO"))
@@ -111,7 +120,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         if total:
             match.set(summary.check["message.synced.match"] / total)
 
-    normalizer = Normalizer(consumer, producer, raw_topic=args.topic, on_progress=progress)
+    normalizer = Normalizer(
+        consumer,
+        producer,
+        raw_topic=args.topic,
+        on_progress=progress,
+        checkpoint_path=args.checkpoint_path,
+        checkpoint_every_s=args.checkpoint_every_s,
+    )
 
     def should_stop() -> bool:  # the idle timer starts with the first raw record
         last = normalizer.last_record_at
@@ -136,6 +152,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "records": normalizer.records,
         "published": normalizer.published,
         "dead_letters": normalizer.dead_letters,
+        "resumed_from_offset": normalizer.resumed_from,
+        "checkpoint_saves": normalizer.saves[-5:],
         "receive_to_processed_ms_at_most": normalizer.lag_ms.summary(),
         "derived_json_bytes": dict(sorted(normalizer.json_bytes.items())),
         **normalizer.processor.summary(),

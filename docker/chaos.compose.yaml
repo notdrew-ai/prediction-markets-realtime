@@ -1,6 +1,10 @@
 # Overrides for the chaos test (scripts/chaos.sh): capture writes its per-session summary
-# to ./out when it stops, so the last run's sessions can be checked against the broker.
+# to ./out when it stops, so the last run's sessions can be checked against the broker;
+# the normalizer saves a checkpoint every minute, so its kill -9 restarts from one.
 services:
+  normalizer:
+    environment:
+      CHECKPOINT_EVERY_S: "60"
   capture:
     command: ["pmrt.capture", "--summary-out", "/out/capture.json"]
     volumes:

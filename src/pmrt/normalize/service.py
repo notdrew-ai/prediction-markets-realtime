@@ -1,7 +1,8 @@
 """The normalizer: raw topic in, derived topics out, at least once.
 
-It reads ``pm.raw.v1`` from the start of the retained buffer every time it starts, so
-every book is rebuilt from its snapshot (books live only in memory). The raw topic has
+It resumes from its checkpoint (``checkpoint``: its state at a raw offset, saved every
+few minutes) when it has a usable one, and otherwise reads ``pm.raw.v1`` from the start
+of the retained buffer, so every book is rebuilt from its snapshot. The raw topic has
 one partition, so records are processed in the order capture received them, across
 connections: a token that moved to another connection when capture restarted is still
 applied in order, and a catch-up after a restart derives what a live run did. Derived
@@ -17,11 +18,13 @@ import bisect
 import logging
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import orjson
 
 from pmrt.capture.frames import RAW_TOPIC
+from pmrt.normalize import checkpoint
 from pmrt.normalize.derived import TOPICS
 from pmrt.normalize.processor import Processor
 from pmrt.normalize.replay import feed
@@ -75,6 +78,8 @@ class Normalizer:
         commit_every_s: float = 1.0,
         lateness_ms: int = 5_000,
         on_progress: Callable[[Normalizer], None] | None = None,
+        checkpoint_path: Path | None = None,
+        checkpoint_every_s: float = 300.0,
     ) -> None:
         self.consumer = consumer
         self.producer = producer
@@ -90,18 +95,24 @@ class Normalizer:
         self._current: tuple[int, int] = (-1, -1)  # partition, offset of the record being processed
         self.lag_ms = LagHistogram()  # capture's receive time to this record being processed
         self.processed: dict[int, int] = {}  # partition -> next offset after the last record processed
+        self.checkpoint_path = checkpoint_path
+        self.checkpoint_every_s = checkpoint_every_s
+        self.last_saved = time.monotonic()
+        self.resumed_from: int | None = None  # the checkpoint offset this run started at, if any
+        self.saves: list[dict[str, float]] = []  # each checkpoint save: seconds and bytes
 
     def run(self, should_stop: Callable[[], bool]) -> None:
         from confluent_kafka import OFFSET_BEGINNING
 
-        def from_the_start(consumer: Any, partitions: list[Any]) -> None:
+        def resume(consumer: Any, partitions: list[Any]) -> None:
             if len(partitions) > 1:  # see pmrt.normalize.replay.single_partition
                 raise SystemExit(f"{self.raw_topic} has {len(partitions)} partitions; it needs exactly 1")
             for partition in partitions:
-                partition.offset = OFFSET_BEGINNING  # rebuild every book from its snapshot
+                offset = self._resume_offset(consumer, partition.partition)
+                partition.offset = OFFSET_BEGINNING if offset is None else offset
             consumer.assign(partitions)
 
-        self.consumer.subscribe([self.raw_topic], on_assign=from_the_start)
+        self.consumer.subscribe([self.raw_topic], on_assign=resume)
         last_commit = time.monotonic()
         try:
             while not should_stop():
@@ -118,7 +129,32 @@ class Normalizer:
                     last_commit = time.monotonic()
         finally:
             self.processor.finish()  # rows for the minutes still open
-            self.checkpoint()
+            self.checkpoint(save=True)
+
+    def _resume_offset(self, consumer: Any, partition: int) -> int | None:
+        """The checkpoint's offset, with its state restored, if there is a usable one."""
+        if self.checkpoint_path is None:
+            return None
+        saved = checkpoint.load(self.checkpoint_path, self.raw_topic)
+        if saved is None:
+            return None
+        from confluent_kafka import TopicPartition
+
+        low, high = consumer.get_watermark_offsets(TopicPartition(self.raw_topic, partition), timeout=30)
+        offset = saved["offset"]
+        if not low <= offset <= high:
+            log.warning(
+                "checkpoint at offset %d is outside the retained %d-%d; starting from the beginning",
+                offset,
+                low,
+                high,
+            )
+            return None
+        self.processor.restore(saved["state"])
+        self.processed[partition] = offset
+        self.resumed_from = offset
+        log.info("resumed from the checkpoint saved %s at offset %d", saved["saved_utc"], offset)
+        return offset
 
     def handle(self, msg: Any) -> None:
         self._current = (msg.partition(), msg.offset())
@@ -130,8 +166,9 @@ class Normalizer:
         self.records += 1
         self.last_record_at = time.monotonic()
 
-    def checkpoint(self) -> None:
-        """Deliver everything published so far, then commit the raw offsets behind it."""
+    def checkpoint(self, *, save: bool = False) -> None:
+        """Deliver everything published so far, then commit the raw offsets behind it; every
+        ``checkpoint_every_s`` (or with ``save``) also write the state at that offset."""
         from confluent_kafka import TopicPartition
 
         from pmrt.sink.clickhouse import commit
@@ -140,6 +177,16 @@ class Normalizer:
         if remaining:
             raise RuntimeError(f"{remaining} derived rows not delivered; not committing")
         commit(self.consumer, [TopicPartition(self.raw_topic, p, o) for p, o in self.processed.items()])
+        due = time.monotonic() - self.last_saved >= self.checkpoint_every_s
+        if self.checkpoint_path is not None and self.processed and (save or due):
+            started = time.monotonic()
+            [offset] = self.processed.values()  # one partition
+            size = checkpoint.save(self.checkpoint_path, self.raw_topic, offset, self.processor.state())
+            self.last_saved = time.monotonic()
+            self.saves.append({"seconds": round(self.last_saved - started, 2), "bytes": size})
+            log.info(
+                "checkpoint saved at offset %d: %d bytes in %.2f s", offset, size, self.last_saved - started
+            )
         if self.on_progress:
             self.on_progress(self)
 

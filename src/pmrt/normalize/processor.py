@@ -41,6 +41,7 @@ from pmrt.normalize.book import PRICE_UNITS, Book, to_size, to_units
 
 Emit = Callable[[str, dict[str, Any]], None]
 RECENT_MARKETS = 50_000  # lifecycle events are de-duplicated against this many recent markets
+STATE_VERSION = 1  # of Processor.state(); a checkpoint with another version is not used
 RECENT_TRADES = 20_000  # recent trades kept for the identical-trade metric
 MINUTES_KEPT = 7 * 24 * 60  # per-minute activity counts kept for the summary
 ASK_EMPTY = {None, 0, 1_000_000}  # how an empty ask side is written: absent, "0" or "1"
@@ -103,6 +104,62 @@ class Processor:
         self.swept_quarter: int | None = None
         self.first_ms: int | None = None
         self.last_ms: int | None = None
+
+    # --- checkpoints -------------------------------------------------------------------
+
+    def state(self) -> dict[str, Any]:
+        """Everything the derived rows depend on, so a restarted normalizer carries on as
+        if it had never stopped: books, per-token minute and quarter-hour progress, the
+        sweep clock, and what each connection last did. Counters and diagnostics start
+        again from zero; they describe a process, not the data."""
+        return {
+            "version": STATE_VERSION,
+            "books": [
+                [asset, b.epoch, b.seq, list(b.bids.items()), list(b.asks.items())]
+                for asset, b in self.books.items()
+            ],
+            "tracks": [
+                [asset, t.market, t.minute, t.depth_written, t.quarter] for asset, t in self.tracks.items()
+            ],
+            "asset_conn": self.asset_conn,
+            "unsynced": sorted(self.unsynced),
+            "closed_at": {conn: [ns, reason] for conn, (ns, reason) in self.closed_at.items()},
+            "last_recv_ns": self.last_recv_ns,
+            "clock": self.clock,
+            "swept_minute": self.swept_minute,
+            "swept_quarter": self.swept_quarter,
+            "new_markets": list(self.new_markets),
+            "resolved_markets": list(self.resolved_markets),
+        }
+
+    def restore(self, state: dict[str, Any]) -> None:
+        """Load what ``state()`` saved (after a round trip through JSON)."""
+        if state.get("version") != STATE_VERSION:
+            raise ValueError(f"checkpoint state version {state.get('version')}, expected {STATE_VERSION}")
+        self.books = {}
+        for asset, epoch, seq, bids, asks in state["books"]:
+            book = Book(asset)
+            book.epoch, book.seq = epoch, seq
+            book.bids = {int(price): float(size) for price, size in bids}
+            book.asks = {int(price): float(size) for price, size in asks}
+            book.best_bid = max(book.bids, default=None)
+            book.best_ask = min(book.asks, default=None)
+            self.books[asset] = book
+        self.tracks = {
+            asset: Track(market, minute, written, quarter)
+            for asset, market, minute, written, quarter in state["tracks"]
+        }
+        self.asset_conn = dict(state["asset_conn"])
+        self.unsynced = set(state["unsynced"])
+        self.closed_at = {conn: (ns, reason) for conn, (ns, reason) in state["closed_at"].items()}
+        self.last_recv_ns = dict(state["last_recv_ns"])
+        self.clock, self.swept_minute, self.swept_quarter = (
+            state["clock"],
+            state["swept_minute"],
+            state["swept_quarter"],
+        )
+        self.new_markets = dict.fromkeys(state["new_markets"])
+        self.resolved_markets = dict.fromkeys(state["resolved_markets"])
 
     # --- input -----------------------------------------------------------------------
 
