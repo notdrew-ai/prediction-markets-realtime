@@ -2,8 +2,13 @@
 
 ``feed`` turns one Kafka message into ``Processor.record``'s arguments, including the
 record's position (session and number), which trades take their id from. ``replay``
-reads a topic from the start to the end offsets seen when it began, in receive order
-across partitions, so a check run after the services stop derives what they derived.
+reads the raw topic from the start to the end offset seen when it began, so a check run
+after the services stop derives exactly what they derived.
+
+The raw topic has one partition, so its order is the order capture received frames in,
+across connections. ``single_partition`` refuses anything else: when capture restarts,
+tokens move to other connections, and a reader of several partitions could apply a
+token's newer updates before its older ones (the chaos test found that).
 """
 
 from __future__ import annotations
@@ -14,7 +19,6 @@ from typing import Any
 
 from pmrt.capture.frames import parse_headers
 from pmrt.kafka import client_config
-from pmrt.normalize.merge import TimeOrderedMerge
 from pmrt.normalize.processor import Processor
 
 
@@ -30,19 +34,20 @@ def feed(processor: Processor, msg: Any) -> None:
     )
 
 
-def pace(consumer: Any, topic: str, merge: TimeOrderedMerge) -> None:
-    """Pause partitions far ahead in time of the others, and resume them once drained."""
-    from confluent_kafka import TopicPartition
-
-    if paused := merge.to_pause():
-        consumer.pause([TopicPartition(topic, p) for p in paused])
-    if resumed := merge.to_resume():
-        consumer.resume([TopicPartition(topic, p) for p in resumed])
+def single_partition(consumer: Any, topic: str) -> int:
+    """The raw topic's one partition, or an error that says why there must be one."""
+    partitions = sorted(consumer.list_topics(topic, timeout=30).topics[topic].partitions)
+    if len(partitions) != 1:
+        raise SystemExit(
+            f"{topic} has {len(partitions)} partitions; it needs exactly 1, so that records are "
+            "read in the order capture received them (recreate it with one partition)"
+        )
+    return partitions[0]
 
 
 def replay(brokers: str, topic: str, processor: Processor, timeout_s: float = 1800.0) -> int:
-    """Every record of ``topic`` up to the end offsets seen at the start, released across
-    partitions in receive order (see ``merge``); returns the count."""
+    """Every record of ``topic``, in order, up to the end offset seen at the start; returns
+    the count."""
     from confluent_kafka import Consumer, TopicPartition
 
     consumer = Consumer(
@@ -52,39 +57,28 @@ def replay(brokers: str, topic: str, processor: Processor, timeout_s: float = 18
                 "group.id": f"pmrt-replay-{os.getpid()}-{int(time.time())}",
                 "enable.auto.commit": False,
                 "auto.offset.reset": "earliest",
+                "max.partition.fetch.bytes": 16 << 20,  # one partition: bigger fetches
             },
         )
     )
     records = 0
-    merge = TimeOrderedMerge()
     try:
-        metadata = consumer.list_topics(topic, timeout=30)
-        ends: dict[int, int] = {}
-        assignment = []
-        for p in sorted(metadata.topics[topic].partitions):
-            low, high = consumer.get_watermark_offsets(TopicPartition(topic, p), timeout=30)
-            if high > low:
-                ends[p] = high
-                assignment.append(TopicPartition(topic, p, low))
-        consumer.assign(assignment)
-        merge.assign(ends)
-        reading = set(ends)
+        partition = single_partition(consumer, topic)
+        low, end = consumer.get_watermark_offsets(TopicPartition(topic, partition), timeout=30)
+        if end <= low:
+            return 0
+        consumer.assign([TopicPartition(topic, partition, low)])
         deadline = time.monotonic() + timeout_s
-        while (reading or merge.buffered()) and time.monotonic() < deadline:
+        done = False
+        while not done and time.monotonic() < deadline:
             for msg in consumer.consume(num_messages=5000, timeout=1.0):
-                p = msg.partition()
-                if msg.error() or p not in reading or msg.offset() >= ends[p]:
+                if msg.error() or msg.offset() >= end:
                     continue  # an error event, or newer than the end seen at the start
-                merge.add(msg)
-                if msg.offset() + 1 >= ends[p]:
-                    merge.end(p)
-                    reading.discard(p)
-            for msg in merge.ready():
                 feed(processor, msg)
                 records += 1
-            pace(consumer, topic, merge)
-        if reading or merge.buffered():
-            raise TimeoutError(f"partitions not read to the end in {timeout_s} s: {sorted(reading)}")
+                done = msg.offset() + 1 >= end
+        if not done:
+            raise TimeoutError(f"{topic} not read to offset {end} in {timeout_s} s")
     finally:
         consumer.close()
     return records

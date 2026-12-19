@@ -1,14 +1,14 @@
 """The normalizer: raw topic in, derived topics out, at least once.
 
 It reads ``pm.raw.v1`` from the start of the retained buffer every time it starts, so
-every book is rebuilt from its snapshot (books live only in memory). Records are
-processed in capture's receive order across partitions (``merge``), so a token that
-moved to another connection when capture restarted is still applied in order, and a
-catch-up after a restart derives what a live run did. Derived rows go to their topics
-keyed by market. A raw offset is committed only after the record was processed and every
-row from it delivered, so a crash re-derives a stretch it had already published; the
-rows' ids make the repeat harmless downstream. Unreadable frames go to the dead-letter
-topic.
+every book is rebuilt from its snapshot (books live only in memory). The raw topic has
+one partition, so records are processed in the order capture received them, across
+connections: a token that moved to another connection when capture restarted is still
+applied in order, and a catch-up after a restart derives what a live run did. Derived
+rows go to their topics keyed by market. A raw offset is committed only after the
+record was processed and every row from it delivered, so a crash re-derives a stretch
+it had already published; the rows' ids make the repeat harmless downstream. Unreadable
+frames go to the dead-letter topic.
 """
 
 from __future__ import annotations
@@ -23,12 +23,18 @@ import orjson
 
 from pmrt.capture.frames import RAW_TOPIC
 from pmrt.normalize.derived import TOPICS
-from pmrt.normalize.merge import TimeOrderedMerge, recv_ns
 from pmrt.normalize.processor import Processor
-from pmrt.normalize.replay import feed, pace
+from pmrt.normalize.replay import feed
 from pmrt.sink.clickhouse import DLQ_TOPIC
 
 log = logging.getLogger(__name__)
+
+
+def _recv_ns(msg: Any) -> int:
+    for key, value in msg.headers() or []:
+        if key == "recv_ns" and value:
+            return int(value)
+    return 0
 
 
 class LagHistogram:
@@ -82,19 +88,17 @@ class Normalizer:
         self.json_bytes: dict[str, int] = {}  # published bytes per kind, to size the derived data
         self.last_record_at: float | None = None  # monotonic time of the newest raw record
         self._current: tuple[int, int] = (-1, -1)  # partition, offset of the record being processed
-        self.merge = TimeOrderedMerge()
         self.lag_ms = LagHistogram()  # capture's receive time to this record being processed
         self.processed: dict[int, int] = {}  # partition -> next offset after the last record processed
 
     def run(self, should_stop: Callable[[], bool]) -> None:
-        """Needs a consumer with ``enable.partition.eof``: a partition at its end must say so,
-        or the merge waits for it."""
-        from confluent_kafka import OFFSET_BEGINNING, KafkaError
+        from confluent_kafka import OFFSET_BEGINNING
 
         def from_the_start(consumer: Any, partitions: list[Any]) -> None:
+            if len(partitions) > 1:  # see pmrt.normalize.replay.single_partition
+                raise SystemExit(f"{self.raw_topic} has {len(partitions)} partitions; it needs exactly 1")
             for partition in partitions:
                 partition.offset = OFFSET_BEGINNING  # rebuild every book from its snapshot
-            self.merge.assign(partition.partition for partition in partitions)
             consumer.assign(partitions)
 
         self.consumer.subscribe([self.raw_topic], on_assign=from_the_start)
@@ -102,16 +106,10 @@ class Normalizer:
         try:
             while not should_stop():
                 for msg in self.consumer.consume(num_messages=5_000, timeout=0.5):
-                    error = msg.error()
-                    if error is None:
-                        self.merge.add(msg)
-                    elif error.code() == KafkaError._PARTITION_EOF:
-                        self.merge.end(msg.partition())
-                    else:
-                        log.warning("consumer error: %s", error)
-                for msg in self.merge.ready():
+                    if msg.error():
+                        log.warning("consumer error: %s", msg.error())
+                        continue
                     self.handle(msg)
-                pace(self.consumer, self.raw_topic, self.merge)
                 if time.monotonic() - last_commit >= self.commit_every_s:
                     self.checkpoint()
                     last_commit = time.monotonic()
@@ -121,7 +119,7 @@ class Normalizer:
 
     def handle(self, msg: Any) -> None:
         self._current = (msg.partition(), msg.offset())
-        received = recv_ns(msg)
+        received = _recv_ns(msg)
         if received:
             self.lag_ms.add((time.time_ns() - received) / 1e6)
         feed(self.processor, msg)
@@ -138,7 +136,6 @@ class Normalizer:
         remaining = self.producer.flush(60)
         if remaining:
             raise RuntimeError(f"{remaining} derived rows not delivered; not committing")
-        # The records processed, not the ones read: some may still wait in the merge.
         commit(self.consumer, [TopicPartition(self.raw_topic, p, o) for p, o in self.processed.items()])
         if self.on_progress:
             self.on_progress(self)

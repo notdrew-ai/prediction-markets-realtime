@@ -162,3 +162,12 @@ def test_identical_trades_in_separate_records_are_two_trades_and_replay_the_same
     first = ids()
     assert len(first) == 2 and first[0] != first[1]  # two maker fills, not one trade sent twice
     assert ids() == first  # the same raw records give the same ids
+
+
+def test_the_lag_histogram_reports_bucket_bounds():
+    from pmrt.normalize.service import LagHistogram
+
+    h = LagHistogram()
+    for ms in [3] * 90 + [40] * 9 + [700]:
+        h.add(ms)
+    assert h.summary() == {"p50": 5, "p90": 5, "p99": 50, "p99.9": 1_000}

@@ -32,11 +32,13 @@ rpk cluster config set enable_sasl true >/dev/null
 
 auth=(-X brokers=127.0.0.1:9092 -X user="$KAFKA_SASL_USERNAME" -X pass="$KAFKA_SASL_PASSWORD" -X sasl.mechanism="$MECHANISM")
 if ! rpk topic list "${auth[@]}" 2>/dev/null | awk '{print $1}' | grep -qx pm.raw.v1; then
-  # Keyed by connection, so 8 partitions keep each connection's records in order.
-  # Kept 6 hours (the replay window) or 6 GiB per partition, whichever comes first.
-  rpk topic create pm.raw.v1 "${auth[@]}" -p "${RAW_PARTITIONS:-8}" -r 1 \
+  # One partition: its order is the order capture received every frame in, across all
+  # connections. A token moves to another connection when capture restarts, so a reader
+  # needs that global order to apply its updates in sequence (the chaos test showed it).
+  # Kept 6 hours (the replay window) or 40 GiB, whichever comes first.
+  rpk topic create pm.raw.v1 "${auth[@]}" -p 1 -r 1 \
     -c retention.ms="${RAW_RETENTION_MS:-21600000}" \
-    -c retention.bytes="${RAW_RETENTION_BYTES_PER_PARTITION:-6442450944}" \
+    -c retention.bytes="${RAW_RETENTION_BYTES:-42949672960}" \
     -c max.message.bytes=4194304 \
     -c compression.type=producer >/dev/null
 fi

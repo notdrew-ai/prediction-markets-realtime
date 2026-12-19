@@ -49,7 +49,7 @@ def raw_topic():
 
     name = f"test.raw.{uuid.uuid4().hex[:8]}"
     client = admin()
-    client.create_topics([NewTopic(name, num_partitions=2, replication_factor=1)])[name].result(timeout=30)
+    client.create_topics([NewTopic(name, num_partitions=1, replication_factor=1)])[name].result(timeout=30)
     yield name
     client.delete_topics([name])[name].result(timeout=30)
 
@@ -159,11 +159,7 @@ def normalize(topic: str, expected: int) -> Recording:
     from confluent_kafka import Consumer, Producer
 
     group = f"test-normalizer-{uuid.uuid4().hex[:8]}"
-    consumer = Consumer(
-        client_config(
-            BROKERS, **{"group.id": group, "enable.auto.commit": False, "enable.partition.eof": True}
-        )
-    )
+    consumer = Consumer(client_config(BROKERS, **{"group.id": group, "enable.auto.commit": False}))
     producer = Producer(client_config(BROKERS, **{"acks": "all", "enable.idempotence": True}))
     normalizer = Recording(consumer, producer, raw_topic=topic)
     deadline = time.monotonic() + 60

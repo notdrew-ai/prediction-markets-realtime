@@ -8,9 +8,11 @@ that long (tests), and ``--summary-out`` writes the processor's checks at exit.
 from __future__ import annotations
 
 import argparse
+import cProfile
 import json
 import logging
 import os
+import pstats
 import signal
 import sys
 import time
@@ -36,6 +38,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--metrics-port", type=int, default=int(os.environ.get("METRICS_PORT", "9109")))
     parser.add_argument("--until-idle-s", type=float, default=None)
     parser.add_argument("--summary-out", type=Path, default=None)
+    parser.add_argument(
+        "--profile-out", type=Path, default=None, help="write the 30 costliest functions (cProfile) here"
+    )
     parser.add_argument("--log-level", default=os.environ.get("LOG_LEVEL", "INFO"))
     args = parser.parse_args(argv)
     logging.basicConfig(
@@ -75,8 +80,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             **{
                 "group.id": args.group,
                 "enable.auto.commit": False,
-                "enable.partition.eof": True,  # the merge needs to know when a partition is at its end
                 "fetch.wait.max.ms": 100,
+                "max.partition.fetch.bytes": 16 << 20,  # one partition: bigger fetches to catch up
             },
         )
     )
@@ -115,9 +120,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return stopping or idle
 
+    profiler = cProfile.Profile() if args.profile_out else None
     try:
+        if profiler:
+            profiler.enable()
         normalizer.run(should_stop)
     finally:
+        if profiler:
+            profiler.disable()
+            args.profile_out.parent.mkdir(parents=True, exist_ok=True)
+            with args.profile_out.open("w") as out:
+                pstats.Stats(profiler, stream=out).sort_stats("tottime").print_stats(30)
         consumer.close()
     summary = {
         "records": normalizer.records,
