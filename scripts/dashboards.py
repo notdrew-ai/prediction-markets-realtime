@@ -227,6 +227,7 @@ OVERVIEW = [
                 [
                     Q("time() - pmrt_normalizer_checkpoint_last_saved_timestamp_seconds", "age (s)"),
                     Q("pmrt_normalizer_checkpoint_last_save_seconds", "last save took (s)"),
+                    Q("pmrt_normalizer_checkpoint_last_pause_seconds", "processing paused (s)"),
                 ],
                 "A restart resumes from the last checkpoint instead of replaying 6 hours",
                 "s",

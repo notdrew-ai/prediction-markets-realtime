@@ -42,7 +42,7 @@ from pmrt.normalize.histogram import LagHistogram
 
 Emit = Callable[[str, dict[str, Any]], None]
 RECENT_MARKETS = 50_000  # lifecycle events are de-duplicated against this many recent markets
-STATE_VERSION = 1  # of Processor.state(); a checkpoint with another version is not used
+STATE_VERSION = 2  # of Processor.state(); restore() also reads 1 (levels as [price, size] lists)
 RECENT_TRADES = 20_000  # recent trades kept for the identical-trade metric
 MINUTES_KEPT = 7 * 24 * 60  # per-minute activity counts kept for the summary
 ASK_EMPTY = {None, 0, 1_000_000}  # how an empty ask side is written: absent, "0" or "1"
@@ -101,6 +101,8 @@ class Processor:
         self.active_counts: deque[int] = deque(maxlen=MINUTES_KEPT)  # tokens changed, swept minutes
         self.emitted: Counter[str] = Counter()
         self.source_lag = LagHistogram()  # price changes: event time to receive time, ms
+        self.changes_by_conn: Counter[str] = Counter()  # price changes per connection
+        self.late_by_conn: Counter[str] = Counter()  # ... received more than LATE_MS after their time
         self.clock: int | None = None  # newest event time seen, ms
         self.swept_minute: int | None = None
         self.swept_quarter: int | None = None
@@ -113,13 +115,13 @@ class Processor:
         """Everything the derived rows depend on, so a restarted normalizer carries on as
         if it had never stopped: books, per-token minute and quarter-hour progress, the
         sweep clock, and what each connection last did. Counters and diagnostics start
-        again from zero; they describe a process, not the data."""
+        again from zero; they describe a process, not the data.
+
+        The books' price levels are the live dicts, not copies (copying ~3 million levels
+        was most of a save's time), so encode the state before processing anything else."""
         return {
             "version": STATE_VERSION,
-            "books": [
-                [asset, b.epoch, b.seq, list(b.bids.items()), list(b.asks.items())]
-                for asset, b in self.books.items()
-            ],
+            "books": [[asset, b.epoch, b.seq, b.bids, b.asks] for asset, b in self.books.items()],
             "tracks": [
                 [asset, t.market, t.minute, t.depth_written, t.quarter] for asset, t in self.tracks.items()
             ],
@@ -136,14 +138,14 @@ class Processor:
 
     def restore(self, state: dict[str, Any]) -> None:
         """Load what ``state()`` saved (after a round trip through JSON)."""
-        if state.get("version") != STATE_VERSION:
+        if state.get("version") not in (1, STATE_VERSION):
             raise ValueError(f"checkpoint state version {state.get('version')}, expected {STATE_VERSION}")
         self.books = {}
         for asset, epoch, seq, bids, asks in state["books"]:
             book = Book(asset)
             book.epoch, book.seq = epoch, seq
-            book.bids = {int(price): float(size) for price, size in bids}
-            book.asks = {int(price): float(size) for price, size in asks}
+            book.bids = {int(price): float(size) for price, size in _levels(bids)}
+            book.asks = {int(price): float(size) for price, size in _levels(asks)}
             book.best_bid = max(book.bids, default=None)
             book.best_ask = min(book.asks, default=None)
             self.books[asset] = book
@@ -252,7 +254,11 @@ class Processor:
             ts = as_int(ts)
         if kind == "price_change":
             if recv_ms is not None and ts is not None:
-                self.source_lag.add(recv_ms - ts)  # Polymarket's event time to capture's receive time
+                lag = recv_ms - ts  # Polymarket's event time to capture's receive time
+                self.source_lag.add(lag)
+                self.changes_by_conn[conn] += 1
+                if lag > LATE_MS:  # is the source's lag spread evenly, or on some connections?
+                    self.late_by_conn[conn] += 1
             self._price_change(conn, event, ts)
         elif kind == "book":
             # When it was received, not its own timestamp (when the book last changed).
@@ -528,6 +534,23 @@ class Processor:
 
     # --- output ----------------------------------------------------------------------
 
+    def _late_summary(self) -> dict[str, Any]:
+        """How the late price changes spread over connections: the ten with the most, as
+        late / all and their share of all late ones."""
+        late, total = self.late_by_conn, sum(self.late_by_conn.values())
+        top = late.most_common(10)
+        return {
+            "over_ms": LATE_MS,
+            "late": total,
+            "of": sum(self.changes_by_conn.values()),
+            "connections_with_any": len(late),
+            "connections": len(self.changes_by_conn),
+            "top": {
+                conn: [n, self.changes_by_conn[conn], round(n / total, 3) if total else None]
+                for conn, n in top
+            },
+        }
+
     def summary(self) -> dict[str, Any]:
         def rate(prefix: str) -> float | None:
             total = sum(v for k, v in self.check.items() if k.startswith(prefix))
@@ -542,6 +565,7 @@ class Processor:
             "books": len(self.books),
             "seq": dict(sorted(self.seq.items())),
             "seq_missing_updates": self.missing,
+            "late_price_changes": self._late_summary(),
             "seq_in_order_share": round(self.seq["in_order"] / checked, 6) if checked else None,
             "best_bid_ask_check": dict(sorted(self.check.items())),
             "change_match_rate_synced": rate("change.synced"),
@@ -568,6 +592,14 @@ def _spread(values: list[int]) -> dict[str, float] | None:
     if not inner:
         return None
     return {"minutes": len(inner), "mean": round(sum(inner) / len(inner), 1), "max": max(inner)}
+
+
+LATE_MS = 10_000  # a price change received this long after its own timestamp counts as late
+
+
+def _levels(side: Any) -> Any:
+    """A book side as saved: {price: size} (version 2) or [[price, size], ...] (version 1)."""
+    return side.items() if isinstance(side, dict) else side
 
 
 _CHECK_KEYS = {

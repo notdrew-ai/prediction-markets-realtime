@@ -1386,6 +1386,15 @@
           "expr": "pmrt_normalizer_checkpoint_last_save_seconds",
           "legendFormat": "last save took (s)",
           "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "pmrt_normalizer_checkpoint_last_pause_seconds",
+          "legendFormat": "processing paused (s)",
+          "refId": "C"
         }
       ],
       "title": "Checkpoint",

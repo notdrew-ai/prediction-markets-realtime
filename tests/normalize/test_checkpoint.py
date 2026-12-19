@@ -9,7 +9,7 @@ import pytest
 
 from pmrt.capture.frames import CONTROL, DATA
 from pmrt.normalize import checkpoint, derived
-from pmrt.normalize.processor import Processor
+from pmrt.normalize.processor import STATE_VERSION, Processor
 
 from .test_books import change
 from .test_derived import message, snap
@@ -84,7 +84,7 @@ def test_a_restored_processor_derives_exactly_what_an_unbroken_one_does(cut):
     before: list = []
     first = Processor(lambda kind, row: before.append((kind, row)))
     run(first, records()[:cut])  # then it stops without warning: no finish()
-    saved = orjson.loads(orjson.dumps(first.state()))  # through JSON, as on disk
+    saved = orjson.loads(checkpoint.encode("pm.raw.v1", 0, first.state()))["state"]  # as on disk
 
     after: list = []
     second = Processor(lambda kind, row: after.append((kind, row)))
@@ -104,11 +104,29 @@ def test_the_file_round_trips_and_refuses_another_topic(tmp_path):
     size = checkpoint.save(path, "pm.raw.v1", 5, p.state())
     assert size == path.stat().st_size and not path.with_name(path.name + ".tmp").exists()
     saved = checkpoint.load(path, "pm.raw.v1")
-    assert saved["offset"] == 5 and saved["state"]["version"] == 1
+    assert saved["offset"] == 5 and saved["state"]["version"] == STATE_VERSION
     assert checkpoint.load(path, "pm.raw.v2") is None
     assert checkpoint.load(tmp_path / "missing.gz", "pm.raw.v1") is None
     path.write_bytes(gzip.compress(b"{not json"))
     assert checkpoint.load(path, "pm.raw.v1") is None
+
+
+def test_a_version_1_state_with_levels_as_lists_still_restores():
+    p = Processor()
+    run(p, records()[:5])
+    v2 = orjson.loads(checkpoint.encode("pm.raw.v1", 5, p.state()))["state"]
+    v1 = {
+        **v2,
+        "version": 1,
+        "books": [[a, e, s, list(bids.items()), list(asks.items())] for a, e, s, bids, asks in v2["books"]],
+    }
+    old, new = Processor(), Processor()
+    old.restore(v1)
+    new.restore(v2)
+    assert {a: (b.bids, b.asks, b.best_bid, b.best_ask) for a, b in old.books.items()} == {
+        a: (b.bids, b.asks, b.best_bid, b.best_ask) for a, b in new.books.items()
+    }
+    assert old.books and all(type(k) is int for b in old.books.values() for k in b.bids)
 
 
 class Partition:

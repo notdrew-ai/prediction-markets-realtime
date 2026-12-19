@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from pmrt import measure
+from pmrt.capture import universe_cache
 from pmrt.capture.connection import WS_URL
 from pmrt.capture.frames import RAW_TOPIC
 from pmrt.capture.metrics import Metrics
@@ -49,6 +50,19 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--tokens-per-connection", type=int, default=int(env("TOKENS_PER_CONNECTION", "494") or 494)
     )
     parser.add_argument("--refresh-s", type=float, default=float(env("UNIVERSE_REFRESH_S", "300") or 300))
+    cache = env("UNIVERSE_CACHE")
+    parser.add_argument(
+        "--universe-cache",
+        type=Path,
+        default=Path(cache) if cache else None,
+        help="save each listing here, and reconnect from it on a restart",
+    )
+    parser.add_argument(
+        "--universe-cache-max-age-s",
+        type=float,
+        default=float(env("UNIVERSE_CACHE_MAX_AGE_S", "86400") or 86400),
+        help="an older saved listing is ignored",
+    )
     parser.add_argument("--metrics-port", type=int, default=int(env("METRICS_PORT", "9108") or 9108))
     parser.add_argument("--minutes", type=float, default=None, help="stop after this long")
     parser.add_argument("--summary-out", type=Path, default=None)
@@ -93,6 +107,7 @@ def summarize(service: CaptureService, sink: Sink, pending: int, started: float)
         "connections": len(service.connections),
         "tokens": sum(len(c.tokens) for c in service.connections),
         "universe_refreshes": service.refreshes,
+        "started_from_saved_universe": service.started_from_cache,
         "sessions": sessions,
         "records_numbered": sum(s["last_seq"] for s in sessions),
         "sink": sink.stats(),
@@ -124,7 +139,24 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
         universe = measure.fetch_universe(args.volume_min, max_markets=args.max_markets)
         metrics.universe_refresh.set(time.time())
         log.info("universe: %d markets, %d tokens", universe.markets_used, len(universe.tokens))
+        if args.universe_cache and universe.tokens:
+            try:
+                universe_cache.save(args.universe_cache, universe, args.volume_min)
+            except OSError:
+                log.exception("couldn't save the universe to %s", args.universe_cache)
         return universe
+
+    cached = None
+    if args.universe_cache:
+        saved = universe_cache.load(args.universe_cache, args.volume_min, args.universe_cache_max_age_s)
+        if saved is not None:
+            cached, saved_unix = saved
+            metrics.universe_refresh.set(saved_unix)
+            log.info(
+                "reconnecting from the saved universe (%d tokens, %.0f s old); listing again now",
+                len(cached.tokens),
+                time.time() - saved_unix,
+            )
 
     def on_plan(connections: int, tokens: int) -> None:
         metrics.connections.set(connections)
@@ -144,6 +176,7 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
         on_stats=metrics.sink_stats,
         on_plan=on_plan,
         on_started=on_started,
+        cached=cached,
     )
     started = time.time()
     await service.run(stop)
