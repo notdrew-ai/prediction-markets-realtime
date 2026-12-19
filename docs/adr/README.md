@@ -1,0 +1,20 @@
+# Architecture decision records
+
+One file per decision that shapes the platform: the context, what was decided, what it
+costs, and the measurement behind it. Numbers link to the run they come from.
+
+| ADR | Decision |
+| --- | --- |
+| [0001](0001-source-universe-and-sharding.md) | Polymarket's market channel; markets with $1,000+ volume; connections grouped by market |
+| [0002](0002-hosting.md) | One Oracle Cloud Always Free Arm VM, Docker Compose |
+| [0003](0003-store-derived-data.md) | Store derived data and keep raw messages only in a 6-hour buffer |
+| [0004](0004-broker.md) | Redpanda, single node |
+| [0005](0005-tick-store.md) | ClickHouse, with each row's identity as its sorting key |
+| [0006](0006-delivery-and-dedup.md) | At-least-once delivery, idempotent storage |
+| [0007](0007-raw-topic.md) | The raw topic: one partition, records numbered per session |
+| [0008](0008-processing-in-python.md) | Processing in Python |
+| [0009](0009-contracts-and-dlq.md) | A contract per topic; bad messages to a dead-letter topic |
+| [0010](0010-broker-access.md) | SASL/SCRAM on the broker, set up over loopback |
+| [0011](0011-checkpoints.md) | Normalizer checkpoints |
+| [0012](0012-monitoring.md) | Metrics read at scrape time; alerts tested by breaking things |
+| [0013](0013-capture-restarts.md) | Capture reconnects from its last market list |
