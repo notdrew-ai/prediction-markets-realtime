@@ -23,6 +23,8 @@ SIZES=("2 12" "1 6") # OCPUs and GB: the Always Free allowance, then half of it
 
 output() { if [[ -n "${GITHUB_OUTPUT:-}" ]]; then echo "$1" >>"$GITHUB_OUTPUT"; fi; }
 first() { jq -r '.data[0].id // empty'; }
+# Hide an id from the rest of the log (GitHub already hides the secrets themselves).
+mask() { if [[ -n "${GITHUB_ACTIONS:-}" && -n "$1" ]]; then echo "::add-mask::$1"; fi; }
 
 live=$(oci compute instance list -c "$COMPARTMENT" --display-name "$NAME-vm" --all |
   jq -r '[.data[] | select(."lifecycle-state" != "TERMINATED" and ."lifecycle-state" != "TERMINATING")][0].id // empty')
@@ -34,8 +36,10 @@ fi
 
 VCN=$(oci network vcn list -c "$COMPARTMENT" --display-name "$NAME-vcn" | first)
 [[ -n "$VCN" ]] || { echo "::error::no $NAME-vcn: run create-vm.sh in Cloud Shell first"; exit 1; }
+mask "$VCN"
 SUBNET=$(oci network subnet list -c "$COMPARTMENT" --vcn-id "$VCN" --display-name "$NAME-public" | first)
 [[ -n "$SUBNET" ]] || { echo "::error::no $NAME-public subnet"; exit 1; }
+mask "$SUBNET"
 IMAGE=$(oci compute image list -c "$COMPARTMENT" --operating-system "Canonical Ubuntu" \
   --operating-system-version "24.04" --shape VM.Standard.A1.Flex \
   --sort-by TIMECREATED --sort-order DESC | first)
