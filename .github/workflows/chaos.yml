@@ -63,6 +63,7 @@ jobs:
             echo "CLICKHOUSE_USER=pmrt"
             echo "CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)"
             echo "CLICKHOUSE_GRAFANA_PASSWORD=$(openssl rand -hex 24)"
+            echo "NTFY_TOPIC=pmrt-chaos-$(openssl rand -hex 16)" # throwaway: alerts to ntfy.sh, read back after
           } > .env
           docker compose build capture
 
@@ -90,7 +91,7 @@ jobs:
           n = topic_messages("127.0.0.1:19092", ["pm.dlq.v1"])["pm.dlq.v1"]
           print(json.dumps({"dead_letters": n})); sys.exit(1 if n else 0)' | tee out/dlq.json
 
-      - name: Check the monitoring (targets, metrics, recording rules; then the alerts fired)
+      - name: Check the monitoring (targets, metrics, recording rules; the alerts fired; the phone got them)
         if: ${{ !cancelled() }}
         run: |
           status=0
@@ -100,6 +101,10 @@ jobs:
             --end "$(jq .end out/chaos-times.json)" --alert-log out/alerts.jsonl \
             --out out/monitoring-alerts.json > /dev/null || status=1
           echo "== alerts"; jq -c . out/monitoring-alerts.json || true
+          # The alert log sent them on to a throwaway ntfy.sh topic: read it back
+          NTFY_TOPIC=$(sed -n 's/^NTFY_TOPIC=//p' .env) uv run python -m pmrt.monitoring phone \
+            --start "$(jq .start out/chaos-times.json)" --out out/monitoring-phone.json > /dev/null || status=1
+          echo "== phone"; jq -c . out/monitoring-phone.json || true
           exit "$status"
 
       - name: Size the storage (every table merged first)
@@ -155,6 +160,7 @@ jobs:
             out/monitoring-metrics.json
             out/monitoring-alerts.json
             out/alerts.jsonl
+            out/monitoring-phone.json
           retention-days: 30
 
       - name: Logs on failure

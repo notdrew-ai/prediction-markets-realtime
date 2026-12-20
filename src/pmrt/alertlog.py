@@ -1,9 +1,16 @@
-"""The platform's own alert receiver: Alertmanager's webhook, written to a log.
+"""The platform's own alert receiver: Alertmanager's webhook, written to a log and,
+when ``NTFY_TOPIC`` is set, sent to a phone through ntfy.
 
-Until a phone or email channel is chosen, Alertmanager sends every notification here.
-Each alert becomes one line in the service's output (``docker compose logs alertlog``)
-and one JSON line in a file, which the chaos test reads to check that the alerts it
-caused arrived. Listens on the Docker network only; nothing is published to the host.
+Alertmanager sends every notification here. Each alert becomes one line in the
+service's output (``docker compose logs alertlog``) and one JSON line in a file, which
+the chaos test reads to check that the alerts it caused arrived. Listens on the Docker
+network only; nothing is published to the host.
+
+With ``NTFY_TOPIC`` set, each critical or warning alert, firing or resolved, also goes to
+that topic on ntfy (https://ntfy.sh, or ``NTFY_URL``), whose phone app shows it as a
+notification that opens the alert's runbook section. Sending happens on a background
+thread with retries, so a slow or failing ntfy never holds up the log. The topic name is
+the only key to the topic, so it is never logged.
 
     python -m pmrt.alertlog --port 9095 --out /var/log/pmrt/alerts.jsonl
 """
@@ -15,9 +22,12 @@ import contextlib
 import json
 import logging
 import os
+import queue
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -26,6 +36,12 @@ log = logging.getLogger("pmrt.alertlog")
 
 MAX_BODY = 1 << 20  # Alertmanager batches are a few KB; anything this big isn't one
 ROTATE_BYTES = 50 << 20  # keep at most ~100 MB: the file and one older copy
+NTFY_URL = "https://ntfy.sh"
+# ntfy priorities: 5 (max) rings through on most phones, 4 (high) is a normal alert, and a
+# resolved alert is an ordinary notification (3). Alerts with any other severity (the
+# Watchdog's "none") stay in the log only.
+PRIORITY = {"critical": 5, "warning": 4}
+RESOLVED_PRIORITY = 3
 
 
 def entries(payload: dict[str, Any], received: float) -> list[dict[str, Any]]:
@@ -41,6 +57,7 @@ def entries(payload: dict[str, Any], received: float) -> list[dict[str, Any]]:
                 "severity": labels.get("severity"),
                 "labels": labels,
                 "summary": (alert.get("annotations") or {}).get("summary"),
+                "runbook_url": (alert.get("annotations") or {}).get("runbook_url"),
                 "starts_at": alert.get("startsAt"),
                 "ends_at": alert.get("endsAt"),
                 "fingerprint": alert.get("fingerprint"),
@@ -83,7 +100,106 @@ class AlertLog:
             self.received += len(records)
 
 
-def handler_for(sink: AlertLog) -> type[BaseHTTPRequestHandler]:
+def ntfy_message(record: dict[str, Any], topic: str) -> dict[str, Any] | None:
+    """The ntfy JSON for one alert record, or None for an alert that stays in the log."""
+    severity = record.get("severity")
+    if severity not in PRIORITY:
+        return None
+    resolved = record.get("status") == "resolved"
+    labels = record.get("labels") or {}
+    others = {k: v for k, v in sorted(labels.items()) if k not in ("alertname", "severity")}
+    lines = [record.get("summary") or str(record.get("alertname"))]
+    if others:
+        lines.append(" ".join(f"{k}={v}" for k, v in others.items()))
+    tag = "white_check_mark" if resolved else "rotating_light" if severity == "critical" else "warning"
+    message = {
+        "topic": topic,
+        "title": f"{'Resolved' if resolved else severity.capitalize()}: {record.get('alertname')}",
+        "message": "\n".join(lines),
+        "priority": RESOLVED_PRIORITY if resolved else PRIORITY[severity],
+        "tags": [tag],
+    }
+    if record.get("runbook_url"):
+        message["click"] = record["runbook_url"]
+    return message
+
+
+class Ntfy:
+    """Sends alert records to a ntfy topic from a background thread. Each message is tried
+    up to ``attempts`` times, waiting 2, 4, 8... seconds between tries; what still fails
+    is logged and counted, and the queue drops messages past ``max_queued``."""
+
+    def __init__(
+        self,
+        topic: str,
+        url: str = NTFY_URL,
+        *,
+        attempts: int = 5,
+        first_wait_s: float = 2.0,
+        timeout_s: float = 10.0,
+        max_queued: int = 1000,
+    ) -> None:
+        if not url.startswith(("https://", "http://")):
+            raise ValueError(f"NTFY_URL must be http(s), not {url!r}")
+        self.topic = topic
+        self.url = url.rstrip("/")
+        self.attempts = attempts
+        self.first_wait_s = first_wait_s
+        self.timeout_s = timeout_s
+        self.queue: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=max_queued)
+        self.sent = 0
+        self.failed = 0
+        self.dropped = 0
+        threading.Thread(target=self._run, name="ntfy", daemon=True).start()
+
+    def notify(self, records: list[dict[str, Any]]) -> None:
+        for record in records:
+            message = ntfy_message(record, self.topic)
+            if message is None:
+                continue
+            try:
+                self.queue.put_nowait(message)
+            except queue.Full:
+                self.dropped += 1
+                log.error("ntfy queue full: dropped %s", message["title"])
+
+    def counts(self) -> dict[str, int]:
+        queued = self.queue.qsize()
+        return {"sent": self.sent, "failed": self.failed, "dropped": self.dropped, "queued": queued}
+
+    def _run(self) -> None:
+        while True:
+            message = self.queue.get()
+            try:
+                self._send(message)
+            finally:
+                self.queue.task_done()
+
+    def _send(self, message: dict[str, Any]) -> None:
+        wait = self.first_wait_s
+        for attempt in range(1, self.attempts + 1):
+            request = urllib.request.Request(  # noqa: S310 (scheme checked in __init__)
+                self.url,
+                data=json.dumps(message).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=self.timeout_s) as response:  # noqa: S310
+                    response.read()
+            except (OSError, ValueError) as exc:  # refused, timed out, or an HTTP error (429, 5xx)
+                if attempt == self.attempts:
+                    self.failed += 1
+                    log.error("couldn't send %s to ntfy after %d tries: %s", message["title"], attempt, exc)
+                    return
+                time.sleep(wait)
+                wait *= 2
+            else:
+                self.sent += 1
+                return
+
+
+def handler_for(sink: AlertLog, notifier: Ntfy | None = None) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             if self.path != "/alerts":
@@ -100,6 +216,8 @@ def handler_for(sink: AlertLog) -> type[BaseHTTPRequestHandler]:
                 self.send_error(400, "not an Alertmanager webhook payload")
                 return
             sink.write(records)
+            if notifier is not None:
+                notifier.notify(records)
             self.send_response(200)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -108,7 +226,10 @@ def handler_for(sink: AlertLog) -> type[BaseHTTPRequestHandler]:
             if self.path != "/healthz":
                 self.send_error(404)
                 return
-            body = json.dumps({"ok": True, "received": sink.received}).encode()
+            health: dict[str, Any] = {"ok": True, "received": sink.received}
+            if notifier is not None:
+                health["ntfy"] = notifier.counts()
+            body = json.dumps(health).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -130,8 +251,16 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(
         level="INFO", format="%(asctime)s %(levelname)s %(name)s %(message)s", stream=sys.stdout
     )
-    server = ThreadingHTTPServer((args.host, args.port), handler_for(AlertLog(args.out)))
-    log.info("listening on %s:%d, writing %s", args.host, args.port, args.out)
+    topic = os.environ.get("NTFY_TOPIC", "").strip()
+    notifier = Ntfy(topic, os.environ.get("NTFY_URL") or NTFY_URL) if topic else None
+    server = ThreadingHTTPServer((args.host, args.port), handler_for(AlertLog(args.out), notifier))
+    log.info(
+        "listening on %s:%d, writing %s%s",
+        args.host,
+        args.port,
+        args.out,
+        f", and sending to ntfy at {notifier.url} (topic not shown)" if notifier else "",
+    )
     with contextlib.suppress(KeyboardInterrupt):
         server.serve_forever()
     return 0

@@ -1,8 +1,8 @@
 # Alertmanager: groups alerts, holds back the ones a firing root cause already explains,
-# and sends the rest on. Until a phone or email channel is chosen, every alert goes to the
-# platform's own alert log (pmrt.alertlog): `docker compose logs alertlog` shows them, and
-# the chaos test reads the file to check that alerts arrived. Adding a channel is one more
-# receiver here; its secret goes in .env, never in this file.
+# and sends the rest on. Every alert goes to the platform's own alert log (pmrt.alertlog):
+# `docker compose logs alertlog` shows them, the chaos test reads the file to check that
+# alerts arrived, and with NTFY_TOPIC set in .env the alert log sends critical and warning
+# alerts on to a phone through ntfy. Secrets go in .env, never in this file.
 route:
   receiver: log
   group_by: [alertname, job]
