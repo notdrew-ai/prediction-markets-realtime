@@ -27,9 +27,15 @@ groups:
         expr: histogram_quantile(0.5, sum by (le) (rate(pmrt_normalizer_source_lag_seconds_bucket[5m])))
       - record: pmrt:source_lag_seconds:p99
         expr: histogram_quantile(0.99, sum by (le) (rate(pmrt_normalizer_source_lag_seconds_bucket[5m])))
-      # How far behind capture the normalizer is, in seconds of capture's receive time.
+      # How far behind capture the normalizer is, in seconds of capture's receive time,
+      # measured when Prometheus scraped it. (time() - x read up to 15 s high: rules run on
+      # their own 15 s clock, so the newest sample could be that old when one ran.)
       - record: pmrt:normalizer_behind:seconds
-        expr: time() - max(pmrt_normalizer_newest_received_timestamp_seconds)
+        expr: |
+          max(
+            timestamp(pmrt_normalizer_newest_received_timestamp_seconds)
+              - pmrt_normalizer_newest_received_timestamp_seconds
+          )
       # Records each consumer group still has to read: the newest offset of each partition
       # minus the group's committed offset there.
       - record: pmrt:consumer_lag:records
