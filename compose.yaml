@@ -182,13 +182,16 @@ services:
       retries: 30
     restart: unless-stopped
 
-  alertlog: # Alertmanager's receiver until a phone or email channel is chosen
+  alertlog: # Alertmanager's receiver: a log, and your phone through ntfy if NTFY_TOPIC is set
     image: pmrt-app:local
     build:
       context: .
       dockerfile: docker/pmrt.Dockerfile
     profiles: [monitoring]
     command: ["pmrt.alertlog", "--out", "/var/log/pmrt/alerts.jsonl"]
+    environment:
+      NTFY_TOPIC: ${NTFY_TOPIC:-}
+      NTFY_URL: ${NTFY_URL:-https://ntfy.sh}
     volumes:
       - alertlog-data:/var/log/pmrt
     restart: unless-stopped
