@@ -494,9 +494,13 @@ LIMIT 20
                 height=10,
                 columns={
                     "Id": {"custom.hidden": True},
-                    "Market": {"links": [{"title": "Show this market below", "url": SHOW_MARKET}]},
-                    "USDC": {"unit": "currencyUSD", "decimals": 0},
-                    "Price": {"unit": "percentunit", "decimals": 1},
+                    "Market": {
+                        "links": [{"title": "Show this market below", "url": SHOW_MARKET}],
+                        "custom.width": 400,  # questions are long; the numbers aren't
+                    },
+                    "Trades": {"custom.width": 80},
+                    "USDC": {"unit": "currencyUSD", "decimals": 0, "custom.width": 100},
+                    "Price": {"unit": "percentunit", "decimals": 1, "custom.width": 80},
                 },
             ),
             Panel(

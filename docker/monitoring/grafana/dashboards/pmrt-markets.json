@@ -334,6 +334,22 @@
                     "url": "/d/pmrt-markets/markets?${__url_time_range}&var-market=${__data.fields.Id}"
                   }
                 ]
+              },
+              {
+                "id": "custom.width",
+                "value": 400
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Trades"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
               }
             ]
           },
@@ -350,6 +366,10 @@
               {
                 "id": "decimals",
                 "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 100
               }
             ]
           },
@@ -366,6 +386,10 @@
               {
                 "id": "decimals",
                 "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 80
               }
             ]
           }

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Pictures of the Grafana dashboards for the README, taken from a running stack.
 
-Opens each generated dashboard in Chrome in kiosk mode (panels only), in a window tall
-enough that Grafana draws every panel (it skips panels outside the window), waits for
-the queries to finish, and saves one PNG per dashboard, named after its uid. The
-screenshots workflow runs it after some minutes of live data.
+Opens each generated dashboard in Chrome in kiosk mode (panels only), in a window taller
+than the dashboard, so Grafana draws every panel (it skips panels outside the window),
+waits for the queries to finish, and saves one PNG per dashboard, named after its uid,
+cropped to the panels. Cropping instead of a "full page" picture matters: Playwright
+grows the window for one, and every chart redraws blank at that moment. The screenshots
+workflow runs it after some minutes of live data.
 
     GRAFANA_ADMIN_PASSWORD=... uv run --with playwright==1.66.1 \\
         python scripts/screenshots.py --out out/screenshots --minutes 30
@@ -30,9 +32,15 @@ WIDTH = 1600
 
 
 def window_height(board: dict[str, Any]) -> int:
-    """Tall enough for every panel of the dashboard, plus Grafana's own margins."""
+    """Taller than every panel of the dashboard with Grafana's own margins, to spare."""
     bottom = max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in board["panels"])
-    return bottom * ROW_PX + 80
+    return bottom * ROW_PX + 400
+
+
+# Where the last panel ends, in CSS pixels: Grafana marks each panel with the attribute, and
+# each cell of its grid has the class
+PANELS_BOTTOM = """() => Math.max(0, ...[...document.querySelectorAll('[data-viz-panel-key], .react-grid-item')]
+    .map((el) => el.getBoundingClientRect().bottom))"""
 
 
 def wait_for_grafana(base: str, auth: str, timeout_s: float = 180) -> None:
@@ -77,9 +85,14 @@ def main(argv: list[str] | None = None) -> int:
                 timeout=120_000,
             )
             page.wait_for_timeout(args.settle_s * 1000)
+            height = window_height(board)
+            bottom = page.evaluate(PANELS_BOTTOM)
+            if not 0 < bottom < height:
+                raise SystemExit(f"{board['uid']}: panels end at {bottom:.0f} px, window is {height} px")
             out = args.out / f"{board['uid']}.png"
-            page.screenshot(path=out, full_page=True)
-            print(f"{out}: {out.stat().st_size:,} bytes, {WIDTH} x {window_height(board)}")
+            clip = {"x": 0, "y": 0, "width": WIDTH, "height": round(bottom) + 16}
+            page.screenshot(path=out, clip=clip)
+            print(f"{out}: {out.stat().st_size:,} bytes, {WIDTH} x {clip['height']}")
             page.close()
         browser.close()
     return 0
