@@ -153,7 +153,10 @@ class Connection:
                 await ws.send(operation_message(tokens, operation))
             except ConnectionClosed:
                 return  # the reader records the close; the next connect sends the full set
-            self.sink.send(session.control(operation, tokens=len(tokens), total=len(self.tokens)))
+            fields: dict[str, Any] = {"tokens": len(tokens), "total": len(self.tokens)}
+            if operation == "unsubscribe":
+                fields["assets"] = tokens  # so the normalizer can drop their books
+            self.sink.send(session.control(operation, **fields))
 
     async def _session(self, stop: asyncio.Event) -> str:
         """One WebSocket session, from connect to close. Returns why it ended."""
@@ -180,7 +183,11 @@ class Connection:
                     self.ws, self.session = ws, session
                     self.sink.send(session.control("connected", tokens=len(self.tokens)))
                     await ws.send(subscribe_message(self.tokens))
-                    self.sink.send(session.control("subscribed", tokens=len(self.tokens)))
+                    # The whole set: the normalizer drops the books of tokens this connection
+                    # held before and doesn't any more (removed while it was down, or moved).
+                    self.sink.send(
+                        session.control("subscribed", tokens=len(self.tokens), assets=list(self.tokens))
+                    )
                 self.last_pong = time.monotonic()
                 beat = asyncio.create_task(self._heartbeat(ws))
                 stopper = asyncio.create_task(self._close_on(stop, ws))
