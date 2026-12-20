@@ -1,13 +1,14 @@
 # Oracle's free Arm capacity in Chicago comes and goes. This tries to launch the
-# platform's VM until it exists: a run every 15 minutes, each trying three times about
-# 4 minutes apart, so nobody has to keep the Oracle console signed in. Once the VM is up
+# platform's VM until it exists, so nobody has to keep the Oracle console signed in. A run
+# tries every 2 minutes for up to ~5 h 40 min; one starts every hour and waits while
+# another is running, so a skipped schedule doesn't stop the retries. Once the VM is up
 # it only checks and exits; then remove this workflow and delete the Oracle API key
 # behind its secrets.
 name: Oracle VM retry
 
 on:
   schedule:
-    - cron: "7,22,37,52 * * * *" # every 15 minutes, off the busy top of the hour
+    - cron: "17 * * * *" # hourly, off the busy top of the hour; waits if a run is going
   workflow_dispatch:
 
 permissions:
@@ -22,7 +23,7 @@ jobs:
   launch:
     if: github.repository == 'notdrew-ai/prediction-markets-realtime' # never on a fork
     runs-on: ubuntu-24.04
-    timeout-minutes: 14
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

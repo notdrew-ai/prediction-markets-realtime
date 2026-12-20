@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
-# Try once to launch the platform's VM on Oracle's Always Free Arm shape.
+# Keep trying, for up to ~5 h 40 min, to launch the platform's VM on Oracle's Always Free
+# Arm shape: one launch every 2 minutes, going round the sizes and availability domains.
 #
-# The "Oracle VM retry" workflow runs this every 15 minutes until the VM exists. Oracle's
-# free Arm capacity in Chicago comes and goes, and retrying from Cloud Shell only worked
-# while someone kept the console signed in and typed at least once an hour.
+# The "Oracle VM retry" workflow runs this every hour, one run at a time, until the VM
+# exists. Oracle's free Arm capacity in Chicago comes and goes, and retrying from Cloud
+# Shell only worked while someone kept the console signed in and typed every hour.
+#
+# Oracle limits how often a tenant may launch: three launches 10 s apart and the fourth
+# was refused ("too many requests"), and it stayed refused 4 and 8 minutes later. So
+# launches are 2 minutes apart, and after a refusal it waits 10 minutes, then 20, then 30.
 #
 # It uses the OCI CLI with the API key in ~/.oci/config (the workflow writes it from the
 # repo's secrets) and needs OCI_TENANCY. It makes nothing but the VM: the network was made
@@ -11,18 +16,19 @@
 # its public half waits in the private bucket "pmrt-vm". The logs are public, so this
 # prints no addresses or ids.
 #
-# Exit 0 when the VM exists (made now or before), or there was no capacity or Oracle asked
-# to slow down ("too many requests"); anything else is an error worth looking at. Writes
+# Exit 0 when the VM exists (made now or before), or when time ran out with no capacity
+# (the next run carries on); anything else is an error worth looking at. Writes
 # state=created|exists|no-capacity to $GITHUB_OUTPUT when it's set.
 set -euo pipefail
 
 NAME=pmrt
 COMPARTMENT="${OCI_TENANCY:?set OCI_TENANCY}" # the root compartment, as create-vm.sh used
 BOOT_GB=200
-SIZES=("2 12" "1 6") # OCPUs and GB: the Always Free allowance, then half of it
-ATTEMPTS="${ATTEMPTS:-3}" # passes per run, PAUSE seconds apart: with a run every 15 minutes,
-PAUSE="${PAUSE:-240}"     # that's a try about every 5 minutes
-GAP="${GAP:-10}"          # seconds between two launches in one pass (Oracle limits their rate)
+SIZES=("2 12" "1 6")        # OCPUs and GB: the Always Free allowance, then half of it
+RUN_FOR="${RUN_FOR:-20400}" # seconds of trying per run (5 h 40 min; the job's limit is 6 h)
+EVERY="${EVERY:-120}"       # seconds between launches
+WAIT="${WAIT:-600}"         # after "too many requests": 10 minutes, doubling to at most MAX_WAIT
+MAX_WAIT="${MAX_WAIT:-1800}"
 
 output() { if [[ -n "${GITHUB_OUTPUT:-}" ]]; then echo "$1" >>"$GITHUB_OUTPUT"; fi; }
 first() { jq -r '.data[0].id // empty'; }
@@ -51,52 +57,48 @@ oci os object get -bn "$NAME-vm" --name "${NAME}_vm.pub" --file "$KEY" >/dev/nul
 ssh-keygen -lf "$KEY" | awk '{print "SSH key:", $2, $NF}' # the fingerprint Cloud Shell shows too
 mapfile -t ADS < <(oci iam availability-domain list -c "$COMPARTMENT" | jq -r '.data[].name')
 
-# One pass over the sizes and availability domains, a few seconds between launches.
-# Returns 0 when the VM was launched, 1 when Oracle had no capacity or asked us to slow
-# down, 2 on any other error.
-try_once() {
-  local size ocpus memory ad result
-  for size in "${SIZES[@]}"; do
-    read -r ocpus memory <<<"$size"
-    for ad in "${ADS[@]}"; do
-      echo "Trying $ocpus OCPU / $memory GB in ${ad##*:}"
-      if result=$(oci --no-retry compute instance launch -c "$COMPARTMENT" --availability-domain "$ad" \
-        --display-name "$NAME-vm" --shape VM.Standard.A1.Flex \
-        --shape-config "{\"ocpus\": $ocpus, \"memoryInGBs\": $memory}" \
-        --image-id "$IMAGE" --boot-volume-size-in-gbs "$BOOT_GB" \
-        --subnet-id "$SUBNET" --assign-public-ip true \
-        --ssh-authorized-keys-file "$KEY" --query 'data."lifecycle-state"' --raw-output 2>&1); then
-        echo "Launched: $ocpus OCPU / $memory GB, $result"
-        output "state=created"
-        output "shape=$ocpus OCPU / $memory GB"
-        return 0
-      fi
-      if grep -qiE 'TooManyRequests' <<<"$result"; then
-        echo "Oracle asked to slow down (too many requests)."
-        return 1
-      fi
-      if ! grep -qiE 'out of (host )?capacity' <<<"$result"; then
-        echo "::error::the launch failed for another reason than capacity:"
-        grep -oiE '"(code|message)": "[^"]*"' <<<"$result" | head -4
-        return 2
-      fi
-      sleep "$GAP"
-    done
-  done
-  echo "No A1 capacity in any availability domain right now."
-  return 1
-}
-
-for attempt in $(seq 1 "$ATTEMPTS"); do
-  status=0
-  try_once || status=$?
-  case $status in
-    0) exit 0 ;;
-    2) exit 1 ;;
-  esac
-  if ((attempt < ATTEMPTS)); then
-    echo "Next try in $PAUSE s ($((attempt + 1)) of $ATTEMPTS)."
-    sleep "$PAUSE"
-  fi
+# Every size in every availability domain, biggest first, tried in turn
+TRIES=()
+for size in "${SIZES[@]}"; do
+  for ad in "${ADS[@]}"; do TRIES+=("$size $ad"); done
 done
+
+launches=0 no_capacity=0 refused=0 next=0 wait=$WAIT
+summary() { echo "$launches launches: $no_capacity out of capacity, $refused refused as too many requests."; }
+while ((SECONDS < RUN_FOR)); do
+  read -r ocpus memory ad <<<"${TRIES[next]}"
+  launches=$((launches + 1))
+  if result=$(oci --no-retry compute instance launch -c "$COMPARTMENT" --availability-domain "$ad" \
+    --display-name "$NAME-vm" --shape VM.Standard.A1.Flex \
+    --shape-config "{\"ocpus\": $ocpus, \"memoryInGBs\": $memory}" \
+    --image-id "$IMAGE" --boot-volume-size-in-gbs "$BOOT_GB" \
+    --subnet-id "$SUBNET" --assign-public-ip true \
+    --ssh-authorized-keys-file "$KEY" --query 'data."lifecycle-state"' --raw-output 2>&1); then
+    echo "$(date -u +%H:%M:%S) launched: $ocpus OCPU / $memory GB in ${ad##*:}, $result"
+    summary
+    output "state=created"
+    output "shape=$ocpus OCPU / $memory GB"
+    exit 0
+  fi
+  if grep -qiE 'TooManyRequests' <<<"$result"; then
+    refused=$((refused + 1))
+    echo "$(date -u +%H:%M:%S) too many requests: waiting $((wait / 60)) minutes"
+    sleep "$wait"
+    wait=$((wait * 2 > MAX_WAIT ? MAX_WAIT : wait * 2))
+    continue # the same size and domain again
+  fi
+  if ! grep -qiE 'out of (host )?capacity' <<<"$result"; then
+    echo "::error::the launch failed for another reason than capacity:"
+    grep -oiE '"(code|message)": "[^"]*"' <<<"$result" | head -4
+    summary
+    exit 1
+  fi
+  no_capacity=$((no_capacity + 1))
+  echo "$(date -u +%H:%M:%S) no capacity: $ocpus OCPU / $memory GB in ${ad##*:}"
+  wait=$WAIT
+  next=$(((next + 1) % ${#TRIES[@]}))
+  sleep "$EVERY"
+done
+echo "No VM after $((SECONDS / 60)) minutes; the next run carries on."
+summary
 output "state=no-capacity"
