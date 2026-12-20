@@ -39,8 +39,9 @@ def window_height(board: dict[str, Any]) -> int:
 
 # Where the last panel ends, in CSS pixels: Grafana marks each panel with the attribute, and
 # each cell of its grid has the class
-PANELS_BOTTOM = """() => Math.max(0, ...[...document.querySelectorAll('[data-viz-panel-key], .react-grid-item')]
-    .map((el) => el.getBoundingClientRect().bottom))"""
+PANELS_BOTTOM = """() => Math.max(0,
+    ...[...document.querySelectorAll('[data-viz-panel-key], .react-grid-item')]
+        .map((el) => el.getBoundingClientRect().bottom))"""
 
 
 def wait_for_grafana(base: str, auth: str, timeout_s: float = 180) -> None:
