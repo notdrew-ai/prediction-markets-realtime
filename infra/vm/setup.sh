@@ -3,7 +3,8 @@
 #
 # From Cloud Shell, where the VM's SSH key lives:
 #   scp -i ~/.ssh/pmrt_vm setup.sh ubuntu@<public-ip>:
-#   ssh -i ~/.ssh/pmrt_vm ubuntu@<public-ip> sudo bash setup.sh
+#   ssh -t -i ~/.ssh/pmrt_vm ubuntu@<public-ip> sudo bash setup.sh
+# (-t gives it a terminal, so it can ask for the ntfy topic without showing it)
 # It is safe to run again: each step checks before it changes anything.
 #
 #   1. packages, and the clock from Oracle's NTP service (169.254.169.254)
@@ -13,7 +14,8 @@
 #   4. the code in /opt/pmrt: an HTTPS clone if the repo is public, otherwise SSH
 #      with a read-only deploy key made here (it prints the key and stops once;
 #      add the key to the repo and run this again)
-#   5. /opt/pmrt/.env with new random passwords, readable by root only, never printed
+#   5. /opt/pmrt/.env with new random passwords, readable by root only, never printed,
+#      and, if you type it, your ntfy topic for alerts to your phone (hidden as you type)
 #   6. the stack with the monitoring profile, then a check that capture is streaming
 #
 # The firewall is left alone. Oracle's Ubuntu image rejects inbound traffic except
@@ -134,6 +136,23 @@ EOF
     echo "New passwords written, readable by root only."
   else
     echo "Kept the existing .env."
+  fi
+  if grep -q '^NTFY_TOPIC=.' "$DIR/.env"; then
+    echo "Kept the ntfy topic already in .env: alerts go to your phone."
+  elif [[ -t 0 ]]; then
+    read -rsp "Your ntfy topic for phone alerts (hidden as you type; Enter to skip): " topic
+    echo
+    if [[ -z $topic ]]; then
+      echo "Skipped. Later: add NTFY_TOPIC=<topic> to $DIR/.env (see docs/runbook.md)."
+    elif [[ ! $topic =~ ^[A-Za-z0-9_-]{1,64}$ ]]; then
+      echo "That isn't a ntfy topic name (letters, digits, - and _, up to 64); skipped."
+    else
+      (umask 077 && printf 'NTFY_TOPIC=%s\n' "$topic" >>"$DIR/.env")
+      echo "Saved: alerts will go to your phone."
+    fi
+    unset topic
+  else
+    echo "No terminal to ask for an ntfy topic: add NTFY_TOPIC=<topic> to $DIR/.env later."
   fi
 
   step "6. Start"
