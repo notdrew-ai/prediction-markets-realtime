@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/notdrew-ai/prediction-markets-realtime/contracts/pm.outcomes.v1.json",
+  "title": "pm.outcomes.v1",
+  "description": "One outcome token and what its market is called, from capture's market listing. A later listing of the same token replaces the row: its id is the token's.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "asset_id",
+    "market",
+    "market_id",
+    "outcome",
+    "outcome_index",
+    "question",
+    "event",
+    "group_title",
+    "slug",
+    "category",
+    "end_ts",
+    "listed_ts"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "asset_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "market": {
+      "type": "string",
+      "description": "The market's condition id, as in the other topics; empty if the listing had none"
+    },
+    "market_id": {
+      "type": "string",
+      "description": "Gamma's market id"
+    },
+    "outcome": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "This token's outcome name, e.g. Yes"
+    },
+    "outcome_index": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 255
+    },
+    "question": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "event": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The parent event's title"
+    },
+    "group_title": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The market's label inside a multi-market event"
+    },
+    "slug": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "category": {
+      "type": "string",
+      "minLength": 1,
+      "description": "First word of the event's slug (nba, epl...)"
+    },
+    "end_ts": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "Scheduled end, ms since the epoch"
+    },
+    "listed_ts": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "When capture listed it, ms since the epoch"
+    }
+  }
+}

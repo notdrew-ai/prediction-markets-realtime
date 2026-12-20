@@ -1,0 +1,34 @@
+<!--
+  A read-only ClickHouse user for Grafana's dashboards. It may only read the pm database,
+  can't change any setting but the query timeout Grafana's plugin sends with every query
+  (up to 60 s), and gets at most 1 GB per query, so a heavy dashboard can't starve the
+  sink. Its password comes from CLICKHOUSE_GRAFANA_PASSWORD in .env.
+-->
+<clickhouse>
+    <profiles>
+        <grafana>
+            <readonly>1</readonly>
+            <max_execution_time>30</max_execution_time>
+            <max_memory_usage>1000000000</max_memory_usage>
+            <constraints>
+                <max_execution_time>
+                    <max>60</max>
+                    <changeable_in_readonly/>
+                </max_execution_time>
+            </constraints>
+        </grafana>
+    </profiles>
+    <users>
+        <grafana>
+            <password from_env="CLICKHOUSE_GRAFANA_PASSWORD"/>
+            <profile>grafana</profile>
+            <quota>default</quota>
+            <networks>
+                <ip>::/0</ip>
+            </networks>
+            <grants>
+                <query>GRANT SELECT ON pm.*</query>
+            </grants>
+        </grafana>
+    </users>
+</clickhouse>

@@ -97,6 +97,19 @@ def every_kind_of_row():
     )
     p.record("c0", CONTROL, orjson.dumps({"event": "closed", "reason": "1001 server shutting down"}), 1)
     p.record("c0", CONTROL, orjson.dumps({"event": "subscribed"}), 2_000_000_001)
+    market = {
+        "id": "9",
+        "condition_id": "0xm",
+        "question": "Will X?",
+        "slug": "will-x",
+        "event": "X",
+        "group": None,
+        "category": "will",
+        "tokens": ["a", "b"],
+        "outcomes": ["Yes", "No"],
+        "end": "2026-12-31T12:00:00Z",
+    }
+    p.record("listing", CONTROL, orjson.dumps({"event": "markets", "markets": [market]}), 2_000_000_002)
     p.finish()
     return rows
 

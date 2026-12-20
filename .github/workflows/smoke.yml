@@ -72,6 +72,8 @@ jobs:
             echo "KAFKA_SASL_PASSWORD=$(openssl rand -hex 24)"
             echo "CLICKHOUSE_USER=pmrt"
             echo "CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_GRAFANA_PASSWORD=$(openssl rand -hex 24)"
+            echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)"
             echo "KAFKA_BROKERS=127.0.0.1:19092"
             echo "CLICKHOUSE_URL=http://127.0.0.1:8123"
           } > .env
@@ -117,6 +119,12 @@ jobs:
           for f in out/pipeline.json out/normalizer.json out/sink.json; do echo "== $f"; jq -c . "$f"; done
           exit "$status"
 
+      - name: The Markets dashboard through Grafana (every query must return rows)
+        run: |
+          set -a; source ./.env; set +a
+          docker compose --profile monitoring up -d --wait --wait-timeout 240 grafana
+          uv run python -m pmrt.monitoring dashboards --require-rows --out out/dashboards.json
+
       - name: Where the normalizer spends its time (a profiled replay; function names and times only)
         if: always()
         run: |
@@ -153,6 +161,11 @@ jobs:
             jq '{records, published, dead_letters, seq_missing_updates, message_match_rate_synced, bba_next_change_match_rate_synced, derived_events}' out/normalizer.json 2>/dev/null || echo '{}'
             jq '{ok, checks, derived_messages, sink_rows, duplicates_absorbed, event_span_seconds, per_day_estimate, event_to_stored_ms_after_warm_up}' out/pipeline.json 2>/dev/null || echo '{}'
             echo '```'
+            echo '### Market names and the Markets dashboard'
+            echo '```json'
+            jq '.names' out/pipeline.json 2>/dev/null || echo '{}'
+            jq '{ok, datasource_health, failed, dashboards}' out/dashboards.json 2>/dev/null || echo '{}'
+            echo '```'
             echo "ClickHouse bytes on disk: $(cat out/clickhouse_bytes_on_disk.txt 2>/dev/null)"
             for f in out/time-normalizer.txt out/time-sink.txt; do
               echo "$f: $(grep -E 'Percent of CPU|Maximum resident' "$f" 2>/dev/null | tr -s ' \t' ' ' | paste -sd ';')"
@@ -170,6 +183,7 @@ jobs:
             out/normalizer.json
             out/sink.json
             out/pipeline.json
+            out/dashboards.json
             out/time*.txt
             out/raw_topic_bytes_on_disk.txt
             out/clickhouse_bytes_on_disk.txt
@@ -180,4 +194,5 @@ jobs:
         if: failure()
         run: |
           docker compose logs --no-color redpanda clickhouse | tail -n 200
+          docker compose --profile monitoring logs --no-color grafana 2>/dev/null | tail -n 100 || true
           tail -n 50 out/normalizer.log out/sink.log 2>/dev/null || true

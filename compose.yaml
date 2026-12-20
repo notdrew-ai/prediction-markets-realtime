@@ -8,8 +8,9 @@
 #
 # Monitoring (Prometheus, Alertmanager, the alert log, Grafana, node exporter) is a profile:
 #   docker compose --profile monitoring up -d --wait
-#   then Grafana on 127.0.0.1:3000, Prometheus on :9090, Alertmanager on :9093 (on the VM,
-#   through an SSH tunnel: ssh -L 3000:127.0.0.1:3000 ...)
+#   then Grafana on 127.0.0.1:3000 (the platform, and the markets from ClickHouse),
+#   Prometheus on :9090, Alertmanager on :9093 (on the VM, through an SSH tunnel:
+#   ssh -L 3000:127.0.0.1:3000 ...)
 name: pmrt
 
 services:
@@ -123,10 +124,12 @@ services:
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-pmrt}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set it in .env}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "0"
+      CLICKHOUSE_GRAFANA_PASSWORD: ${CLICKHOUSE_GRAFANA_PASSWORD:?set it in .env} # Grafana's read-only user
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - ./docker/clickhouse/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
       - ./docker/clickhouse/prometheus.xml:/etc/clickhouse-server/config.d/prometheus.xml:ro
+      - ./docker/clickhouse/grafana-user.xml:/etc/clickhouse-server/users.d/grafana-user.xml:ro
     ports:
       - "127.0.0.1:8123:8123" # HTTP, host only
     ulimits:
@@ -208,6 +211,10 @@ services:
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
       GF_NEWS_NEWS_FEED_ENABLED: "false"
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/pmrt-overview.json
+      # Grafana's own ClickHouse plugin, installed before it starts (the Markets dashboard);
+      # the version is also in scripts/dashboards.py
+      GF_PLUGINS_PREINSTALL_SYNC: grafana-clickhouse-datasource@4.22.1
+      CLICKHOUSE_GRAFANA_PASSWORD: ${CLICKHOUSE_GRAFANA_PASSWORD:?set it in .env}
     volumes:
       - ./docker/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./docker/monitoring/grafana/dashboards:/etc/grafana/dashboards:ro

@@ -18,3 +18,4 @@ costs, and the measurement behind it. Numbers link to the run they come from.
 | [0011](0011-checkpoints.md) | Normalizer checkpoints |
 | [0012](0012-monitoring.md) | Metrics read at scrape time; alerts tested by breaking things |
 | [0013](0013-capture-restarts.md) | Capture reconnects from its last market list |
+| [0014](0014-market-names.md) | Market names go through the raw topic |

@@ -148,3 +148,27 @@ CREATE TABLE IF NOT EXISTS pm.lifecycle
 )
 ENGINE = ReplacingMergeTree(_inserted)
 ORDER BY (kind, market, id);
+
+-- What each outcome token's market is called, from capture's listing: one row per token.
+-- A newer listing replaces the row (the version is when it was listed, so a late
+-- redelivery of an older listing can't win). Small (~32k rows) and kept: names stay
+-- after a market closes, for analysis of its history.
+CREATE TABLE IF NOT EXISTS pm.outcomes
+(
+    id FixedString(32),
+    asset_id String,
+    market String,
+    market_id String,
+    outcome Nullable(String),
+    outcome_index UInt8,
+    question Nullable(String),
+    event Nullable(String),
+    group_title Nullable(String),
+    slug Nullable(String),
+    category LowCardinality(String),
+    end_ts Nullable(Int64),
+    listed_ts Int64,
+    _inserted DateTime64(3, 'UTC') DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(listed_ts)
+ORDER BY asset_id;

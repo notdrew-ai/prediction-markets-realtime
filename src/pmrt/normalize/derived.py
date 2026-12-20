@@ -10,6 +10,7 @@ of a market stay in order on one partition.
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, datetime
 from typing import Any
 
 import orjson
@@ -23,6 +24,7 @@ TOPICS = {
     "book_15m": "pm.books_15m.v1",
     "gap": "pm.gaps.v1",
     "lifecycle": "pm.lifecycle.v1",
+    "outcome": "pm.outcomes.v1",
 }
 MINUTE_MS = 60_000
 QUARTER_MS = 15 * MINUTE_MS
@@ -34,6 +36,42 @@ def event_id(*parts: Any) -> str:
     """A stable 128-bit id for a fact, from the values that identify it."""
     text = "\x1f".join("" if p is None else str(p) for p in parts)
     return hashlib.blake2b(text.encode(), digest_size=16).hexdigest()
+
+
+def iso_ms(text: Any) -> int | None:
+    """Milliseconds since the epoch from an ISO date or time ("2026-12-31T12:00:00Z",
+    with or without fractions; a bare date is midnight UTC), or None."""
+    if not isinstance(text, str) or not text:
+        return None
+    try:
+        when = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return int(when.timestamp() * 1000)
+
+
+def outcome(
+    asset: str, index: int, name: str | None, market: dict[str, Any], listed_ms: int
+) -> dict[str, Any]:
+    """One outcome token and what its market is called, from capture's listing. One row
+    per token: a later listing of the same token replaces it (its id doesn't change)."""
+    return {
+        "id": event_id("outcome", asset),
+        "asset_id": asset,
+        "market": market.get("condition_id") or "",
+        "market_id": str(market.get("id") or ""),
+        "outcome": name,
+        "outcome_index": index,
+        "question": market.get("question"),
+        "event": market.get("event"),
+        "group_title": market.get("group"),
+        "slug": market.get("slug"),
+        "category": market.get("category") or "unknown",
+        "end_ts": iso_ms(market.get("end")),
+        "listed_ts": listed_ms,
+    }
 
 
 def top(book: Book) -> tuple[int | None, float | None, int | None, float | None]:

@@ -158,6 +158,10 @@ def test_report_checks_agree_only_when_every_count_matches():
     assert not twice["checks"]["no_row_stored_twice"]
     dlq = evaluate({**topics, "pm.dlq.v1": 1}, tables, {"published": 12}, sink)
     assert not dlq["checks"]["nothing_dead_lettered"]
+    named = evaluate(topics, tables, {"published": 12}, sink, {"tokens_without_a_name_row": 0})
+    assert named["ok"] and named["checks"]["every_token_named"] is True
+    unnamed = evaluate(topics, tables, {"published": 12}, sink, {"tokens_without_a_name_row": 3})
+    assert not unnamed["ok"] and unnamed["checks"]["every_token_named"] is False
 
 
 def test_per_day_estimates_scale_by_rate_minute_or_boundary():
@@ -182,4 +186,5 @@ def test_report_without_service_counts_skips_only_the_checks_that_need_them():
     assert result["ok"]
     assert result["checks"]["published_rows_all_on_topics"] is None
     assert result["checks"]["sink_loaded_every_message"] is None
+    assert result["checks"]["every_token_named"] is None
     assert result["checks"]["no_row_stored_twice"] is True

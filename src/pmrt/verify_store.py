@@ -45,6 +45,7 @@ IDENTITY_SQL = {
     "pm.trades": "toString(id)",
     "pm.gaps": "toString(id)",
     "pm.lifecycle": "toString(id)",
+    "pm.outcomes": "asset_id",
 }
 
 
@@ -59,6 +60,7 @@ IDENTITY: dict[str, Callable[[dict[str, Any]], str]] = {
     "pm.trades": lambda r: r["id"],
     "pm.gaps": lambda r: r["id"],
     "pm.lifecycle": lambda r: r["id"],
+    "pm.outcomes": lambda r: r["asset_id"],
 }
 
 

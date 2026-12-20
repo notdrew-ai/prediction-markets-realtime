@@ -62,6 +62,7 @@ jobs:
             echo "KAFKA_SASL_PASSWORD=$(openssl rand -hex 24)"
             echo "CLICKHOUSE_USER=pmrt"
             echo "CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_GRAFANA_PASSWORD=$(openssl rand -hex 24)"
           } > .env
           docker compose build capture
 

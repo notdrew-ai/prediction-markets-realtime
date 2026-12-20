@@ -136,6 +136,22 @@ def write_raw(topic: str, t0: int, ids: dict[str, str]) -> int:
         for record in records:
             producer.produce(topic, key=conn.encode(), value=record.payload, headers=record.headers())
             count += 1
+    # Capture's listing names m1's two tokens (see pmrt.capture.listing).
+    market = {
+        "id": "1",
+        "condition_id": m1,
+        "question": "Will the pipeline name it?",
+        "slug": "will-the-pipeline-name-it",
+        "event": "Integration test",
+        "group": None,
+        "category": "will",
+        "tokens": [a1, a2],
+        "outcomes": ["Yes", "No"],
+        "end": "2026-12-31T00:00:00Z",
+    }
+    record = Session("listing").control("markets", markets=[market])
+    producer.produce(topic, key=b"listing", value=record.payload, headers=record.headers())
+    count += 1
     assert producer.flush(30) == 0
     return count
 
@@ -212,7 +228,7 @@ def stored(ch: ClickHouseHttp, table: str, ids: dict[str, str]) -> tuple[int, in
 
 def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
     ch = clickhouse()
-    assert apply_schema(ch) == 7
+    assert apply_schema(ch) == 8
     apply_schema(ch)  # idempotent
 
     tag = uuid.uuid4().hex[:8]
@@ -224,7 +240,9 @@ def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
     normalizer = normalize(raw_topic, expected)
     published = normalizer.distinct
     assert normalizer.dead_letters == 1
-    assert {"pm.tob", "pm.trades", "pm.depth_1m", "pm.books_15m", "pm.lifecycle"} <= set(published)
+    assert {"pm.tob", "pm.trades", "pm.depth_1m", "pm.books_15m", "pm.lifecycle", "pm.outcomes"} <= set(
+        published
+    )
     assert len(published["pm.books_15m"]) == 3  # every token's book at the boundary
 
     load(ch)
@@ -259,6 +277,13 @@ def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
         f"SELECT question, assets_ids FROM pm.lifecycle FINAL WHERE market = '{ids['m2']}' FORMAT TSV"  # noqa: S608
     ).strip()
     assert lifecycle == f"Will the test pass?\t['{ids['b1']}']"
+    names = ch.query(
+        "SELECT outcome, question, market FROM pm.outcomes FINAL "  # noqa: S608 (test ids)
+        f"WHERE asset_id IN ('{ids['a1']}', '{ids['a2']}') ORDER BY outcome_index FORMAT TSV"
+    ).strip()
+    assert (
+        names == f"Yes\tWill the pipeline name it?\t{ids['m1']}\nNo\tWill the pipeline name it?\t{ids['m1']}"
+    )
 
     assert dead_lettered(raw_topic) == [b"{this frame is cut off"]
 

@@ -31,34 +31,35 @@ flowchart LR
     WS["Polymarket market WebSocket"] -->|"66 connections × ≤494 tokens,<br/>each market on one"| CAP["capture"]
     CAP -->|"raw frames, numbered"| RAW[("pm.raw.v1<br/>one partition, 6 h")]
     RAW --> NORM["normalizer<br/>books in memory, checkpoints"]
-    NORM --> OUT[("trades, top of book,<br/>1-min depth, 15-min books,<br/>gaps, lifecycle")]
+    NORM --> OUT[("trades, top of book,<br/>1-min depth, 15-min books,<br/>gaps, lifecycle, names")]
     NORM -->|"unreadable"| DLQ[("pm.dlq.v1")]
     OUT --> SINK["sink"] --> CH[("ClickHouse")]
     CAP & NORM & SINK -.->|"metrics"| PROM["Prometheus,<br/>Alertmanager, Grafana"]
+    CH -.->|"read-only user"| PROM
 ```
 
 | Piece | What it does |
 | --- | --- |
-| `pmrt.capture` | Opens one WebSocket per group of markets (≤ 494 tokens, a market's tokens together), stamps and numbers every frame, and writes it unparsed to `pm.raw.v1`. Lists the markets again every 5 minutes, and after a restart reconnects from the last list |
+| `pmrt.capture` | Opens one WebSocket per group of markets (≤ 494 tokens, a market's tokens together), stamps and numbers every frame, and writes it unparsed to `pm.raw.v1`. Lists the markets again every 5 minutes, writes their names to the raw topic too ([ADR 0014](docs/adr/0014-market-names.md)), and after a restart reconnects from the last list |
 | Redpanda | The broker, with SASL on. The raw topic has one partition, so its order is capture's receive order (replays need it), kept 6 hours or 40 GiB. Derived topics are kept 24 hours |
-| `pmrt.normalize` | Rebuilds every order book, checks it against `seq` and Polymarket's own best prices, and publishes trades, top-of-book changes, per-minute depth, 15-minute books, gaps and market events. Saves a checkpoint every 5 minutes, so a restart doesn't replay the buffer |
+| `pmrt.normalize` | Rebuilds every order book, checks it against `seq` and Polymarket's own best prices, and publishes trades, top-of-book changes, per-minute depth, 15-minute books, gaps, market events and each outcome's name. Saves a checkpoint every 5 minutes, so a restart doesn't replay the buffer |
 | `pmrt.sink` | Loads the derived topics into ClickHouse, committing offsets only after the insert. Rows ClickHouse rejects go to `pm.dlq.v1` |
 | ClickHouse | The tick store. Each table's sorting key is the row's identity, so a replay or redelivery stores a row once |
-| Monitoring | Prometheus, 26 alerts each with a [runbook](docs/runbook.md) section, Alertmanager, and a generated Grafana dashboard |
+| Monitoring | Prometheus, 26 alerts each with a [runbook](docs/runbook.md) section, Alertmanager, and two generated Grafana dashboards: the platform (from Prometheus) and the markets (prices, trades and liquidity per market, from ClickHouse through a read-only user) |
 
 ## How it's checked
 
 - **`pmrt.verify_raw`** reads the raw topic back. Every session must be numbered 1..N with nothing missing or repeated, and match capture's own count.
 - **`pmrt.verify_store`** replays the raw topic through the normalizer's own code and compares, per table, the number of distinct rows and a fingerprint of their identities with ClickHouse. It reads no service's counters, so it holds across crashes.
 - **The chaos test** (`scripts/chaos.sh`) runs everything from compose on live data and breaks each part in turn. Then both checks above must pass, and the alerts must behave: the outages must raise their alerts and deliver them, and no alert that means lost data may fire.
-- **Every pull request** that touches the pipeline runs a 5-minute live smoke test, integration tests against a real Redpanda and ClickHouse, and the alert rules' unit tests.
+- **Every pull request** that touches the pipeline runs a 5-minute live smoke test, integration tests against a real Redpanda and ClickHouse, and the alert rules' unit tests. The smoke test also checks that every token stored has a name, and runs every query of the Markets dashboard through Grafana, which must return rows.
 
 ## Run it
 
 ```bash
 cp .env.example .env                        # then set the passwords: openssl rand -hex 24
 docker compose up -d --wait                 # broker, ClickHouse, capture, normalizer, sink
-docker compose --profile monitoring up -d   # Grafana on 127.0.0.1:3000, Prometheus on :9090
+docker compose --profile monitoring up -d   # Grafana on 127.0.0.1:3000 (platform, markets), Prometheus on :9090
 ```
 
 Every port is bound to 127.0.0.1. On a server, reach Grafana through an SSH tunnel.
@@ -89,5 +90,5 @@ Kalshi data stays out without written permission.
 uv sync                 # Python 3.12, pinned by uv.lock
 uv run pytest           # unit tests, with a local fake of the market channel
 uv run ruff check . && uv run ruff format --check .
-uv run python scripts/dashboards.py   # regenerate the Grafana dashboard after editing it
+uv run python scripts/dashboards.py   # regenerate the Grafana dashboards after editing them
 ```

@@ -6,8 +6,9 @@ from __future__ import annotations
 import json
 import threading
 import urllib.request
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 import yaml
@@ -272,3 +273,125 @@ def test_every_alert_links_to_a_runbook_section():
         if "alert" in rule:
             anchor = rule["annotations"]["runbook_url"].rsplit("#", 1)[1]
             assert anchor in headings, f"{rule['alert']}: no '## ' heading for #{anchor}"
+
+
+# --- the ClickHouse dashboards, through Grafana ----------------------------------------
+
+
+def test_substitute_fills_in_variables_and_leaves_the_plugins_macros():
+    sql = "WHERE market = ${market:singlequote} AND ts > toUnixTimestamp64Milli($__fromTime_ms) AND $other"
+    out = monitoring.substitute(sql, {"market": "0xab'c"})
+    assert out == "WHERE market = '0xab\\'c' AND ts > toUnixTimestamp64Milli($__fromTime_ms) AND $other"
+    assert monitoring.substitute("$market ${market}", {"market": "m"}) == "m m"
+    with pytest.raises(ValueError, match="csv"):
+        monitoring.substitute("${market:csv}", {"market": "m"})
+
+
+class FakeGrafana(BaseHTTPRequestHandler):
+    """Answers health checks and /api/ds/query: two rows for every query, except none for
+    queries naming ``empty`` and an HTTP 400 for queries naming ``broken``."""
+
+    sql_seen: ClassVar[list[str]] = []
+    empty = "never matches"
+    broken = "never matches"
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+    def answer(self, status: int, body: dict) -> None:
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self) -> None:
+        if self.path == "/api/health":
+            self.answer(200, {"database": "ok"})
+            return
+        ok = self.path == "/api/datasources/uid/clickhouse/health" and self.headers["Authorization"] == AUTH
+        self.answer(200 if ok else 404, {"status": "OK" if ok else "ERROR"})
+
+    def do_POST(self) -> None:
+        query = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["queries"][0]
+        sql = query["rawSql"]
+        self.sql_seen.append(sql)
+        if self.broken in sql:
+            self.answer(400, {"results": {"A": {"error": "Code: 47. Unknown identifier", "status": 400}}})
+            return
+        values = [] if self.empty in sql else [["0xm1", "0xm2"], ["Question 1", "Question 2"]]
+        self.answer(200, {"results": {"A": {"status": 200, "frames": [{"data": {"values": values}}]}}})
+
+
+AUTH = "Basic YWRtaW46c2VjcmV0"  # admin:secret
+
+
+def fake_grafana(**behaviour: str) -> tuple[ThreadingHTTPServer, str]:
+    handler = type("Fake", (FakeGrafana,), {"sql_seen": [], **behaviour})
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}"
+
+
+def test_dashboards_check_runs_every_clickhouse_query_with_the_first_option_picked():
+    server, base = fake_grafana()
+    try:
+        report = monitoring.check_dashboards(base, AUTH, ROOT / monitoring.DASHBOARDS, require_rows=True)
+    finally:
+        server.shutdown()
+    assert report["ok"] and report["datasource_health"] == "OK" and report["failed"] == []
+    markets = report["dashboards"]["Markets"]
+    board = json.loads((ROOT / monitoring.DASHBOARDS / "pmrt-markets.json").read_text())
+    sql_targets = [t for p in board["panels"] for t in p.get("targets", []) if "rawSql" in t]
+    assert len(markets) == len(sql_targets) + 1  # and the drop-down's own query
+    assert all(q["rows"] == 2 for q in markets.values())
+    sent = server.RequestHandlerClass.sql_seen
+    assert not any("${market" in sql for sql in sent)  # every panel got the first option
+    assert sum("'0xm1'" in sql for sql in sent) == sum(
+        "${market:singlequote}" in t["rawSql"] for t in sql_targets
+    )
+    assert "Prometheus" not in json.dumps(report)  # the overview board has no ClickHouse queries
+
+
+def test_dashboards_check_fails_on_an_error_or_with_require_rows_on_an_empty_panel():
+    server, base = fake_grafana(empty="pm.depth_1m", broken="arrayStringConcat")
+    try:
+        lenient = monitoring.check_dashboards(base, AUTH, ROOT / monitoring.DASHBOARDS, require_rows=False)
+        strict = monitoring.check_dashboards(base, AUTH, ROOT / monitoring.DASHBOARDS, require_rows=True)
+    finally:
+        server.shutdown()
+    assert lenient["failed"] == ["Markets: #9 About this market"]
+    assert "Unknown identifier" in lenient["dashboards"]["Markets"]["#9 About this market"]["error"]
+    assert not strict["ok"]
+    assert sorted(f for f in strict["failed"] if "no rows" in f) == [
+        "Markets: #12 Spread (no rows)",
+        "Markets: #13 Liquidity within 5¢ of the mid (no rows)",
+    ]
+
+
+def test_dashboards_check_waits_for_grafana_to_start():
+    class Starting(FakeGrafana):
+        health_calls = 0
+
+        def do_GET(self) -> None:
+            if self.path == "/api/health":
+                type(self).health_calls += 1
+                if type(self).health_calls == 1:  # still starting: the connection is cut
+                    self.connection.shutdown(2)
+                    return
+                if type(self).health_calls == 2:
+                    self.answer(503, {"database": "starting"})
+                    return
+            super().do_GET()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Starting)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        monitoring.wait_for_grafana(base, AUTH, timeout_s=10, every_s=0.01)
+        assert Starting.health_calls == 3
+        with pytest.raises(RuntimeError, match="health check"):
+            monitoring.wait_for_grafana("http://127.0.0.1:9", AUTH, timeout_s=0.05, every_s=0.01)
+    finally:
+        server.shutdown()

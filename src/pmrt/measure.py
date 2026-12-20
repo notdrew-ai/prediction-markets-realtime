@@ -215,6 +215,32 @@ def market_tokens(market: dict[str, Any]) -> list[str]:
     return [str(t) for t in tokens if t] if isinstance(tokens, list) else []
 
 
+def market_info(market: dict[str, Any], tokens: list[str]) -> dict[str, Any]:
+    """What a market is called, to show next to its tokens: the question, each token's
+    outcome name (in token order; None where Gamma's lists don't line up), the parent
+    event's title, the group label inside a multi-market event, and the scheduled end.
+    Text as Gamma sends it. Volume is left out on purpose: it changes on every listing."""
+    events = market.get("events") or []
+    event = events[0] if events and isinstance(events[0], dict) else {}
+    try:
+        outcomes = json.loads(market.get("outcomes") or "[]")
+    except (TypeError, ValueError):
+        outcomes = []
+    if not isinstance(outcomes, list) or len(outcomes) != len(tokens):
+        outcomes = [None] * len(tokens)
+    return {
+        "condition_id": market.get("conditionId"),
+        "question": market.get("question"),
+        "slug": market.get("slug"),
+        "event": event.get("title"),
+        "group": market.get("groupItemTitle") or None,
+        "category": market_category(market),
+        "tokens": tokens,
+        "outcomes": [None if o is None else str(o) for o in outcomes],
+        "end": market.get("endDate"),
+    }
+
+
 @dataclass
 class Universe:
     tokens: list[str]  # ordered by market volume, busiest first
@@ -222,6 +248,7 @@ class Universe:
     token_market: dict[str, str]
     market_slug: dict[str, str]
     token_volume: dict[str, float] = field(default_factory=dict)
+    market_info: dict[str, dict[str, Any]] = field(default_factory=dict)  # market id -> market_info()
     markets_listed: int = 0
     markets_used: int = 0
     markets_without_book: int = 0
@@ -242,7 +269,7 @@ def fetch_universe(
     getter: JsonGetter = get_json or (lambda url, params: http_get_json(url, params))
     started = time.monotonic()
     params: dict[str, Any] = {"limit": 100, "closed": "false", "volume_num_min": volume_min}
-    rows: list[tuple[float, str, list[str], str, str]] = []
+    rows: list[tuple[float, str, list[str], str, str, dict[str, Any]]] = []
     universe = Universe(tokens=[], token_category={}, token_market={}, market_slug={})
     cursor: str | None = None
     seen_cursors: set[str] = set()
@@ -261,7 +288,14 @@ def fetch_universe(
                 continue
             volume = float(market.get("volumeNum") or market.get("volume") or 0)
             rows.append(
-                (volume, str(market.get("id")), tokens, market_category(market), market.get("slug") or "")
+                (
+                    volume,
+                    str(market.get("id")),
+                    tokens,
+                    market_category(market),
+                    market.get("slug") or "",
+                    market_info(market, tokens),
+                )
             )
         if max_markets is not None and len(rows) >= max_markets:
             break
@@ -277,9 +311,10 @@ def fetch_universe(
     if max_markets is not None:
         rows = rows[:max_markets]
     seen_tokens: set[str] = set()
-    for volume, market_id, tokens, category, slug in rows:
+    for volume, market_id, tokens, category, slug, info in rows:
         universe.markets_used += 1
         universe.market_slug[market_id] = slug
+        universe.market_info[market_id] = info
         for token in tokens:
             if token in seen_tokens:
                 continue
