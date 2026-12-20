@@ -12,14 +12,26 @@ ClickHouse or Redpanda upgrade would otherwise leave an alert silently empty.
 ones that would mean lost or bad data didn't, and the ClickHouse outage reached the alert
 log both firing and resolved. Every alert in the rules must be in exactly one of
 REQUIRED, ALLOWED and FORBIDDEN, so a new alert can't skip this test.
+
+``dashboards`` (CI and the smoke test): every ClickHouse query in the dashboards runs
+through Grafana, as a panel would run it: Grafana's ClickHouse plugin, its macros, and
+the read-only ClickHouse user it signs in as. Variables get their first option, as when
+the dashboard opens. With ``--require-rows`` every query must return rows too. Reports
+row counts and times only, never the rows.
+
+    GRAFANA_ADMIN_PASSWORD=... python -m pmrt.monitoring dashboards --require-rows
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import json
+import os
 import re
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -236,10 +248,146 @@ def read_log(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
+# --- through a live Grafana: the ClickHouse dashboards ------------------------------------
+
+CLICKHOUSE_PLUGIN = "grafana-clickhouse-datasource"
+_VARIABLE = re.compile(r"\$\{(\w+)(?::(\w+))?\}|\$(\w+)")
+
+
+def substitute(sql: str, values: dict[str, str]) -> str:
+    """Put each variable's value in, as Grafana does before it sends a panel's query.
+    Macros (``$__...``) and unknown names stay for the plugin; formats other than plain and
+    ``singlequote`` fail loudly rather than be guessed."""
+
+    def one(match: re.Match[str]) -> str:
+        name, fmt = match.group(1) or match.group(3), match.group(2)
+        if name not in values:
+            return match.group(0)
+        if fmt == "singlequote":
+            return "'" + values[name].replace("\\", "\\\\").replace("'", "\\'") + "'"
+        if fmt in (None, "raw"):
+            return values[name]
+        raise ValueError(f"${{{name}:{fmt}}}: this check doesn't handle the {fmt} format")
+
+    return _VARIABLE.sub(one, sql)
+
+
+def grafana(base: str, path: str, auth: str, body: dict[str, Any] | None = None) -> Any:
+    request = urllib.request.Request(  # noqa: S310 (a URL we're given)
+        f"{base.rstrip('/')}{path}",
+        data=None if body is None else json.dumps(body).encode(),
+        headers={"Authorization": auth, "Content-Type": "application/json"},
+        method="GET" if body is None else "POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
+            return json.load(response)
+    except urllib.error.HTTPError as exc:  # a failed query's message is in the body
+        raise RuntimeError(f"HTTP {exc.code}: {exc.read().decode(errors='replace')[:300]}") from None
+
+
+def run_query(
+    base: str, auth: str, datasource: dict[str, Any], sql: str, fmt: int
+) -> tuple[int, list[Any], int]:
+    """(rows, the first column's values, milliseconds) of one query over the last 6 hours."""
+    body = {
+        "queries": [
+            {
+                "refId": "A",
+                "datasource": datasource,
+                "editorType": "sql",
+                "rawSql": sql,
+                "format": fmt,
+                "intervalMs": 60_000,
+                "maxDataPoints": 500,
+            }
+        ],
+        "from": "now-6h",
+        "to": "now",
+    }
+    started = time.monotonic()
+    result = grafana(base, "/api/ds/query", auth, body)["results"]["A"]
+    ms = round((time.monotonic() - started) * 1000)
+    if result.get("error"):
+        raise RuntimeError(result["error"][:300])
+    rows, first = 0, []
+    for frame in result.get("frames", []):
+        values = frame.get("data", {}).get("values", [])
+        if values:
+            rows += len(values[0])
+            first = first or values[0]
+    return rows, first, ms
+
+
+def wait_for_grafana(base: str, auth: str, *, timeout_s: float = 180, every_s: float = 2) -> None:
+    """Until Grafana answers its health check with its database ready. Docker reports the
+    container started before Grafana listens, and a request then is reset."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            if grafana(base, "/api/health", auth).get("database") == "ok":
+                return
+        except (OSError, RuntimeError):  # refused, reset, or an HTTP error while it starts
+            pass
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"Grafana at {base} didn't answer its health check in {timeout_s:.0f} s")
+        time.sleep(every_s)
+
+
+def check_dashboards(base: str, auth: str, directory: Path, *, require_rows: bool) -> dict[str, Any]:
+    wait_for_grafana(base, auth)
+    health = grafana(base, "/api/datasources/uid/clickhouse/health", auth)
+    report: dict[str, Any] = {"datasource_health": health.get("status"), "dashboards": {}}
+    failed: list[str] = [] if health.get("status") == "OK" else ["datasource health"]
+    for path in sorted(directory.glob("*.json")):
+        board = json.loads(path.read_text())
+        queries = run_board(base, auth, board, failed, require_rows=require_rows)
+        if queries:
+            report["dashboards"][board["title"]] = queries
+    report["failed"] = failed
+    report["ok"] = not failed and bool(report["dashboards"])
+    return report
+
+
+def run_board(
+    base: str, auth: str, board: dict[str, Any], failed: list[str], *, require_rows: bool
+) -> dict[str, dict[str, Any]]:
+    """Rows and time of each ClickHouse query on one dashboard; what failed goes on ``failed``."""
+    values: dict[str, str] = {}
+    queries: dict[str, dict[str, Any]] = {}
+
+    def run(name: str, datasource: dict[str, Any], sql: str, fmt: int) -> list[Any]:
+        try:
+            rows, first, ms = run_query(base, auth, datasource, substitute(sql, values), fmt)
+        except (RuntimeError, ValueError) as exc:
+            queries[name] = {"error": str(exc)}
+            failed.append(f"{board['title']}: {name}")
+            return []
+        queries[name] = {"rows": rows, "ms": ms}
+        if require_rows and rows == 0:
+            failed.append(f"{board['title']}: {name} (no rows)")
+        return first
+
+    for variable in board.get("templating", {}).get("list", []):
+        if (variable.get("datasource") or {}).get("type") == CLICKHOUSE_PLUGIN:
+            sql = variable["query"]["rawSql"]
+            options = run(f"${variable['name']} options", variable["datasource"], sql, 1)
+            values[variable["name"]] = str(options[0]) if options else ""
+    for panel in board["panels"]:
+        for t in panel.get("targets", []):
+            if (t.get("datasource") or {}).get("type") == CLICKHOUSE_PLUGIN:
+                run(f"#{panel['id']} {panel['title']}", t["datasource"], t["rawSql"], t.get("format", 1))
+    return queries
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("phase", choices=["metrics", "alerts"])
+    parser.add_argument("phase", choices=["metrics", "alerts", "dashboards"])
     parser.add_argument("--prometheus", default="http://127.0.0.1:9090")
+    parser.add_argument("--grafana", default="http://127.0.0.1:3000")
+    parser.add_argument(
+        "--require-rows", action="store_true", help="dashboards: every query must return rows"
+    )
     parser.add_argument("--rules", type=Path, default=RULES)
     parser.add_argument("--dashboards", type=Path, default=DASHBOARDS)
     parser.add_argument("--start", type=float, help="unix time the test started (alerts)")
@@ -259,6 +407,12 @@ def main(argv: list[str] | None = None) -> int:
         report = check_metrics(
             args.prometheus, rules, dashboard_expressions(args.dashboards), external_only=args.external_only
         )
+    elif args.phase == "dashboards":
+        password = os.environ.get("GRAFANA_ADMIN_PASSWORD", "")
+        if not password:
+            parser.error("dashboards needs GRAFANA_ADMIN_PASSWORD in the environment")
+        auth = "Basic " + base64.b64encode(f"admin:{password}".encode()).decode()
+        report = check_dashboards(args.grafana, auth, args.dashboards, require_rows=args.require_rows)
     else:
         if args.start is None or args.end is None:
             parser.error("alerts needs --start and --end")

@@ -91,6 +91,7 @@ jobs:
             echo "KAFKA_SASL_PASSWORD=$(openssl rand -hex 24)"
             echo "CLICKHOUSE_USER=pmrt"
             echo "CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_GRAFANA_PASSWORD=$(openssl rand -hex 24)"
             echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)"
           } > .env
           docker compose up -d --wait --wait-timeout 180 redpanda clickhouse
@@ -100,7 +101,7 @@ jobs:
           set -a; source ./.env; set +a
           KAFKA_BROKERS=127.0.0.1:19092 CLICKHOUSE_URL=http://127.0.0.1:8123 uv run pytest tests/integration -v
 
-      - name: Monitoring against the real broker and ClickHouse (metric names, rules, Grafana)
+      - name: Monitoring against the real broker and ClickHouse (metric names, rules, Grafana and its ClickHouse queries)
         # The integration tests above left consumer groups and tables behind, so Redpanda's
         # and ClickHouse's metrics are there. Our own services don't run in this job; the
         # chaos test checks their side.
@@ -113,6 +114,9 @@ jobs:
             | jq -e '{title: .dashboard.title, panels: (.dashboard.panels | length)} | ., (.panels > 30)' > /dev/null
           curl -fsS -u "admin:$GRAFANA_ADMIN_PASSWORD" http://127.0.0.1:3000/api/datasources/uid/prometheus/health \
             | jq -e '.status == "OK"'
+          # Every query of the Markets dashboard, through Grafana's ClickHouse plugin and its
+          # read-only user, against the tables the integration tests left (rows or not)
+          uv run python -m pmrt.monitoring dashboards
 
       - name: Build the services' image
         run: docker compose build capture normalizer sink
