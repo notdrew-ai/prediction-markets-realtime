@@ -13,6 +13,12 @@ ones that would mean lost or bad data didn't, and the ClickHouse outage reached 
 log both firing and resolved. Every alert in the rules must be in exactly one of
 REQUIRED, ALLOWED and FORBIDDEN, so a new alert can't skip this test.
 
+``phone`` (after the chaos test): the alerts reached the phone channel too. The chaos test
+sends them to a throwaway ntfy topic, and this reads the topic back: the ClickHouse
+outage must be there, firing and resolved, just as a phone would have shown it.
+
+    NTFY_TOPIC=... python -m pmrt.monitoring phone --start 1766100000
+
 ``dashboards`` (CI and the smoke test): every ClickHouse query in the dashboards runs
 through Grafana, as a panel would run it: Grafana's ClickHouse plugin, its macros, and
 the read-only ClickHouse user it signs in as. Variables get their first option, as when
@@ -248,6 +254,38 @@ def read_log(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
+# --- the phone channel: what reached the ntfy topic --------------------------------------
+
+
+def ntfy_messages(base: str, topic: str, since: float) -> list[dict[str, Any]]:
+    """The messages a ntfy topic has kept since ``since`` (ntfy.sh keeps them 12 hours)."""
+    url = f"{base.rstrip('/')}/{urllib.parse.quote(topic, safe='')}/json?poll=1&since={int(since)}"
+    with urllib.request.urlopen(url, timeout=30) as response:  # noqa: S310 (a URL we're given)
+        lines = response.read().decode().splitlines()
+    events = [json.loads(line) for line in lines if line.strip()]
+    return [e for e in events if e.get("event") == "message"]
+
+
+def judge_phone(messages: list[dict[str, Any]]) -> dict[str, Any]:
+    """The ClickHouse outage must have reached the phone, firing and resolved. Titles are
+    counted; the messages themselves aren't reported."""
+
+    def arrived(title: str) -> bool:
+        return any(m.get("title") == title and "job=clickhouse" in (m.get("message") or "") for m in messages)
+
+    titles: dict[str, int] = {}
+    for m in messages:
+        titles[m.get("title") or "?"] = titles.get(m.get("title") or "?", 0) + 1
+    report = {
+        "messages": len(messages),
+        "titles": dict(sorted(titles.items())),
+        "clickhouse_firing_on_phone": arrived("Critical: TargetDown"),
+        "clickhouse_resolved_on_phone": arrived("Resolved: TargetDown"),
+    }
+    report["ok"] = report["clickhouse_firing_on_phone"] and report["clickhouse_resolved_on_phone"]
+    return report
+
+
 # --- through a live Grafana: the ClickHouse dashboards ------------------------------------
 
 CLICKHOUSE_PLUGIN = "grafana-clickhouse-datasource"
@@ -382,7 +420,7 @@ def run_board(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("phase", choices=["metrics", "alerts", "dashboards"])
+    parser.add_argument("phase", choices=["metrics", "alerts", "phone", "dashboards"])
     parser.add_argument("--prometheus", default="http://127.0.0.1:9090")
     parser.add_argument("--grafana", default="http://127.0.0.1:3000")
     parser.add_argument(
@@ -406,6 +444,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.phase == "metrics":
         report = check_metrics(
             args.prometheus, rules, dashboard_expressions(args.dashboards), external_only=args.external_only
+        )
+    elif args.phase == "phone":
+        topic = os.environ.get("NTFY_TOPIC", "").strip()
+        if not topic or args.start is None:
+            parser.error("phone needs NTFY_TOPIC in the environment and --start")
+        report = judge_phone(
+            ntfy_messages(os.environ.get("NTFY_URL") or "https://ntfy.sh", topic, args.start)
         )
     elif args.phase == "dashboards":
         password = os.environ.get("GRAFANA_ADMIN_PASSWORD", "")
