@@ -1118,7 +1118,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "One book per outcome token",
+      "description": "One book per subscribed outcome token; a closed market's books are dropped",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1180,6 +1180,15 @@
           "expr": "sum(pmrt_normalizer_books_unsynced)",
           "legendFormat": "waiting for a snapshot",
           "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(pmrt_normalizer_books_evicted_total[1h]))",
+          "legendFormat": "dropped in the last hour",
+          "refId": "C"
         }
       ],
       "title": "Books",

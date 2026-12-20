@@ -11,7 +11,10 @@ books.
 Every ``refresh_s`` the universe is listed again. New markets go to the connection
 with the most room (or a new one), and markets that closed are unsubscribed, all on
 the open sockets. Given the last listing (``cached``), the service connects from it
-without waiting for a new one, and lists again at once (see ``universe_cache``).
+without waiting for a new one, and lists again at once (see ``universe_cache``). Given
+the connections' last token lists too (``cached_plan``), it opens the same connections
+with the same tokens, so a restart moves none of them. After every listing it applies,
+it reports the listing and the plan (``on_planned``), so they can be saved together.
 """
 
 from __future__ import annotations
@@ -74,10 +77,14 @@ class CaptureService:
         on_started: Callable[[], None] | None = None,
         connection_kwargs: dict[str, Any] | None = None,
         cached: measure.Universe | None = None,
+        cached_plan: list[list[str]] | None = None,
+        on_planned: Callable[[measure.Universe, list[list[str]]], None] | None = None,
     ) -> None:
         self.sink = sink
         self.fetch_universe = fetch_universe
         self.cached = cached
+        self.cached_plan = cached_plan
+        self.on_planned = on_planned
         self.max_tokens = max_tokens
         self.refresh_s = refresh_s
         self.stagger_s = stagger_s
@@ -95,6 +102,7 @@ class CaptureService:
         self.refreshes = 0
         self.started_at = 0.0
         self.started_from_cache = False
+        self.resumed_plan = False
 
     async def run(self, stop: asyncio.Event) -> None:
         self.started_at = time.time()
@@ -105,9 +113,11 @@ class CaptureService:
         else:
             universe = await asyncio.to_thread(self.fetch_universe)
         markets = Markets.from_universe(universe)
+        shards = self._resumable(self.cached_plan) if self.started_from_cache else None
+        self.resumed_plan = shards is not None
         poller = asyncio.create_task(self._poll(stop))
         try:
-            for tokens in plan(markets, self.max_tokens):
+            for tokens in shards if shards is not None else plan(markets, self.max_tokens):
                 if stop.is_set():
                     break
                 self._start(tokens, stop)
@@ -115,6 +125,8 @@ class CaptureService:
             self.markets = markets
             self._index()
             self._report_plan()
+            if not self.started_from_cache:
+                self._planned(universe)  # a resumed plan is already saved
             if self.on_started:
                 self.on_started()
             await self._refresh_loop(stop, first_refresh_s)
@@ -160,6 +172,23 @@ class CaptureService:
         self.tasks.append(asyncio.create_task(conn.run(stop), name=conn.name))
         return conn
 
+    def _resumable(self, saved: list[list[str]] | None) -> list[list[str]] | None:
+        """The saved plan, if every connection in it still fits ``max_tokens``."""
+        if not saved:
+            return None
+        if any(len(shard) > self.max_tokens for shard in saved):
+            log.warning("the saved plan has a connection over %d tokens; dealing again", self.max_tokens)
+            return None
+        return saved
+
+    def _planned(self, universe: measure.Universe) -> None:
+        if self.on_planned is None:
+            return
+        try:
+            self.on_planned(universe, [list(c.tokens) for c in self.connections])
+        except Exception:  # saving is a convenience; capture carries on without it
+            log.exception("couldn't hand over the plan")
+
     def _room_for(self, size: int) -> Connection | None:
         """The connection with the most room that still fits ``size`` more tokens."""
         best = min(self.connections, key=lambda c: len(c.tokens), default=None)
@@ -186,7 +215,8 @@ class CaptureService:
             if stop.is_set():
                 return
             try:
-                markets = Markets.from_universe(await asyncio.to_thread(self.fetch_universe))
+                universe = await asyncio.to_thread(self.fetch_universe)
+                markets = Markets.from_universe(universe)
             except Exception:  # a failed listing keeps the current universe
                 log.exception("universe refresh failed; keeping the current one")
                 continue
@@ -194,6 +224,7 @@ class CaptureService:
                 log.warning("universe refresh returned no markets; keeping the current one")
                 continue
             change = await self.apply(markets, stop)
+            self._planned(universe)
             self.refreshes += 1
             log.info("universe refreshed: %s", change)
 

@@ -96,6 +96,9 @@ class Processor:
         self.resolved_markets: dict[str, None] = {}
         self.recent_trades: dict[str, tuple[str, int, int, bytes]] = {}  # content -> first copy (metric)
         self.pending_bba: dict[str, tuple[Any, Any]] = {}  # asset -> best_bid_ask waiting for its change
+        # Tokens whose books were dropped, recent ones only: changes the server sent before
+        # it saw the unsubscribe arrive after it, and are counted apart.
+        self.evicted: dict[str, None] = {}
         self.top_changes: Counter[str] = Counter()
         self.active_by_minute: dict[int, set[str]] = {}  # minutes not yet swept
         self.active_counts: deque[int] = deque(maxlen=MINUTES_KEPT)  # tokens changed, swept minutes
@@ -229,9 +232,38 @@ class Processor:
             for asset, owner in self.asset_conn.items():
                 if owner == conn:
                     self.unsynced.add(asset)
-        elif event == "subscribed" and conn in self.closed_at:
-            closed_ns, reason = self.closed_at.pop(conn)
-            self._emit("gap", derived.session_gap(conn, closed_ns, recv_ns, reason))
+        elif event == "subscribed":
+            if conn in self.closed_at:
+                closed_ns, reason = self.closed_at.pop(conn)
+                self._emit("gap", derived.session_gap(conn, closed_ns, recv_ns, reason))
+            assets = control.get("assets")  # the connection's whole set (older records: counts only)
+            if isinstance(assets, list):
+                now = set(assets)
+                for asset in [a for a, owner in self.asset_conn.items() if owner == conn and a not in now]:
+                    self._evict(asset)
+        elif event == "unsubscribe":
+            for asset in control.get("assets") or ():
+                if self.asset_conn.get(asset) == conn:  # not if another connection feeds it now
+                    self._evict(asset)
+
+    def _evict(self, asset: str) -> None:
+        """Drop the book of a token capture no longer subscribes (its market closed). Its
+        open rows are written first, as finish() would. Kept, the book would never change
+        again, yet stay in memory and in every checkpoint, and be written as a book row
+        every quarter hour for as long as the service runs."""
+        track = self.tracks.pop(asset, None)
+        if track is not None and asset in self.books:
+            self._write_depth(asset, track)
+            if self.clock is not None:
+                self._write_books_until(asset, track, self.clock // derived.QUARTER_MS)
+        self.books.pop(asset, None)
+        self.asset_conn.pop(asset, None)
+        self.unsynced.discard(asset)
+        self.pending_bba.pop(asset, None)
+        self.evicted[asset] = None
+        if len(self.evicted) > RECENT_MARKETS:
+            del self.evicted[next(iter(self.evicted))]
+        self.counts["books_evicted"] += 1
 
     def _event(
         self,
@@ -327,6 +359,7 @@ class Processor:
         if book is None:
             book = self.books[asset] = Book(asset)
             self.tracks[asset] = Track(market)
+            self.evicted.pop(asset, None)  # subscribed again
         else:
             self._roll(asset, ts)
         epoch, seq = _epoch(event.get("epoch")), as_int(event.get("seq"))
@@ -362,7 +395,7 @@ class Processor:
             asset = asset_id if type(asset_id) is str else str(asset_id)
             book = books.get(asset)
             if book is None:
-                self.seq["before_snapshot"] += len(changes)
+                self.seq["after_unsubscribe" if asset in self.evicted else "before_snapshot"] += len(changes)
                 continue
             self._roll(asset, ts)
             bids, asks = book.bids, book.asks

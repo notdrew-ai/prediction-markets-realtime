@@ -1,0 +1,75 @@
+# Oracle's free Arm capacity in Chicago comes and goes. This tries to launch the
+# platform's VM until it exists: a run every 15 minutes, each trying three times about
+# 4 minutes apart, so nobody has to keep the Oracle console signed in. Once the VM is up
+# it only checks and exits; then remove this workflow and delete the Oracle API key
+# behind its secrets.
+name: Oracle VM retry
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *" # every 15 minutes, off the busy top of the hour
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write # to say when the VM is up
+
+concurrency:
+  group: oracle-vm
+  cancel-in-progress: false
+
+jobs:
+  launch:
+    if: github.repository == 'notdrew-ai/prediction-markets-realtime' # never on a fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the OCI CLI
+        run: pipx install oci-cli==3.99.0
+
+      - name: Configure it from the repo's secrets
+        env:
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_TENANCY: ${{ secrets.OCI_TENANCY }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          for name in OCI_USER OCI_FINGERPRINT OCI_TENANCY OCI_REGION OCI_PRIVATE_KEY; do
+            [[ -n "${!name}" ]] || { echo "::error::the $name secret is missing"; exit 1; }
+          done
+          umask 077
+          mkdir -p ~/.oci
+          printf '%s\n' "$OCI_PRIVATE_KEY" > ~/.oci/key.pem
+          {
+            echo "[DEFAULT]"
+            echo "user=$OCI_USER"
+            echo "fingerprint=$OCI_FINGERPRINT"
+            echo "tenancy=$OCI_TENANCY"
+            echo "region=$OCI_REGION"
+            echo "key_file=$HOME/.oci/key.pem"
+          } > ~/.oci/config
+
+      - name: Try to launch the VM
+        id: launch
+        env:
+          OCI_TENANCY: ${{ secrets.OCI_TENANCY }}
+          OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
+        run: bash infra/oci/launch-vm.sh
+
+      - name: Open an issue when it's up
+        if: steps.launch.outputs.state == 'created'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHAPE: ${{ steps.launch.outputs.shape }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "The Oracle VM is up ($SHAPE)" \
+            --body "The Oracle VM retry workflow launched pmrt-vm ($SHAPE) in run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID.
+
+          Next: set it up from Cloud Shell (infra/README.md), then remove this workflow and delete the Oracle API key it used."
