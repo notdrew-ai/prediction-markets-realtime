@@ -17,6 +17,15 @@ Severity: **critical** means data is being lost or soon will be; **warning** mea
 something is degraded and needs a look within hours. A critical alert holds back its own
 warning, and an alert a down service explains is held back while that service is down.
 
+**On your phone:** with `NTFY_TOPIC` set in `.env`, every critical and warning alert, and
+its resolution, also arrives as a notification from the ntfy app; tapping it opens the
+alert's section here. Critical alerts use ntfy's highest priority, warnings high. To
+set it up: install ntfy, subscribe to a topic name nobody could guess (it's the topic's
+only key), put `NTFY_TOPIC=<name>` in `.env`, then
+`docker compose --profile monitoring up -d alertlog`. To test the phone, send a message
+to the topic from https://ntfy.sh/ in a browser. The alert log's own log says at start
+whether it sends to ntfy (never the topic), and logs every message it couldn't send.
+
 ## TargetDown
 
 Prometheus couldn't scrape a service for a minute: it's stopped, restarting in a loop, or
@@ -197,6 +206,9 @@ Pointed at a dead man's switch service, its silence would be the alert.
 Alertmanager can't deliver notifications to a receiver: alerts may be going unseen.
 
 - `docker compose --profile monitoring logs --tail 50 alertmanager alertlog`.
+- Phone notifications stopped but this didn't fire: the alert log still received them, so
+  look for "couldn't send" lines in its log (ntfy down, or its rate limit), and check
+  `NTFY_TOPIC` in `.env`.
 
 ## RulesFailing
 

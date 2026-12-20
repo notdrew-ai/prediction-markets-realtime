@@ -231,6 +231,157 @@ def test_alert_log_serves_alertmanagers_webhook(tmp_path):
     assert len((tmp_path / "alerts.jsonl").read_text().splitlines()) == 1
 
 
+# --- alerts to a phone through ntfy -------------------------------------------------------
+
+RECORD = alertlog.entries(
+    {
+        "receiver": "log",
+        "alerts": [
+            {
+                "status": "firing",
+                "labels": {"alertname": "TargetDown", "job": "clickhouse", "severity": "critical"},
+                "annotations": {
+                    "summary": "clickhouse has not answered Prometheus for a minute",
+                    "runbook_url": "https://example.org/runbook.md#targetdown",
+                },
+            }
+        ],
+    },
+    1.0,
+)[0]
+
+
+def test_ntfy_messages_say_what_fired_and_open_the_runbook():
+    firing = alertlog.ntfy_message(RECORD, "the-topic")
+    assert firing == {
+        "topic": "the-topic",
+        "title": "Critical: TargetDown",
+        "message": "clickhouse has not answered Prometheus for a minute\njob=clickhouse",
+        "priority": 5,
+        "tags": ["rotating_light"],
+        "click": "https://example.org/runbook.md#targetdown",
+    }
+    resolved = alertlog.ntfy_message({**RECORD, "status": "resolved"}, "the-topic")
+    assert resolved["title"] == "Resolved: TargetDown" and resolved["priority"] == 3
+    assert resolved["tags"] == ["white_check_mark"]
+    warning = alertlog.ntfy_message({**RECORD, "severity": "warning", "runbook_url": None}, "t")
+    assert warning["priority"] == 4 and warning["tags"] == ["warning"] and "click" not in warning
+    assert alertlog.ntfy_message({**RECORD, "alertname": "Watchdog", "severity": "none"}, "t") is None
+
+
+class FakeNtfy(BaseHTTPRequestHandler):
+    """Takes ntfy's JSON publish (POST /); answers 503 to the first ``failures`` requests."""
+
+    failures = 0
+    bodies: ClassVar[list[dict]] = []
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+    def do_POST(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        cls = type(self)
+        if self.path != "/" or self.headers["Content-Type"] != "application/json":
+            self.send_error(400)
+            return
+        if cls.failures > 0:
+            cls.failures -= 1
+            self.send_error(503)
+            return
+        cls.bodies.append(body)
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+
+def fake_ntfy(failures: int = 0) -> tuple[ThreadingHTTPServer, type[FakeNtfy]]:
+    handler = type("Fake", (FakeNtfy,), {"failures": failures, "bodies": []})
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, handler
+
+
+def test_ntfy_sends_in_the_background_and_retries():
+    server, handler = fake_ntfy(failures=2)
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+        notifier = alertlog.Ntfy("the-topic", url, first_wait_s=0.01)
+        notifier.notify([RECORD, {**RECORD, "alertname": "Watchdog", "severity": "none"}])
+        notifier.queue.join()
+        assert [b["title"] for b in handler.bodies] == ["Critical: TargetDown"]  # the Watchdog stays out
+        assert handler.bodies[0]["topic"] == "the-topic"
+        assert notifier.counts() == {"sent": 1, "failed": 0, "dropped": 0, "queued": 0}
+
+        handler.failures = 99  # ntfy down: give up after the attempts, count it, carry on
+        down = alertlog.Ntfy("the-topic", url, attempts=3, first_wait_s=0.01)
+        down.notify([RECORD])
+        down.queue.join()
+        assert down.counts()["failed"] == 1 and down.counts()["sent"] == 0
+    finally:
+        server.shutdown()
+    with pytest.raises(ValueError, match="http"):
+        alertlog.Ntfy("t", "file:///etc/passwd")
+
+
+def test_alert_log_sends_each_alert_on_to_ntfy_too(tmp_path):
+    ntfy, handler = fake_ntfy()
+    notifier = alertlog.Ntfy("the-topic", f"http://127.0.0.1:{ntfy.server_address[1]}", first_wait_s=0.01)
+    sink = alertlog.AlertLog(tmp_path / "alerts.jsonl")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), alertlog.handler_for(sink, notifier))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        payload = json.dumps(PAYLOAD).encode()
+        request = urllib.request.Request(f"{base}/alerts", payload, {"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            assert response.status == 200
+        notifier.queue.join()
+        with urllib.request.urlopen(f"{base}/healthz", timeout=5) as response:
+            health = json.load(response)
+    finally:
+        server.shutdown()
+        ntfy.shutdown()
+    assert health == {"ok": True, "received": 1, "ntfy": {"sent": 1, "failed": 0, "dropped": 0, "queued": 0}}
+    assert [b["title"] for b in handler.bodies] == ["Critical: TargetDown"]
+    assert len((tmp_path / "alerts.jsonl").read_text().splitlines()) == 1
+
+
+def test_phone_check_reads_the_topic_back_and_wants_the_outage_both_ways():
+    firing = alertlog.ntfy_message(RECORD, "t")
+    resolved = alertlog.ntfy_message({**RECORD, "status": "resolved"}, "t")
+
+    class Topic(BaseHTTPRequestHandler):
+        def log_message(self, *args: object) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            assert self.path == "/pmrt-chaos-1/json?poll=1&since=1766100000"
+            lines = [{"event": "open"}, {"event": "message", **firing}, {"event": "message", **resolved}]
+            body = "".join(json.dumps(line) + "\n" for line in lines).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Topic)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+        messages = monitoring.ntfy_messages(url, "pmrt-chaos-1", 1766100000.4)
+    finally:
+        server.shutdown()
+    report = monitoring.judge_phone(messages)
+    assert report == {
+        "messages": 2,
+        "titles": {"Critical: TargetDown": 1, "Resolved: TargetDown": 1},
+        "clickhouse_firing_on_phone": True,
+        "clickhouse_resolved_on_phone": True,
+        "ok": True,
+    }
+    assert not monitoring.judge_phone(messages[:1])["ok"]  # never resolved on the phone
+
+
 # --- judging the chaos test -------------------------------------------------------------
 
 

@@ -45,13 +45,13 @@ flowchart LR
 | `pmrt.normalize` | Rebuilds every order book, checks it against `seq` and Polymarket's own best prices, and publishes trades, top-of-book changes, per-minute depth, 15-minute books, gaps, market events and each outcome's name. Saves a checkpoint every 5 minutes, so a restart doesn't replay the buffer |
 | `pmrt.sink` | Loads the derived topics into ClickHouse, committing offsets only after the insert. Rows ClickHouse rejects go to `pm.dlq.v1` |
 | ClickHouse | The tick store. Each table's sorting key is the row's identity, so a replay or redelivery stores a row once |
-| Monitoring | Prometheus, 26 alerts each with a [runbook](docs/runbook.md) section, Alertmanager, and two generated Grafana dashboards: the platform (from Prometheus) and the markets (prices, trades and liquidity per market, from ClickHouse through a read-only user) |
+| Monitoring | Prometheus, 26 alerts each with a [runbook](docs/runbook.md) section, Alertmanager, alerts to a phone through the ntfy app, and two generated Grafana dashboards: the platform (from Prometheus) and the markets (prices, trades and liquidity per market, from ClickHouse through a read-only user) |
 
 ## How it's checked
 
 - **`pmrt.verify_raw`** reads the raw topic back. Every session must be numbered 1..N with nothing missing or repeated, and match capture's own count.
 - **`pmrt.verify_store`** replays the raw topic through the normalizer's own code and compares, per table, the number of distinct rows and a fingerprint of their identities with ClickHouse. It reads no service's counters, so it holds across crashes.
-- **The chaos test** (`scripts/chaos.sh`) runs everything from compose on live data and breaks each part in turn. Then both checks above must pass, and the alerts must behave: the outages must raise their alerts and deliver them, and no alert that means lost data may fire.
+- **The chaos test** (`scripts/chaos.sh`) runs everything from compose on live data and breaks each part in turn. Then both checks above must pass, and the alerts must behave: the outages must raise their alerts and deliver them, all the way to a phone channel (a throwaway ntfy topic, read back after), and no alert that means lost data may fire.
 - **Every pull request** that touches the pipeline runs a 5-minute live smoke test, integration tests against a real Redpanda and ClickHouse, and the alert rules' unit tests. The smoke test also checks that every token stored has a name, and runs every query of the Markets dashboard through Grafana, which must return rows.
 
 ## Run it
