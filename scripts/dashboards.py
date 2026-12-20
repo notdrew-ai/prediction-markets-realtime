@@ -20,6 +20,8 @@ from typing import Any
 
 OUT = Path(__file__).resolve().parent.parent / "docker/monitoring/grafana/dashboards"
 DATASOURCE = {"type": "prometheus", "uid": "prometheus"}
+CLICKHOUSE = {"type": "grafana-clickhouse-datasource", "uid": "clickhouse"}
+CLICKHOUSE_PLUGIN = "4.22.1"  # the version compose.yaml installs (GF_PLUGINS_PREINSTALL_SYNC)
 
 
 @dataclass
@@ -29,16 +31,30 @@ class Q:
 
 
 @dataclass
+class SQL:
+    """A ClickHouse query: a time series (time, [label,] value) or, with table, rows as they are."""
+
+    sql: str
+    table: bool = False
+
+
+@dataclass
 class Panel:
     title: str
-    queries: list[Q]
+    queries: list[Q] | list[SQL]
     description: str = ""
     unit: str = "short"
-    kind: str = "timeseries"  # or "stat"
+    kind: str = "timeseries"  # or "stat" or "table"
     width: int = 8
     height: int = 8
     min: float | None = 0
     thresholds: list[tuple[float | None, str]] = field(default_factory=lambda: [(None, "green")])
+    max: float | None = None
+    decimals: int | None = None
+    bars: bool = False  # a time series drawn as bars, stacked when there are several
+    display_name: str = ""  # e.g. ${__field.labels.outcome}: a series per value of that column
+    min_interval: str = ""  # the smallest time bucket the panel asks for
+    columns: dict[str, dict[str, Any]] = field(default_factory=dict)  # per column: {property: value}
 
 
 @dataclass
@@ -330,11 +346,355 @@ OVERVIEW = [
 ]
 
 
-def panel_json(p: Panel, pid: int, x: int, y: int) -> dict[str, Any]:
-    targets = [
-        {"refId": chr(65 + i), "expr": q.expr, "legendFormat": q.legend or "__auto", "datasource": DATASOURCE}
-        for i, q in enumerate(p.queries)
-    ]
+def query_variable(name: str, label: str, description: str, sql: str) -> dict[str, Any]:
+    """A drop-down filled by a ClickHouse query: the first column is the value, the second the label."""
+    sql = sql.strip()
+    return {
+        "type": "query",
+        "name": name,
+        "label": label,
+        "description": description,
+        "datasource": CLICKHOUSE,
+        "query": {
+            "refId": name,
+            "editorType": "sql",
+            "rawSql": sql,
+            "format": 1,
+            "pluginVersion": CLICKHOUSE_PLUGIN,
+        },
+        "definition": sql,
+        "refresh": 2,  # on time range change
+        "sort": 0,  # in the query's order
+        "multi": False,
+        "includeAll": False,
+        "current": {},
+        "options": [],
+        "hide": 0,
+        "regex": "",
+        "skipUrlSync": False,
+    }
+
+
+# --- Markets: ClickHouse through Grafana's ClickHouse plugin -----------------------------
+# Prices are stored in millionths of a dollar (1_000_000 = $1, a sure thing) and times in
+# epoch milliseconds. The plugin replaces $__fromTime_ms and $__toTime_ms with the time
+# range, which these compare to the raw ms column so ClickHouse can still use the sort key,
+# and $__interval_s with the panel's bucket. ${market:singlequote} is the market picked in
+# the drop-down. Trades are read FINAL so a row the sink wrote twice counts once.
+IN_RANGE = "ts BETWEEN toUnixTimestamp64Milli($__fromTime_ms) AND toUnixTimestamp64Milli($__toTime_ms)"
+MINUTE_IN_RANGE = IN_RANGE.replace("ts BETWEEN", "minute BETWEEN")
+BUCKET = "toStartOfInterval(fromUnixTimestamp64Milli(ts), INTERVAL $__interval_s second)"
+MARKET = "${market:singlequote}"
+ITS_TOKENS = f"asset_id IN (SELECT asset_id FROM pm.outcomes WHERE market = {MARKET})"
+ITS_OUTCOMES = f"""(
+    SELECT asset_id, ifNull(outcome, concat('Outcome ', toString(outcome_index + 1))) AS outcome
+    FROM pm.outcomes FINAL
+    WHERE market = {MARKET}
+) AS o"""
+BY_OUTCOME = "${__field.labels.outcome}"  # one series per outcome, named after it
+SHOW_MARKET = "/d/pmrt-markets/markets?${__url_time_range}&var-market=${__data.fields.Id}"
+
+MARKET_VARIABLE = query_variable(
+    "market",
+    "Market",
+    "The 50 markets with the most USDC traded in the time range",
+    f"""
+SELECT market, ifNull(question, market) AS label
+FROM (
+    SELECT market, sum(price * size) AS traded
+    FROM pm.trades
+    WHERE {IN_RANGE}
+    GROUP BY market
+    ORDER BY traded DESC
+    LIMIT 50
+) AS t
+LEFT JOIN (
+    SELECT market, any(question) AS question FROM pm.outcomes FINAL GROUP BY market
+) AS q USING (market)
+ORDER BY traded DESC
+""",
+)
+
+MARKETS = [
+    Row(
+        "All markets",
+        [
+            Panel(
+                "Markets named",
+                [
+                    SQL(
+                        "SELECT uniqExact(market) AS markets FROM pm.outcomes FINAL WHERE market != ''",
+                        table=True,
+                    )
+                ],
+                "Markets capture has listed and named so far, whatever the time range",
+                kind="stat",
+                width=6,
+                height=4,
+            ),
+            Panel(
+                "Markets traded",
+                [
+                    SQL(
+                        f"SELECT uniqExact(market) AS markets FROM pm.trades FINAL WHERE {IN_RANGE}",
+                        table=True,
+                    )
+                ],
+                "Markets with at least one trade in the time range",
+                kind="stat",
+                width=6,
+                height=4,
+            ),
+            Panel(
+                "Trades",
+                [SQL(f"SELECT count() AS trades FROM pm.trades FINAL WHERE {IN_RANGE}", table=True)],
+                "Trades in the time range, each counted once",
+                kind="stat",
+                width=6,
+                height=4,
+            ),
+            Panel(
+                "USDC traded",
+                [
+                    SQL(
+                        f"SELECT sum(price * size) / 1e6 AS usdc FROM pm.trades FINAL WHERE {IN_RANGE}",
+                        table=True,
+                    )
+                ],
+                "Price times shares, over every trade in the time range",
+                "currencyUSD",
+                kind="stat",
+                width=6,
+                height=4,
+            ),
+            Panel(
+                "Most traded markets",
+                [
+                    SQL(
+                        f"""
+SELECT
+    t.market AS Id,
+    ifNull(any(o.question), t.market) AS Market,
+    count() AS Trades,
+    sum(t.price * t.size) / 1e6 AS USDC,
+    argMax(o.outcome, t.ts) AS `Last trade`,
+    argMax(t.price, t.ts) / 1e6 AS Price
+FROM (SELECT market, asset_id, ts, price, size FROM pm.trades FINAL WHERE {IN_RANGE}) AS t
+LEFT JOIN (SELECT asset_id, outcome, question FROM pm.outcomes FINAL) AS o ON o.asset_id = t.asset_id
+GROUP BY t.market
+ORDER BY USDC DESC
+LIMIT 20
+""",
+                        table=True,
+                    )
+                ],
+                "The 20 markets with the most USDC traded in the time range. Click one to show it below.",
+                kind="table",
+                width=14,
+                height=10,
+                columns={
+                    "Id": {"custom.hidden": True},
+                    "Market": {"links": [{"title": "Show this market below", "url": SHOW_MARKET}]},
+                    "USDC": {"unit": "currencyUSD", "decimals": 0},
+                    "Price": {"unit": "percentunit", "decimals": 1},
+                },
+            ),
+            Panel(
+                "USDC traded",
+                [
+                    SQL(
+                        f"""
+SELECT {BUCKET} AS time, sum(price * size) / 1e6 AS USDC
+FROM pm.trades FINAL
+WHERE {IN_RANGE}
+GROUP BY time
+ORDER BY time
+"""
+                    )
+                ],
+                "Across every market, per time bucket",
+                "currencyUSD",
+                width=10,
+                height=10,
+                bars=True,
+                min_interval="1m",
+            ),
+        ],
+    ),
+    Row(
+        "${market:text}",
+        [
+            Panel(
+                "About this market",
+                [
+                    SQL(
+                        f"""
+SELECT
+    any(question) AS Question,
+    any(event) AS Event,
+    arrayStringConcat(
+        arrayMap(x -> x.2, arraySort(groupArray((outcome_index, ifNull(outcome, '?'))))), ' / '
+    ) AS Outcomes,
+    fromUnixTimestamp64Milli(any(end_ts)) AS Ends
+FROM pm.outcomes FINAL
+WHERE market = {MARKET}
+""",
+                        table=True,
+                    )
+                ],
+                "From Polymarket's listing, as capture last recorded it",
+                kind="table",
+                width=24,
+                height=4,
+            ),
+            Panel(
+                "Price by outcome",
+                [
+                    SQL(
+                        f"""
+SELECT {BUCKET} AS time, o.outcome AS outcome, argMax((t.bid + t.ask) / 2e6, t.ts) AS mid
+FROM (
+    SELECT asset_id, ts, bid, ask
+    FROM pm.tob
+    WHERE {ITS_TOKENS} AND {IN_RANGE} AND bid IS NOT NULL AND ask IS NOT NULL
+) AS t
+INNER JOIN {ITS_OUTCOMES} ON o.asset_id = t.asset_id
+GROUP BY time, outcome
+ORDER BY time
+"""
+                    )
+                ],
+                "The midpoint of the best bid and ask: the market's implied probability",
+                "percentunit",
+                width=16,
+                height=9,
+                max=1,
+                display_name=BY_OUTCOME,
+                min_interval="15s",
+            ),
+            Panel(
+                "USDC traded by outcome",
+                [
+                    SQL(
+                        f"""
+SELECT {BUCKET} AS time, o.outcome AS outcome, sum(t.price * t.size) / 1e6 AS usdc
+FROM (SELECT asset_id, ts, price, size FROM pm.trades FINAL WHERE {ITS_TOKENS} AND {IN_RANGE}) AS t
+INNER JOIN {ITS_OUTCOMES} ON o.asset_id = t.asset_id
+GROUP BY time, outcome
+ORDER BY time
+"""
+                    )
+                ],
+                "Price times shares, per time bucket",
+                "currencyUSD",
+                width=8,
+                height=9,
+                bars=True,
+                display_name=BY_OUTCOME,
+                min_interval="1m",
+            ),
+            Panel(
+                "Spread",
+                [
+                    SQL(
+                        f"""
+SELECT fromUnixTimestamp64Milli(d.minute) AS time, o.outcome AS outcome, d.spread / 1e4 AS spread
+FROM (
+    SELECT asset_id, minute, spread
+    FROM pm.depth_1m FINAL
+    WHERE {ITS_TOKENS} AND {MINUTE_IN_RANGE} AND spread IS NOT NULL
+) AS d
+INNER JOIN {ITS_OUTCOMES} ON o.asset_id = d.asset_id
+ORDER BY time
+"""
+                    )
+                ],
+                "Best ask minus best bid, in cents, at the end of each minute",
+                "suffix:¢",
+                width=12,
+                height=8,
+                decimals=1,
+                display_name=BY_OUTCOME,
+            ),
+            Panel(
+                "Liquidity within 5¢ of the mid",
+                [
+                    SQL(
+                        f"""
+SELECT fromUnixTimestamp64Milli(d.minute) AS time, o.outcome AS outcome,
+    d.bid_notional_5c + d.ask_notional_5c AS usdc
+FROM (
+    SELECT asset_id, minute, bid_notional_5c, ask_notional_5c
+    FROM pm.depth_1m FINAL
+    WHERE {ITS_TOKENS} AND {MINUTE_IN_RANGE}
+) AS d
+INNER JOIN {ITS_OUTCOMES} ON o.asset_id = d.asset_id
+ORDER BY time
+"""
+                    )
+                ],
+                "USDC resting in the book within 5¢ of the midpoint, either side, at the end of each minute",
+                "currencyUSD",
+                width=12,
+                height=8,
+                display_name=BY_OUTCOME,
+            ),
+            Panel(
+                "Latest trades",
+                [
+                    SQL(
+                        f"""
+SELECT
+    fromUnixTimestamp64Milli(t.ts) AS Time,
+    o.outcome AS Outcome,
+    t.side AS Side,
+    t.price / 1e6 AS Price,
+    t.size AS Shares,
+    t.price * t.size / 1e6 AS USDC
+FROM (
+    SELECT asset_id, ts, side, price, size
+    FROM pm.trades FINAL
+    WHERE {ITS_TOKENS} AND {IN_RANGE}
+    ORDER BY ts DESC
+    LIMIT 50
+) AS t
+INNER JOIN {ITS_OUTCOMES} ON o.asset_id = t.asset_id
+ORDER BY Time DESC
+""",
+                        table=True,
+                    )
+                ],
+                "The 50 most recent trades in the time range; Side is the taker's",
+                kind="table",
+                width=24,
+                height=9,
+                columns={
+                    "Price": {"unit": "percentunit", "decimals": 1},
+                    "Shares": {"decimals": 2},
+                    "USDC": {"unit": "currencyUSD", "decimals": 2},
+                },
+            ),
+        ],
+    ),
+]
+
+
+def target(q: Q | SQL, ref: str, datasource: dict[str, str]) -> dict[str, Any]:
+    if isinstance(q, Q):
+        return {"refId": ref, "expr": q.expr, "legendFormat": q.legend or "__auto", "datasource": datasource}
+    return {
+        "refId": ref,
+        "datasource": datasource,
+        "editorType": "sql",
+        "rawSql": q.sql.strip(),
+        "format": 1 if q.table else 0,  # the plugin's table and time series formats
+        "queryType": "table" if q.table else "timeseries",
+        "pluginVersion": CLICKHOUSE_PLUGIN,
+    }
+
+
+def panel_json(p: Panel, pid: int, x: int, y: int, datasource: dict[str, str] = DATASOURCE) -> dict[str, Any]:
+    targets = [target(q, chr(65 + i), datasource) for i, q in enumerate(p.queries)]
     defaults: dict[str, Any] = {
         "unit": p.unit,
         "thresholds": {
@@ -344,9 +704,18 @@ def panel_json(p: Panel, pid: int, x: int, y: int) -> dict[str, Any]:
     }
     if p.min is not None:
         defaults["min"] = p.min
-    if p.kind == "stat":
+    if p.max is not None:
+        defaults["max"] = p.max
+    if p.decimals is not None:
+        defaults["decimals"] = p.decimals
+    if p.display_name:
+        defaults["displayName"] = p.display_name
+    if p.kind == "table":
+        defaults["custom"] = {"align": "auto", "cellOptions": {"type": "auto"}, "inspect": False}
+        options: dict[str, Any] = {"showHeader": True, "cellHeight": "sm"}
+    elif p.kind == "stat":
         defaults["color"] = {"mode": "thresholds"}
-        options: dict[str, Any] = {
+        options = {
             "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
             "colorMode": "value",
             "graphMode": "area",
@@ -355,25 +724,48 @@ def panel_json(p: Panel, pid: int, x: int, y: int) -> dict[str, Any]:
         }
     else:
         defaults["custom"] = {"lineWidth": 1, "fillOpacity": 10, "showPoints": "never", "spanNulls": False}
+        if p.bars:
+            defaults["custom"].update(
+                drawStyle="bars", fillOpacity=80, stacking={"mode": "normal", "group": "A"}
+            )
         defaults["color"] = {"mode": "palette-classic"}
         options = {
             "legend": {"displayMode": "list", "placement": "bottom", "showLegend": True},
             "tooltip": {"mode": "multi", "sort": "desc"},
         }
-    return {
+    overrides = [
+        {
+            "matcher": {"id": "byName", "options": name},
+            "properties": [{"id": prop, "value": value} for prop, value in props.items()],
+        }
+        for name, props in p.columns.items()
+    ]
+    panel = {
         "id": pid,
         "type": p.kind,
         "title": p.title,
         "description": p.description,
-        "datasource": DATASOURCE,
+        "datasource": datasource,
         "gridPos": {"x": x, "y": y, "w": p.width, "h": p.height},
         "targets": targets,
-        "fieldConfig": {"defaults": defaults, "overrides": []},
+        "fieldConfig": {"defaults": defaults, "overrides": overrides},
         "options": options,
     }
+    if p.min_interval:
+        panel["interval"] = p.min_interval
+    return panel
 
 
-def dashboard(uid: str, title: str, description: str, rows: list[Row]) -> dict[str, Any]:
+def dashboard(
+    uid: str,
+    title: str,
+    description: str,
+    rows: list[Row],
+    *,
+    datasource: dict[str, str] = DATASOURCE,
+    variables: list[dict[str, Any]] | None = None,
+    refresh: str = "30s",
+) -> dict[str, Any]:
     panels: list[dict[str, Any]] = []
     pid, y = 1, 0
     for row in rows:
@@ -393,7 +785,7 @@ def dashboard(uid: str, title: str, description: str, rows: list[Row]) -> dict[s
             if x + p.width > 24:
                 x, y = 0, y + line
                 line = 0
-            panels.append(panel_json(p, pid, x, y))
+            panels.append(panel_json(p, pid, x, y, datasource))
             pid, x, line = pid + 1, x + p.width, max(line, p.height)
         y += line
     return {
@@ -404,15 +796,27 @@ def dashboard(uid: str, title: str, description: str, rows: list[Row]) -> dict[s
         "timezone": "utc",
         "editable": False,
         "graphTooltip": 1,
-        "refresh": "30s",
+        "refresh": refresh,
         "schemaVersion": 41,
         "version": 1,
         "time": {"from": "now-6h", "to": "now"},
-        "templating": {"list": []},
+        "templating": {"list": variables or []},
         "annotations": {"list": []},
-        "links": [],
+        "links": [LINKS],
         "panels": panels,
     }
+
+
+# Each dashboard links to the others (every dashboard here is tagged pmrt)
+LINKS = {
+    "type": "dashboards",
+    "title": "Dashboards",
+    "tags": ["pmrt"],
+    "asDropdown": False,
+    "includeVars": False,
+    "keepTime": True,
+    "targetBlank": False,
+}
 
 
 DASHBOARDS = {
@@ -423,6 +827,15 @@ DASHBOARDS = {
         " (generated by scripts/dashboards.py)",
         OVERVIEW,
     ),
+    "pmrt-markets.json": dashboard(
+        "pmrt-markets",
+        "Markets",
+        "Prices, trades and liquidity per market, from ClickHouse (generated by scripts/dashboards.py)",
+        MARKETS,
+        datasource=CLICKHOUSE,
+        variables=[MARKET_VARIABLE],
+        refresh="1m",
+    ),
 }
 
 
@@ -432,7 +845,13 @@ def render(board: dict[str, Any]) -> str:
 
 def expressions() -> list[str]:
     """Every PromQL expression in the dashboards (the metrics contract test reads these)."""
-    return [t["expr"] for board in DASHBOARDS.values() for p in board["panels"] for t in p.get("targets", [])]
+    return [
+        t["expr"]
+        for board in DASHBOARDS.values()
+        for p in board["panels"]
+        for t in p.get("targets", [])
+        if "expr" in t
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:

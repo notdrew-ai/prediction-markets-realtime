@@ -1,4 +1,4 @@
-# Grafana's one data source: the platform's Prometheus (provisioned, not editable in the UI).
+# The platform's Prometheus, Grafana's default data source (provisioned, not editable in the UI).
 apiVersion: 1
 datasources:
   - name: Prometheus

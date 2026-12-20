@@ -1,0 +1,20 @@
+# ClickHouse for the Markets dashboard, through Grafana's own ClickHouse plugin
+# (provisioned, not editable in the UI). It signs in as "grafana", a read-only user that
+# can only SELECT from the pm database (docker/clickhouse/grafana-user.xml).
+apiVersion: 1
+datasources:
+  - name: ClickHouse
+    uid: clickhouse
+    type: grafana-clickhouse-datasource
+    editable: false
+    jsonData:
+      host: clickhouse
+      port: 9000
+      protocol: native
+      secure: false
+      username: grafana
+      defaultDatabase: pm
+      dialTimeout: 10
+      queryTimeout: 30 # seconds; the read-only user may set this one setting, up to 60
+    secureJsonData:
+      password: $CLICKHOUSE_GRAFANA_PASSWORD
