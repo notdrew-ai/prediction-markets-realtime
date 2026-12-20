@@ -6,9 +6,10 @@ chaos test. It's the streaming companion to the [Prediction Markets Pipeline](ht
 which loads the same markets once a day.
 
 **Status:** the platform is built and tested on live data on GitHub-hosted runners: capture
-(M1), books and the tick store (M2), failure tests, checkpoints and monitoring (M3, in
-review). It isn't running 24/7 yet: the free Oracle Cloud Arm VM it's meant for has had
-no capacity since 2026-12-18.
+(M1), books and the tick store (M2), failure tests, checkpoints and monitoring (M3), and
+market names, dashboards and phone alerts (M4). It isn't running 24/7 yet: the free
+Oracle Cloud Arm VM it's meant for has had no capacity since 2026-12-18, and a workflow
+keeps asking for one.
 
 ## What's measured
 
@@ -23,6 +24,16 @@ Every number comes from a run you can open; runners are 2 vCPUs shared by every 
 | Books rebuilt correctly | The rebuilt best bid and ask equal the ones Polymarket sends with each change on 5,819,852 of 5,819,852 messages | [50394243182](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50394243182) |
 | Latency | Polymarket's event time to stored: p50 0.70 s, p99 1.37 s at 15,600 records a second (that includes Polymarket's own lag, which varies: on some later runs its p99 alone was 10–30 s) | [50430117746](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50430117746) |
 | Storage | ~3.9 GB a day of derived data (top of book at 6.2 bytes a row); the retention plan fits a 200 GB disk | [50423646617](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50423646617) |
+
+## The dashboards
+
+![The Markets dashboard: totals across markets, the most traded markets, and one market's price by outcome, volume, spread, liquidity and latest trades](docs/images/markets.png)
+
+The **Markets** dashboard 25 minutes into a live run on a GitHub runner ([run 50582392167](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50582392167)): 15.8K markets named, 15.1K trades worth $548K. Clicking a market in the table shows it below. Here that's a Texas Tech vs. Miami (FL) game that went from about even to 99% Miami in those 25 minutes. Grafana reads ClickHouse as a read-only user.
+
+![The Platform overview dashboard: frames in, connections, normalizer lag, rows stored, alerts and disk, then capture and normalizer details](docs/images/overview.png)
+
+The top of the **Platform overview**, from the next run ([run 50584812900](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50584812900)): about 6.9K messages a second in on 64 connections, the normalizer 61 ms behind capture, 2.9K rows a second stored, no alerts firing. Both pictures come from the `screenshots` workflow, which runs the whole stack on live data and photographs the dashboards.
 
 ## How it fits together
 
