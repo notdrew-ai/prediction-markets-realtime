@@ -62,6 +62,33 @@ def test_market_category_uses_parent_event_slug():
     assert market_category({}) == "unknown"
 
 
+def test_market_info_names_each_token_and_leaves_volume_out():
+    market = {
+        "conditionId": "0xabc",
+        "question": "Will the Lakers win?",
+        "slug": "nba-lal-bos-lal",
+        "outcomes": '["Lakers", "Celtics"]',
+        "events": [{"title": "Lakers vs. Celtics", "slug": "nba-lal-bos-2026-12-17"}],
+        "groupItemTitle": "",
+        "endDate": "2026-12-18T03:00:00Z",
+        "volumeNum": 12_345,
+    }
+    assert measure.market_info(market, ["t1", "t2"]) == {
+        "condition_id": "0xabc",
+        "question": "Will the Lakers win?",
+        "slug": "nba-lal-bos-lal",
+        "event": "Lakers vs. Celtics",
+        "group": None,
+        "category": "nba",
+        "tokens": ["t1", "t2"],
+        "outcomes": ["Lakers", "Celtics"],
+        "end": "2026-12-18T03:00:00Z",
+    }
+    # Names that don't line up with the tokens aren't guessed
+    assert measure.market_info({**market, "outcomes": '["Yes"]'}, ["t1", "t2"])["outcomes"] == [None, None]
+    assert measure.market_info({**market, "outcomes": "not json"}, ["t1", "t2"])["outcomes"] == [None, None]
+
+
 def test_fetch_universe_follows_cursor_and_orders_by_volume():
     pages = {
         None: {
@@ -82,6 +109,8 @@ def test_fetch_universe_follows_cursor_and_orders_by_volume():
 
     universe = fetch_universe(1000, get_json=fake_get, sleep=lambda s: None)
     assert universe.tokens == ["b1", "b2", "d1", "a1", "a2"]
+    assert list(universe.market_info) == ["2", "4", "1"]  # every market used, busiest first
+    assert universe.market_info["4"]["tokens"] == ["d1"]
     assert universe.markets_listed == 4
     assert universe.markets_used == 3
     assert universe.markets_without_book == 1

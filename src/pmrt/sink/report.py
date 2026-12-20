@@ -8,7 +8,9 @@ must agree, and fails (exit code 1) if they don't:
 - the sink loaded every one of those messages (rows stored + rows dead-lettered);
 - no row is stored twice once ReplacingMergeTree's merge is applied (``FINAL``): rows
   after ``FINAL`` equal distinct row identities;
-- nothing went to the dead-letter topic.
+- nothing went to the dead-letter topic;
+- every token with books or trades stored has a row in ``pm.outcomes``, so dashboards
+  can show its market's question and its outcome's name.
 
 It also reports what was stored: rows, distinct rows, duplicates absorbed, how long an
 event took from Polymarket's own timestamp to being stored in ClickHouse, and (with
@@ -45,7 +47,10 @@ IDENTITY = {
     "pm.books_15m": "(asset_id, at)",
     "pm.gaps": "id",
     "pm.lifecycle": "id",
+    "pm.outcomes": "asset_id",
 }
+# Reference data: one row per token, not a stream, so it has no rate per day.
+NOT_PER_DAY = {"pm.outcomes"}
 
 
 def topic_messages(brokers: str, topics: Sequence[str]) -> dict[str, int]:
@@ -129,10 +134,31 @@ def latency(clickhouse: ClickHouseHttp) -> dict[str, Any]:
     return out
 
 
+def names(clickhouse: ClickHouseHttp) -> dict[str, Any]:
+    """How many tokens with books or trades stored have no row in ``pm.outcomes``, and how
+    many rows there lack a name (Polymarket's listing didn't line its outcomes up)."""
+    seen = _one(
+        clickhouse,
+        "SELECT count() AS tokens, countIf(asset_id NOT IN (SELECT asset_id FROM pm.outcomes)) AS unnamed "
+        "FROM (SELECT DISTINCT asset_id FROM pm.tob UNION DISTINCT SELECT DISTINCT asset_id FROM pm.trades)",
+    )
+    rows = _one(
+        clickhouse,
+        "SELECT count() AS tokens, uniqExact(market) AS markets, "
+        "countIf(outcome IS NULL) AS outcome_missing, countIf(question IS NULL) AS question_missing "
+        "FROM pm.outcomes FINAL",
+    )
+    return {
+        "tokens_with_data": seen.get("tokens", 0),
+        "tokens_without_a_name_row": seen.get("unnamed", 0),
+        "named": rows,
+    }
+
+
 def per_day(table: str, stats: dict[str, Any], span_s: float) -> dict[str, Any] | None:
     """Rows and bytes per day from a short run: by event rate, per minute or per boundary."""
     storage = stats.get("storage")
-    if not storage or not storage.get("rows") or span_s <= 0:
+    if not storage or not storage.get("rows") or span_s <= 0 or table in NOT_PER_DAY:
         return None
     bytes_per_row = storage["bytes_on_disk"] / storage["rows"]
     if table == "pm.depth_1m":
@@ -153,9 +179,11 @@ def evaluate(
     tables: dict[str, dict[str, Any]],
     normalizer: dict[str, Any] | None,
     sink: dict[str, Any] | None,
+    named: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The checks; the two that need a service's own counts are skipped (``None``) without
-    them, as after a test that restarts the services."""
+    them, as after a test that restarts the services, and so is the names check without
+    its counts."""
     derived_topics = sum(count for topic, count in topics.items() if topic != DLQ_TOPIC)
     sink = sink or {}
     sink_rows = sum(sink.get("rows", {}).values())
@@ -168,6 +196,7 @@ def evaluate(
             t.get("rows_final") == t.get("distinct_rows") for t in tables.values() if "distinct_rows" in t
         ),
         "nothing_dead_lettered": topics.get(DLQ_TOPIC, 0) == 0,
+        "every_token_named": named["tokens_without_a_name_row"] == 0 if named else None,
     }
     return {
         "ok": all(v for v in checks.values() if v is not None),
@@ -201,7 +230,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     sink = json.loads(args.sink_summary.read_text()) if args.sink_summary else None
     topics = topic_messages(args.brokers, [*TOPICS.values(), DLQ_TOPIC])
     tables = table_stats(clickhouse)
-    checked = evaluate(topics, tables, normalizer, sink)  # before any merge changes the counts
+    named = names(clickhouse)
+    checked = evaluate(topics, tables, normalizer, sink, named)  # before any merge changes the counts
     event_to_stored = latency(clickhouse)
     for table, sizes in storage(clickhouse, args.optimize).items():
         tables.setdefault(table, {})["storage"] = sizes
@@ -214,6 +244,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "event_span_seconds": span_s,
         "per_day_estimate": {table: per_day(table, stats, span_s) for table, stats in tables.items()},
         "event_to_stored_ms_after_warm_up": event_to_stored,
+        "names": named,
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")

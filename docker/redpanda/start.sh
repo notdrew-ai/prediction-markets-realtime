@@ -47,7 +47,7 @@ fi
 # day covers a long sink outage (~10 GB at the measured rate). The dead-letter topic is
 # kept a week.
 existing=$(rpk topic list "${auth[@]}" 2>/dev/null | awk 'NR>1 {print $1}')
-for topic in pm.trades.v1 pm.tob.v1 pm.depth_1m.v1 pm.books_15m.v1 pm.gaps.v1 pm.lifecycle.v1; do
+for topic in pm.trades.v1 pm.tob.v1 pm.depth_1m.v1 pm.books_15m.v1 pm.gaps.v1 pm.lifecycle.v1 pm.outcomes.v1; do
   grep -qx "$topic" <<<"$existing" || rpk topic create "$topic" "${auth[@]}" -p 4 -r 1 \
     -c retention.ms="${DERIVED_RETENTION_MS:-86400000}" -c max.message.bytes=4194304 \
     -c compression.type=producer >/dev/null

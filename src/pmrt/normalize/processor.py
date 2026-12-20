@@ -245,6 +245,21 @@ class Processor:
             for asset in control.get("assets") or ():
                 if self.asset_conn.get(asset) == conn:  # not if another connection feeds it now
                     self._evict(asset)
+        elif event == "markets":
+            self._markets(control.get("markets"), recv_ns // 1_000_000)
+
+    def _markets(self, markets: Any, listed_ms: int) -> None:
+        """Capture's listing (see ``pmrt.capture.listing``): one row per outcome token,
+        with what its market is called."""
+        for market in markets if isinstance(markets, list) else ():
+            tokens = market.get("tokens") if isinstance(market, dict) else None
+            if not isinstance(tokens, list):
+                self.counts["bad_market_records"] += 1
+                continue
+            names = market.get("outcomes")
+            names = names if isinstance(names, list) and len(names) == len(tokens) else [None] * len(tokens)
+            for index, (asset, name) in enumerate(zip(tokens, names, strict=True)):
+                self._emit("outcome", derived.outcome(str(asset), index, name, market, listed_ms))
 
     def _evict(self, asset: str) -> None:
         """Drop the book of a token capture no longer subscribes (its market closed). Its
