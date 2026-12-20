@@ -307,6 +307,9 @@ class FakeGrafana(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self) -> None:
+        if self.path == "/api/health":
+            self.answer(200, {"database": "ok"})
+            return
         ok = self.path == "/api/datasources/uid/clickhouse/health" and self.headers["Authorization"] == AUTH
         self.answer(200 if ok else 404, {"status": "OK" if ok else "ERROR"})
 
@@ -365,3 +368,30 @@ def test_dashboards_check_fails_on_an_error_or_with_require_rows_on_an_empty_pan
         "Markets: #12 Spread (no rows)",
         "Markets: #13 Liquidity within 5¢ of the mid (no rows)",
     ]
+
+
+def test_dashboards_check_waits_for_grafana_to_start():
+    class Starting(FakeGrafana):
+        health_calls = 0
+
+        def do_GET(self) -> None:
+            if self.path == "/api/health":
+                type(self).health_calls += 1
+                if type(self).health_calls == 1:  # still starting: the connection is cut
+                    self.connection.shutdown(2)
+                    return
+                if type(self).health_calls == 2:
+                    self.answer(503, {"database": "starting"})
+                    return
+            super().do_GET()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Starting)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        monitoring.wait_for_grafana(base, AUTH, timeout_s=10, every_s=0.01)
+        assert Starting.health_calls == 3
+        with pytest.raises(RuntimeError, match="health check"):
+            monitoring.wait_for_grafana("http://127.0.0.1:9", AUTH, timeout_s=0.05, every_s=0.01)
+    finally:
+        server.shutdown()

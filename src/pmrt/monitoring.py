@@ -319,7 +319,23 @@ def run_query(
     return rows, first, ms
 
 
+def wait_for_grafana(base: str, auth: str, *, timeout_s: float = 180, every_s: float = 2) -> None:
+    """Until Grafana answers its health check with its database ready. Docker reports the
+    container started before Grafana listens, and a request then is reset."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            if grafana(base, "/api/health", auth).get("database") == "ok":
+                return
+        except (OSError, RuntimeError):  # refused, reset, or an HTTP error while it starts
+            pass
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"Grafana at {base} didn't answer its health check in {timeout_s:.0f} s")
+        time.sleep(every_s)
+
+
 def check_dashboards(base: str, auth: str, directory: Path, *, require_rows: bool) -> dict[str, Any]:
+    wait_for_grafana(base, auth)
     health = grafana(base, "/api/datasources/uid/clickhouse/health", auth)
     report: dict[str, Any] = {"datasource_health": health.get("status"), "dashboards": {}}
     failed: list[str] = [] if health.get("status") == "OK" else ["datasource health"]
