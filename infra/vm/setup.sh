@@ -112,17 +112,21 @@ EOF
 
   step "5. Passwords in $DIR/.env"
   if [[ ! -f $DIR/.env ]]; then
-    # Handed to awk through its environment, not its arguments, so `ps` never shows them
+    # Every PASSWORD=change-me line in .env.example gets its own random value. printf is a
+    # shell builtin, so no password ever shows up in `ps`.
     (
       umask 077
-      KAFKA=$(openssl rand -hex 24) CLICKHOUSE=$(openssl rand -hex 24) GRAFANA=$(openssl rand -hex 24) \
-        awk -F= -v OFS== '
-          $1 == "KAFKA_SASL_PASSWORD"    { $2 = ENVIRON["KAFKA"] }
-          $1 == "CLICKHOUSE_PASSWORD"    { $2 = ENVIRON["CLICKHOUSE"] }
-          $1 == "GRAFANA_ADMIN_PASSWORD" { $2 = ENVIRON["GRAFANA"] }
-          { print }' "$DIR/.env.example" >"$DIR/.env"
+      while IFS= read -r line; do
+        if [[ $line =~ ^([A-Z0-9_]+_PASSWORD)=change-me$ ]]; then
+          printf '%s=%s\n' "${BASH_REMATCH[1]}" "$(openssl rand -hex 24)"
+        else
+          printf '%s\n' "$line"
+        fi
+      done <"$DIR/.env.example" >"$DIR/.env"
     )
-    if [[ $(grep -cE '^(KAFKA_SASL|CLICKHOUSE|GRAFANA_ADMIN)_PASSWORD=[0-9a-f]{48}$' "$DIR/.env") -ne 3 ]]; then
+    wanted=$(grep -cE '^[A-Z0-9_]+_PASSWORD=change-me$' "$DIR/.env.example")
+    made=$(grep -cE '^[A-Z0-9_]+_PASSWORD=[0-9a-f]{48}$' "$DIR/.env")
+    if ((wanted == 0 || made != wanted)); then
       rm -f "$DIR/.env"
       echo "Making the passwords failed."
       exit 1
