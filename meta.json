@@ -1,0 +1,1976 @@
+{
+  "css_width": 1600,
+  "css_to_pixels": 2,
+  "fps": 30,
+  "minutes_shown": 8.0,
+  "stats_before": {
+    "read_utc": "2026-12-22T21:21:54Z",
+    "frames_per_second": 10481.488888888887,
+    "connections_open": 65.0,
+    "normalizer_behind_seconds": 0.1270301342010498,
+    "rows_stored_per_second": 4360.733333333333,
+    "alerts_firing": 0.0,
+    "disk_used_ratio": 0.4455342722454464,
+    "lanes_up": 2.0,
+    "receive_to_broker_p99_seconds": 0.0995541153968198,
+    "receive_to_processed_p99_seconds": 0.24886324027674964,
+    "cpu_cores": [
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "normalizer",
+          "lane": "0"
+        },
+        "value": 0.21044444444444455
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "normalizer",
+          "lane": "1"
+        },
+        "value": 0.1695555555555556
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "capture",
+          "lane": "0"
+        },
+        "value": 0.3944444444444444
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "sink"
+        },
+        "value": 0.021777777777777785
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "capture",
+          "lane": "1"
+        },
+        "value": 0.33888888888888885
+      }
+    ],
+    "markets_named": 15898.0,
+    "markets_traded": 344.0,
+    "trades": 7191.0,
+    "usdc_traded": 313622.07260794315,
+    "rows_in_clickhouse": 1488243.0
+  },
+  "clips": {
+    "overview": {
+      "file": "overview.mp4",
+      "seconds": 24.743,
+      "frames": 42,
+      "events": [
+        {
+          "event": "live",
+          "t": 0
+        },
+        {
+          "event": "end",
+          "t": 24.743
+        }
+      ],
+      "panels": {
+        "start": [
+          {
+            "title": "Frames in",
+            "text": "Frames in\n10.4K msg/s",
+            "box": [
+              40,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              41,
+              237,
+              238,
+              59
+            ],
+            "links": []
+          },
+          {
+            "title": "Connections open",
+            "text": "Connections open\n65",
+            "box": [
+              288,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              289,
+              247,
+              238,
+              49
+            ],
+            "links": []
+          },
+          {
+            "title": "Normalizer behind",
+            "text": "Normalizer behind\n180 ms",
+            "box": [
+              535,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              536,
+              247,
+              238,
+              49
+            ],
+            "links": []
+          },
+          {
+            "title": "Rows stored",
+            "text": "Rows stored\n4.16K rows/s",
+            "box": [
+              783,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              784,
+              236,
+              238,
+              60
+            ],
+            "links": []
+          },
+          {
+            "title": "Alerts firing",
+            "text": "Alerts firing\n0",
+            "box": [
+              1031,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              1032,
+              247,
+              238,
+              49
+            ],
+            "links": []
+          },
+          {
+            "title": "Disk used",
+            "text": "Disk used\n44.6%",
+            "box": [
+              1278,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              1279,
+              247,
+              238,
+              49
+            ],
+            "links": []
+          },
+          {
+            "title": "Frames and bytes in",
+            "text": "Frames and bytes in\nframes/s\nkB/s",
+            "box": [
+              40,
+              345,
+              487,
+              296
+            ],
+            "plot": [
+              82,
+              394,
+              428,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Connections",
+            "text": "Connections\nplanned\nopen",
+            "box": [
+              535,
+              345,
+              487,
+              296
+            ],
+            "plot": [
+              569,
+              394,
+              436,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Closes by reason",
+            "text": "Closes by reason\n1001 server shutting down",
+            "box": [
+              1031,
+              345,
+              487,
+              296
+            ],
+            "plot": [
+              1070,
+              394,
+              431,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Receive to broker",
+            "text": "Receive to broker\np50\np99",
+            "box": [
+              40,
+              649,
+              487,
+              296
+            ],
+            "plot": [
+              99,
+              698,
+              411,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Overflow and drops",
+            "text": "Overflow and drops",
+            "box": [
+              535,
+              649,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Tokens subscribed",
+            "text": "Tokens subscribed",
+            "box": [
+              1031,
+              649,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Records in and processed",
+            "text": "Records in and processed",
+            "box": [
+              40,
+              993,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Behind capture",
+            "text": "Behind capture",
+            "box": [
+              535,
+              993,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Source lag",
+            "text": "Source lag",
+            "box": [
+              1031,
+              993,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Rows published by kind",
+            "text": "Rows published by kind",
+            "box": [
+              40,
+              1297,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Books",
+            "text": "Books",
+            "box": [
+              535,
+              1297,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Gaps and missed updates",
+            "text": "Gaps and missed updates",
+            "box": [
+              1031,
+              1297,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Books agree with Polymarket",
+            "text": "Books agree with Polymarket",
+            "box": [
+              40,
+              1601,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Checkpoint",
+            "text": "Checkpoint",
+            "box": [
+              535,
+              1601,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Checkpoint size",
+            "text": "Checkpoint size",
+            "box": [
+              1031,
+              1601,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Dead letters",
+            "text": "Dead letters",
+            "box": [
+              40,
+              1905,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Rows stored by table",
+            "text": "Rows stored by table",
+            "box": [
+              40,
+              2249,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Insert time and failures",
+            "text": "Insert time and failures",
+            "box": [
+              535,
+              2249,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Consumer lag",
+            "text": "Consumer lag",
+            "box": [
+              1031,
+              2249,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "ClickHouse parts",
+            "text": "ClickHouse parts",
+            "box": [
+              40,
+              2553,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "ClickHouse inserted rows",
+            "text": "ClickHouse inserted rows",
+            "box": [
+              535,
+              2553,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "ClickHouse memory",
+            "text": "ClickHouse memory",
+            "box": [
+              1031,
+              2553,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "CPU cores used",
+            "text": "CPU cores used",
+            "box": [
+              40,
+              2897,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Memory",
+            "text": "Memory",
+            "box": [
+              535,
+              2897,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Disk",
+            "text": "Disk",
+            "box": [
+              1031,
+              2897,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          }
+        ]
+      },
+      "readings": [
+        {
+          "t": 0.0,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 1.199,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 1.705,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 2.223,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 2.717,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 3.189,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 3.889,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 4.731,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 5.243,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 5.769,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 6.304,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 6.803,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 7.351,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 7.867,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 8.376,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 9.201,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 9.683,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 10.231,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 10.738,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 11.298,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 11.807,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 12.302,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 12.803,
+          "shown": {
+            "Frames in": "Frames in\n10.4K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n180 ms",
+            "Rows stored": "Rows stored\n4.16K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 13.322,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 14.156,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 14.695,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 15.203,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 15.713,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 16.25,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 16.759,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 17.27,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 17.804,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 18.352,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 19.183,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 19.75,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 20.278,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 20.812,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 21.432,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 22.006,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 22.547,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 23.061,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 23.765,
+          "shown": {
+            "Frames in": "Frames in\n10.1K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n78.2 ms",
+            "Rows stored": "Rows stored\n3.85K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        }
+      ]
+    },
+    "markets": {
+      "file": "markets.mp4",
+      "seconds": 13.532,
+      "frames": 191,
+      "events": [
+        {
+          "event": "first market",
+          "t": 0,
+          "market": "0x0130e183795352ef8d9d0630c457abbd0d000000000000000000000000000000",
+          "swing": 0.72,
+          "minutes": 8.0,
+          "spread_minutes": 7.0
+        },
+        {
+          "event": "price sweep",
+          "t": 2.9
+        },
+        {
+          "event": "price done",
+          "t": 7.4
+        },
+        {
+          "event": "click",
+          "t": 8.4,
+          "market": "0x018b19a2058a8aaab6a8eabd2e5d5f09cf000000000000000000000000000000",
+          "text": "Bitcoin Up or Down - December 22, 4:20PM-4:25PM ET",
+          "swing": 0.5335,
+          "minutes": 9.0,
+          "spread_minutes": 7.0
+        },
+        {
+          "event": "second market",
+          "t": 13.532,
+          "market": "0x018b19a2058a8aaab6a8eabd2e5d5f09cf000000000000000000000000000000"
+        }
+      ],
+      "panels": {
+        "first market": [
+          {
+            "title": "Markets named",
+            "text": "Markets named\n15.9 K",
+            "box": [
+              40,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Markets traded",
+            "text": "Markets traded\n416",
+            "box": [
+              412,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Trades",
+            "text": "Trades\n9.28 K",
+            "box": [
+              783,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\n$416K",
+            "box": [
+              1155,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Most traded markets",
+            "text": "Most traded markets\nMarket\nTrades\nUSDC\nLast trade\nPrice\nWill Lazio Rome win on 2026-12-22?\n313\n$93K\nYes\n82.0%\nBitcoin Up or Down - December 22, 4:20PM-4:25PM ET\n1.64 K\n$25K\nUp\n99.9%\nMiguel D\u00edaz-Canel out as leader of Cuba by December 31?\n91\n$18K\nYes\n5.3%\nBitcoin Up or Down - December 22, 4:15PM-4:20",
+            "box": [
+              40,
+              305,
+              859,
+              372
+            ],
+            "plot": null,
+            "links": [
+              {
+                "text": "Will Lazio Rome win on 2026-12-22?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x02bcf8898681709b5147259671d340664a000300000000000000000000000200",
+                "box": [
+                  55,
+                  386.5,
+                  246.921875,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 22, 4:20PM-4:25PM ET",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x018b19a2058a8aaab6a8eabd2e5d5f09cf000000000000000000000000000000",
+                "box": [
+                  55,
+                  422.5,
+                  378.359375,
+                  22
+                ]
+              },
+              {
+                "text": "Miguel D\u00edaz-Canel out as leader of Cuba by December 31?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x115374e9cb26f7c375f35cdfec08167024dbfc5a20f339806d81236ed25ab781",
+                "box": [
+                  55,
+                  458.5,
+                  394.65625,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 22, 4:15PM-4:20PM ET",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x01ce160212c79365d5b5933c16c89e9336000000000000000000000000000000",
+                "box": [
+                  55,
+                  494.5,
+                  375.515625,
+                  22
+                ]
+              },
+              {
+                "text": "Texas Southern Tigers vs. Rice Owls",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x0130e183795352ef8d9d0630c457abbd0d000000000000000000000000000000",
+                "box": [
+                  55,
+                  530.5,
+                  246.6875,
+                  22
+                ]
+              },
+              {
+                "text": "Inter Milano vs. Lazio Rome: O/U 1.5",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x013d6a4032b3befd958c3f9a9098b2dcce000000000000000000000000000000",
+                "box": [
+                  55,
+                  566.5,
+                  242.578125,
+                  22
+                ]
+              },
+              {
+                "text": "Pistons vs. Thunder: O/U 219.5",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x0180e8a6834c30f1a7718a7e00b97336bf000000000000000000000000000000",
+                "box": [
+                  55,
+                  602.5,
+                  207.984375,
+                  22
+                ]
+              },
+              {
+                "text": "Toledo vs. Georgia Southern",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x010fb11da665450f60e28b932d3a48d280000000000000000000000000000000",
+                "box": [
+                  55,
+                  638.5,
+                  192.328125,
+                  22
+                ]
+              },
+              {
+                "text": "Will Sporting CP win on 2026-12-22?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x0262ef735f00eb49e95e5f354f87be6a1f000300000000000000000000000000",
+                "box": [
+                  55,
+                  674.5,
+                  249.59375,
+                  22
+                ]
+              },
+              {
+                "text": "Dota 2: V vs Zero Tenacity - Game 2 Winner",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x015529e44db2d96c2a778ae27734bd7bf0000000000000000000000000000000",
+                "box": [
+                  55,
+                  710.5,
+                  297.859375,
+                  22
+                ]
+              },
+              {
+                "text": "Delaware vs. Miami (OH)",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x01e7b08ad519b5e5560847cb75d865b615000000000000000000000000000000",
+                "box": [
+                  55,
+                  746.5,
+                  167.46875,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 22, 4:15PM-4:30PM ET",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x01d9b70508c1c3e688646789aaa0c0cc44000000000000000000000000000000",
+                "box": [
+                  55,
+                  782.5,
+                  375.625,
+                  22
+                ]
+              },
+              {
+                "text": "Inter Milano vs. Lazio Rome: O/U 2.5",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x011aff88a7c2da98da30bda66502139ac4000000000000000000000000000000",
+                "box": [
+                  55,
+                  818.5,
+                  245.421875,
+                  22
+                ]
+              }
+            ]
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\nUSDC",
+            "box": [
+              907,
+              305,
+              611,
+              372
+            ],
+            "plot": [
+              961,
+              354,
+              540,
+              261
+            ],
+            "links": []
+          },
+          {
+            "title": "About this market",
+            "text": "About this market\nQuestion\nEvent\nOutcomes\nEnds\nTexas Southern Tigers vs. Rice Owls\nTexas Southern Tigers vs. Rice Owls\nTexas Southern Tigers / Rice Owls\n2026-12-22 19:00:00",
+            "box": [
+              40,
+              725,
+              1478,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Price by outcome",
+            "text": "Price by outcome\nRice Owls\nTexas Southern Tigers",
+            "box": [
+              40,
+              877,
+              983,
+              334
+            ],
+            "plot": [
+              90,
+              926,
+              916,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "USDC traded by outcome",
+            "text": "USDC traded by outcome\nRice Owls\nTexas Southern Tigers",
+            "box": [
+              1031,
+              877,
+              487,
+              334
+            ],
+            "plot": [
+              1073,
+              926,
+              428,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "Spread",
+            "text": "Spread\nRice Owls\nTexas Southern Tigers",
+            "box": [
+              40,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              87,
+              1268,
+              671,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Liquidity within 5\u00a2 of the mid",
+            "text": "Liquidity within 5\u00a2 of the mid\nRice Owls\nTexas Southern Tigers",
+            "box": [
+              783,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              837,
+              1268,
+              664,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Latest trades",
+            "text": "Latest trades\nTime\nOutcome\nSide\nPrice\nShares\nUSDC\n2026-12-22 21:23:48\nRice Owls\nBUY\n67.0%\n60.00\n$40.20\n2026-12-22 21:23:48\nRice Owls\nBUY\n67.0%\n141.00\n$94.47\n2026-12-22 21:23:48\nRice Owls\nBUY\n68.0%\n101.84\n$69.25\n2026-12-22 21:23:48\nRice Owls\nBUY\n68.0%\n36.00\n$24.48\n2026-12-22 21:23:48\nRice Owls\nBUY\n68",
+            "box": [
+              40,
+              1523,
+              1478,
+              334
+            ],
+            "plot": null,
+            "links": []
+          }
+        ],
+        "before click": [
+          {
+            "title": "Markets named",
+            "text": "Markets named\n15.9 K",
+            "box": [
+              40,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Markets traded",
+            "text": "Markets traded\n416",
+            "box": [
+              412,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Trades",
+            "text": "Trades\n9.28 K",
+            "box": [
+              783,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\n$416K",
+            "box": [
+              1155,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Most traded markets",
+            "text": "Most traded markets\nMarket\nTrades\nUSDC\nLast trade\nPrice\nWill Lazio Rome win on 2026-12-22?\n313\n$93K\nYes\n82.0%\nBitcoin Up or Down - December 22, 4:20PM-4:25PM ET\n1.64 K\n$25K\nUp\n99.9%\nMiguel D\u00edaz-Canel out as leader of Cuba by December 31?\n91\n$18K\nYes\n5.3%\nBitcoin Up or Down - December 22, 4:15PM-4:20",
+            "box": [
+              40,
+              305,
+              859,
+              372
+            ],
+            "plot": null,
+            "links": [
+              {
+                "text": "Will Lazio Rome win on 2026-12-22?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x02bcf8898681709b5147259671d340664a000300000000000000000000000200",
+                "box": [
+                  55,
+                  386.5,
+                  246.921875,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 22, 4:20PM-4:25PM ET",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x018b19a2058a8aaab6a8eabd2e5d5f09cf000000000000000000000000000000",
+                "box": [
+                  55,
+                  422.5,
+                  378.359375,
+                  22
+                ]
+              },
+              {
+                "text": "Miguel D\u00edaz-Canel out as leader of Cuba by December 31?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x115374e9cb26f7c375f35cdfec08167024dbfc5a20f339806d81236ed25ab781",
+                "box": [
+                  55,
+                  458.5,
+                  394.65625,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 22, 4:15PM-4:20PM ET",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x01ce160212c79365d5b5933c16c89e9336000000000000000000000000000000",
+                "box": [
+                  55,
+                  494.5,
+                  375.515625,
+                  22
+                ]
+              },
+              {
+                "text": "Texas Southern Tigers vs. Rice Owls",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x0130e183795352ef8d9d0630c457abbd0d000000000000000000000000000000",
+                "box": [
+                  55,
+                  530.5,
+                  246.6875,
+                  22
+                ]
+              },
+              {
+                "text": "Inter Milano vs. Lazio Rome: O/U 1.5",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x013d6a4032b3befd958c3f9a9098b2dcce000000000000000000000000000000",
+                "box": [
+                  55,
+                  566.5,
+                  242.578125,
+                  22
+                ]
+              },
+              {
+                "text": "Pistons vs. Thunder: O/U 219.5",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x0180e8a6834c30f1a7718a7e00b97336bf000000000000000000000000000000",
+                "box": [
+                  55,
+                  602.5,
+                  207.984375,
+                  22
+                ]
+              },
+              {
+                "text": "Toledo vs. Georgia Southern",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x010fb11da665450f60e28b932d3a48d280000000000000000000000000000000",
+                "box": [
+                  55,
+                  638.5,
+                  192.328125,
+                  22
+                ]
+              },
+              {
+                "text": "Will Sporting CP win on 2026-12-22?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x0262ef735f00eb49e95e5f354f87be6a1f000300000000000000000000000000",
+                "box": [
+                  55,
+                  674.5,
+                  249.59375,
+                  22
+                ]
+              },
+              {
+                "text": "Dota 2: V vs Zero Tenacity - Game 2 Winner",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x015529e44db2d96c2a778ae27734bd7bf0000000000000000000000000000000",
+                "box": [
+                  55,
+                  710.5,
+                  297.859375,
+                  22
+                ]
+              },
+              {
+                "text": "Delaware vs. Miami (OH)",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x01e7b08ad519b5e5560847cb75d865b615000000000000000000000000000000",
+                "box": [
+                  55,
+                  746.5,
+                  167.46875,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 22, 4:15PM-4:30PM ET",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x01d9b70508c1c3e688646789aaa0c0cc44000000000000000000000000000000",
+                "box": [
+                  55,
+                  782.5,
+                  375.625,
+                  22
+                ]
+              },
+              {
+                "text": "Inter Milano vs. Lazio Rome: O/U 2.5",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x011aff88a7c2da98da30bda66502139ac4000000000000000000000000000000",
+                "box": [
+                  55,
+                  818.5,
+                  245.421875,
+                  22
+                ]
+              }
+            ]
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\nUSDC",
+            "box": [
+              907,
+              305,
+              611,
+              372
+            ],
+            "plot": [
+              961,
+              354,
+              540,
+              261
+            ],
+            "links": []
+          },
+          {
+            "title": "About this market",
+            "text": "About this market\nQuestion\nEvent\nOutcomes\nEnds\nTexas Southern Tigers vs. Rice Owls\nTexas Southern Tigers vs. Rice Owls\nTexas Southern Tigers / Rice Owls\n2026-12-22 19:00:00",
+            "box": [
+              40,
+              725,
+              1478,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Price by outcome",
+            "text": "Price by outcome\nRice Owls\nTexas Southern Tigers",
+            "box": [
+              40,
+              877,
+              983,
+              334
+            ],
+            "plot": [
+              90,
+              926,
+              916,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "USDC traded by outcome",
+            "text": "USDC traded by outcome\nRice Owls\nTexas Southern Tigers",
+            "box": [
+              1031,
+              877,
+              487,
+              334
+            ],
+            "plot": [
+              1073,
+              926,
+              428,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "Spread",
+            "text": "Spread\nRice Owls\nTexas Southern Tigers",
+            "box": [
+              40,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              87,
+              1268,
+              671,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Liquidity within 5\u00a2 of the mid",
+            "text": "Liquidity within 5\u00a2 of the mid\nRice Owls\nTexas Southern Tigers",
+            "box": [
+              783,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              837,
+              1268,
+              664,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Latest trades",
+            "text": "Latest trades\nTime\nOutcome\nSide\nPrice\nShares\nUSDC\n2026-12-22 21:23:48\nRice Owls\nBUY\n67.0%\n60.00\n$40.20\n2026-12-22 21:23:48\nRice Owls\nBUY\n67.0%\n141.00\n$94.47\n2026-12-22 21:23:48\nRice Owls\nBUY\n68.0%\n101.84\n$69.25\n2026-12-22 21:23:48\nRice Owls\nBUY\n68.0%\n36.00\n$24.48\n2026-12-22 21:23:48\nRice Owls\nBUY\n68",
+            "box": [
+              40,
+              1523,
+              1478,
+              334
+            ],
+            "plot": null,
+            "links": []
+          }
+        ],
+        "second market": [
+          {
+            "title": "Markets named",
+            "text": "Markets named\n15.9 K",
+            "box": [
+              40,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Markets traded",
+            "text": "Markets traded\n416",
+            "box": [
+              412,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Trades",
+            "text": "Trades\n9.28 K",
+            "box": [
+              783,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\n$416K",
+            "box": [
+              1155,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Most traded markets",
+            "text": "Most traded markets\nMarket\nTrades\nUSDC\nLast trade\nPrice\nWill Lazio Rome win on 2026-12-22?\n313\n$93K\nYes\n82.0%\nBitcoin Up or Down - December 22, 4:20PM-4:25PM ET\n1.64 K\n$25K\nUp\n99.9%\nMiguel D\u00edaz-Canel out as leader of Cuba by December 31?\n91\n$18K\nYes\n5.3%\nBitcoin Up or Down - December 22, 4:15PM-4:20",
+            "box": [
+              40,
+              305,
+              859,
+              372
+            ],
+            "plot": null,
+            "links": [
+              {
+                "text": "Will Lazio Rome win on 2026-12-22?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x02bcf8898681709b5147259671d340664a000300000000000000000000000200",
+                "box": [
+                  55,
+                  386.5,
+                  246.921875,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 22, 4:20PM-4:25PM ET",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x018b19a2058a8aaab6a8eabd2e5d5f09cf000000000000000000000000000000",
+                "box": [
+                  55,
+                  422.5,
+                  378.359375,
+                  22
+                ]
+              },
+              {
+                "text": "Miguel D\u00edaz-Canel out as leader of Cuba by December 31?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x115374e9cb26f7c375f35cdfec08167024dbfc5a20f339806d81236ed25ab781",
+                "box": [
+                  55,
+                  458.5,
+                  394.65625,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 22, 4:15PM-4:20PM ET",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x01ce160212c79365d5b5933c16c89e9336000000000000000000000000000000",
+                "box": [
+                  55,
+                  494.5,
+                  375.515625,
+                  22
+                ]
+              },
+              {
+                "text": "Texas Southern Tigers vs. Rice Owls",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x0130e183795352ef8d9d0630c457abbd0d000000000000000000000000000000",
+                "box": [
+                  55,
+                  530.5,
+                  246.6875,
+                  22
+                ]
+              },
+              {
+                "text": "Inter Milano vs. Lazio Rome: O/U 1.5",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x013d6a4032b3befd958c3f9a9098b2dcce000000000000000000000000000000",
+                "box": [
+                  55,
+                  566.5,
+                  242.578125,
+                  22
+                ]
+              },
+              {
+                "text": "Pistons vs. Thunder: O/U 219.5",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x0180e8a6834c30f1a7718a7e00b97336bf000000000000000000000000000000",
+                "box": [
+                  55,
+                  602.5,
+                  207.984375,
+                  22
+                ]
+              },
+              {
+                "text": "Toledo vs. Georgia Southern",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x010fb11da665450f60e28b932d3a48d280000000000000000000000000000000",
+                "box": [
+                  55,
+                  638.5,
+                  192.328125,
+                  22
+                ]
+              },
+              {
+                "text": "Will Sporting CP win on 2026-12-22?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x0262ef735f00eb49e95e5f354f87be6a1f000300000000000000000000000000",
+                "box": [
+                  55,
+                  674.5,
+                  249.59375,
+                  22
+                ]
+              },
+              {
+                "text": "Dota 2: V vs Zero Tenacity - Game 2 Winner",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x015529e44db2d96c2a778ae27734bd7bf0000000000000000000000000000000",
+                "box": [
+                  55,
+                  710.5,
+                  297.859375,
+                  22
+                ]
+              },
+              {
+                "text": "Delaware vs. Miami (OH)",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x01e7b08ad519b5e5560847cb75d865b615000000000000000000000000000000",
+                "box": [
+                  55,
+                  746.5,
+                  167.46875,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 22, 4:15PM-4:30PM ET",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x01d9b70508c1c3e688646789aaa0c0cc44000000000000000000000000000000",
+                "box": [
+                  55,
+                  782.5,
+                  375.625,
+                  22
+                ]
+              },
+              {
+                "text": "Inter Milano vs. Lazio Rome: O/U 2.5",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x011aff88a7c2da98da30bda66502139ac4000000000000000000000000000000",
+                "box": [
+                  55,
+                  818.5,
+                  245.421875,
+                  22
+                ]
+              }
+            ]
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\nUSDC",
+            "box": [
+              907,
+              305,
+              611,
+              372
+            ],
+            "plot": [
+              961,
+              354,
+              540,
+              261
+            ],
+            "links": []
+          },
+          {
+            "title": "About this market",
+            "text": "About this market\nQuestion\nEvent\nOutcomes\nEnds\nBitcoin Up or Down - December 22, 4:20PM-4:25PM ET\nBitcoin Up or Down - December 22, 4:20PM-4:25PM ET\nUp / Down\n2026-12-22 21:25:00",
+            "box": [
+              40,
+              725,
+              1478,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Price by outcome",
+            "text": "Price by outcome\nDown\nUp",
+            "box": [
+              40,
+              877,
+              983,
+              334
+            ],
+            "plot": [
+              90,
+              926,
+              916,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "USDC traded by outcome",
+            "text": "USDC traded by outcome\nDown\nUp",
+            "box": [
+              1031,
+              877,
+              487,
+              334
+            ],
+            "plot": [
+              1073,
+              926,
+              428,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "Spread",
+            "text": "Spread\nDown\nUp",
+            "box": [
+              40,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              87,
+              1268,
+              671,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Liquidity within 5\u00a2 of the mid",
+            "text": "Liquidity within 5\u00a2 of the mid\nDown\nUp",
+            "box": [
+              783,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              832,
+              1268,
+              669,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Latest trades",
+            "text": "Latest trades\nTime\nOutcome\nSide\nPrice\nShares\nUSDC\n2026-12-22 21:23:33.879\nUp\nSELL\n99.9%\n125.41\n$125.28\n2026-12-22 21:23:28.600\nUp\nSELL\n99.9%\n4.02\n$4.02\n2026-12-22 21:23:26.261\nUp\nBUY\n99.9%\n5.00\n$5.00\n2026-12-22 21:23:17.271\nUp\nSELL\n99.8%\n31.55\n$31.49\n2026-12-22 21:23:16.408\nUp\nSELL\n99.8%\n30.50\n$30.4",
+            "box": [
+              40,
+              1523,
+              1478,
+              334
+            ],
+            "plot": null,
+            "links": []
+          }
+        ]
+      },
+      "readings": []
+    }
+  },
+  "problems": [],
+  "stats_after": {
+    "read_utc": "2026-12-22T21:25:36Z",
+    "frames_per_second": 10451.888888888887,
+    "connections_open": 65.0,
+    "normalizer_behind_seconds": 0.1352391242980957,
+    "rows_stored_per_second": 4481.644444444444,
+    "alerts_firing": 0.0,
+    "disk_used_ratio": 0.4506218590646003,
+    "lanes_up": 2.0,
+    "receive_to_broker_p99_seconds": 0.16235873605947976,
+    "receive_to_processed_p99_seconds": 0.4377746687250731,
+    "cpu_cores": [
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "normalizer",
+          "lane": "0"
+        },
+        "value": 0.23622222222222242
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "normalizer",
+          "lane": "1"
+        },
+        "value": 0.21066666666666642
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "capture",
+          "lane": "0"
+        },
+        "value": 0.4051111111111102
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "sink"
+        },
+        "value": 0.02288888888888891
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "capture",
+          "lane": "1"
+        },
+        "value": 0.3779999999999998
+      }
+    ],
+    "markets_named": 15915.0,
+    "markets_traded": 431.0,
+    "trades": 8326.0,
+    "usdc_traded": 456586.0855431311,
+    "rows_in_clickhouse": 2466824.0
+  }
+}
