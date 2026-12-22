@@ -1,0 +1,2202 @@
+{
+  "css_width": 1600,
+  "css_to_pixels": 2,
+  "fps": 30,
+  "minutes_shown": 30.0,
+  "stats_before": {
+    "read_utc": "2026-12-22T20:15:19Z",
+    "frames_per_second": 7747.488888888888,
+    "connections_open": 65.0,
+    "normalizer_behind_seconds": 0.15324139595031738,
+    "rows_stored_per_second": 4089.1999999999994,
+    "alerts_firing": 0.0,
+    "disk_used_ratio": 0.464509274442931,
+    "lanes_up": 2.0,
+    "receive_to_broker_p99_seconds": 0.09942080127825778,
+    "receive_to_processed_p99_seconds": 0.24755603935950105,
+    "cpu_cores": [
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "normalizer",
+          "lane": "1"
+        },
+        "value": 0.12733333333333247
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "sink"
+        },
+        "value": 0.019777777777777786
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "normalizer",
+          "lane": "0"
+        },
+        "value": 0.10911111111111166
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "capture",
+          "lane": "0"
+        },
+        "value": 0.18177777777777918
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "capture",
+          "lane": "1"
+        },
+        "value": 0.1891111111111109
+      }
+    ],
+    "markets_named": 15949.0,
+    "markets_traded": 1067.0,
+    "trades": 27082.0,
+    "usdc_traded": 2062518.608427123,
+    "rows_in_clickhouse": 9658782.0
+  },
+  "clips": {
+    "overview": {
+      "file": "overview.mp4",
+      "seconds": 24.349,
+      "frames": 53,
+      "events": [
+        {
+          "event": "live",
+          "t": 0
+        },
+        {
+          "event": "end",
+          "t": 24.349
+        }
+      ],
+      "panels": {
+        "start": [
+          {
+            "title": "Frames in",
+            "text": "Frames in\n7.47K msg/s",
+            "box": [
+              40,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              41,
+              237,
+              238,
+              59
+            ],
+            "links": []
+          },
+          {
+            "title": "Connections open",
+            "text": "Connections open\n65",
+            "box": [
+              288,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              289,
+              247,
+              238,
+              49
+            ],
+            "links": []
+          },
+          {
+            "title": "Normalizer behind",
+            "text": "Normalizer behind\n99.4 ms",
+            "box": [
+              535,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              536,
+              247,
+              238,
+              49
+            ],
+            "links": []
+          },
+          {
+            "title": "Rows stored",
+            "text": "Rows stored\n4.01K rows/s",
+            "box": [
+              783,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              784,
+              235,
+              238,
+              61
+            ],
+            "links": []
+          },
+          {
+            "title": "Alerts firing",
+            "text": "Alerts firing\n0",
+            "box": [
+              1031,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              1032,
+              247,
+              238,
+              49
+            ],
+            "links": []
+          },
+          {
+            "title": "Disk used",
+            "text": "Disk used\n46.6%",
+            "box": [
+              1278,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              1279,
+              247,
+              238,
+              49
+            ],
+            "links": []
+          },
+          {
+            "title": "Frames and bytes in",
+            "text": "Frames and bytes in\nframes/s\nkB/s",
+            "box": [
+              40,
+              345,
+              487,
+              296
+            ],
+            "plot": [
+              95,
+              394,
+              415,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Connections",
+            "text": "Connections\nplanned\nopen",
+            "box": [
+              535,
+              345,
+              487,
+              296
+            ],
+            "plot": [
+              569,
+              394,
+              436,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Closes by reason",
+            "text": "Closes by reason\n1006",
+            "box": [
+              1031,
+              345,
+              487,
+              296
+            ],
+            "plot": [
+              1070,
+              394,
+              431,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Receive to broker",
+            "text": "Receive to broker\np50\np99",
+            "box": [
+              40,
+              649,
+              487,
+              296
+            ],
+            "plot": [
+              99,
+              698,
+              411,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Overflow and drops",
+            "text": "Overflow and drops\noverflow bytes\noverflow bytes\ndropped records\ndropped records",
+            "box": [
+              535,
+              649,
+              487,
+              296
+            ],
+            "plot": [
+              574,
+              698,
+              431,
+              162
+            ],
+            "links": []
+          },
+          {
+            "title": "Tokens subscribed",
+            "text": "Tokens subscribed\ntokens",
+            "box": [
+              1031,
+              649,
+              487,
+              296
+            ],
+            "plot": [
+              1076,
+              698,
+              425,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Records in and processed",
+            "text": "Records in and processed\ncaptured\nprocessed",
+            "box": [
+              40,
+              993,
+              487,
+              296
+            ],
+            "plot": [
+              124,
+              1042,
+              386,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Behind capture",
+            "text": "Behind capture\nnewest record processed\np99 receive to processed",
+            "box": [
+              535,
+              993,
+              487,
+              296
+            ],
+            "plot": [
+              596,
+              1042,
+              409,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Source lag",
+            "text": "Source lag\np50\np99",
+            "box": [
+              1031,
+              993,
+              487,
+              296
+            ],
+            "plot": [
+              1067,
+              1042,
+              434,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Rows published by kind",
+            "text": "Rows published by kind\nbook_15m\ndepth_1m\ngap\nlifecycle\noutcome\ntob\ntrade",
+            "box": [
+              40,
+              1297,
+              487,
+              296
+            ],
+            "plot": [
+              116,
+              1346,
+              394,
+              162
+            ],
+            "links": []
+          },
+          {
+            "title": "Books",
+            "text": "Books\nin memory\nwaiting for a snapshot\ndropped in the last hour",
+            "box": [
+              535,
+              1297,
+              487,
+              296
+            ],
+            "plot": [
+              580,
+              1346,
+              425,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Gaps and missed updates",
+            "text": "Gaps and missed updates\ngaps recorded\nupdates missed (seq)",
+            "box": [
+              1031,
+              1297,
+              487,
+              296
+            ],
+            "plot": [
+              1070,
+              1346,
+              431,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Books agree with Polymarket",
+            "text": "Books agree with Polymarket\nmatch",
+            "box": [
+              40,
+              1601,
+              487,
+              296
+            ],
+            "plot": [
+              93,
+              1650,
+              417,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Checkpoint",
+            "text": "Checkpoint\nage (s)\nage (s)\nlast save took (s)\nlast save took (s)\nprocessing paused (s)\nprocessing paused (s)",
+            "box": [
+              535,
+              1601,
+              487,
+              296
+            ],
+            "plot": [
+              609,
+              1650,
+              396,
+              162
+            ],
+            "links": []
+          },
+          {
+            "title": "Checkpoint size",
+            "text": "Checkpoint size\nbytes\nbytes",
+            "box": [
+              1031,
+              1601,
+              487,
+              296
+            ],
+            "plot": [
+              1082,
+              1650,
+              419,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Dead letters",
+            "text": "Dead letters\nnormalizer\nsink",
+            "box": [
+              40,
+              1905,
+              487,
+              296
+            ],
+            "plot": [
+              79,
+              1954,
+              431,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Rows stored by table",
+            "text": "Rows stored by table\npm.books_15m\npm.depth_1m\npm.gaps\npm.lifecycle\npm.outcomes\npm.tob\npm.trades",
+            "box": [
+              40,
+              2249,
+              487,
+              296
+            ],
+            "plot": [
+              116,
+              2298,
+              394,
+              162
+            ],
+            "links": []
+          },
+          {
+            "title": "Insert time and failures",
+            "text": "Insert time and failures\nmean insert (s)\nfailing (1 = yes)",
+            "box": [
+              535,
+              2249,
+              487,
+              296
+            ],
+            "plot": [
+              586,
+              2298,
+              419,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Consumer lag",
+            "text": "Consumer lag\npmrt-normalizer-lane0\npmrt-normalizer-lane1\npmrt-sink",
+            "box": [
+              1031,
+              2249,
+              487,
+              296
+            ],
+            "plot": [
+              1069,
+              2298,
+              432,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "ClickHouse parts",
+            "text": "ClickHouse parts\nmost parts in a partition",
+            "box": [
+              40,
+              2553,
+              487,
+              296
+            ],
+            "plot": [
+              81,
+              2602,
+              429,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "ClickHouse inserted rows",
+            "text": "ClickHouse inserted rows\nrows/s",
+            "box": [
+              535,
+              2553,
+              487,
+              296
+            ],
+            "plot": [
+              611,
+              2602,
+              394,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "ClickHouse memory",
+            "text": "ClickHouse memory\ntracked",
+            "box": [
+              1031,
+              2553,
+              487,
+              296
+            ],
+            "plot": [
+              1094,
+              2602,
+              407,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "CPU cores used",
+            "text": "CPU cores used\ncapture lane 0\ncapture lane 1\nnormalizer lane 0\nnormalizer lane 1\nsink\nhost (all)",
+            "box": [
+              40,
+              2897,
+              487,
+              296
+            ],
+            "plot": [
+              76,
+              2946,
+              434,
+              162
+            ],
+            "links": []
+          },
+          {
+            "title": "Memory",
+            "text": "Memory\ncapture\nnormalizer\nsink\nhost available",
+            "box": [
+              535,
+              2897,
+              487,
+              296
+            ],
+            "plot": [
+              589,
+              2946,
+              416,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Disk",
+            "text": "Disk\nroot disk used",
+            "box": [
+              1031,
+              2897,
+              487,
+              296
+            ],
+            "plot": [
+              1077,
+              2946,
+              424,
+              185
+            ],
+            "links": []
+          }
+        ]
+      },
+      "readings": [
+        {
+          "t": 0.0,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 0.548,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 0.921,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 1.318,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 1.764,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 2.191,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 2.597,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 3.063,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 3.456,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 3.859,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 4.297,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 4.763,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 5.572,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 5.972,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 6.406,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 6.827,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 7.229,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 7.632,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 8.065,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 8.481,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 8.884,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 9.304,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 9.832,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 10.533,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 10.913,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 11.337,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 11.756,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 12.143,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 12.557,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 12.984,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 13.426,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 13.825,
+          "shown": {
+            "Frames in": "Frames in\n7.47K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 14.266,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n99.4 ms",
+            "Rows stored": "Rows stored\n4.01K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 14.851,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 15.638,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 16.039,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 16.494,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 16.956,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 17.385,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 17.808,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 18.243,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 18.669,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 19.104,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 19.571,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 20.286,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 20.728,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 21.153,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 21.59,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 22.033,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 22.442,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 22.897,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 23.418,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        },
+        {
+          "t": 23.862,
+          "shown": {
+            "Frames in": "Frames in\n7.49K msg/s",
+            "Connections open": "Connections open\n65",
+            "Normalizer behind": "Normalizer behind\n160 ms",
+            "Rows stored": "Rows stored\n4.07K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n46.6%"
+          }
+        }
+      ]
+    },
+    "markets": {
+      "file": "markets.mp4",
+      "seconds": 13.437,
+      "frames": 192,
+      "events": [
+        {
+          "event": "first market",
+          "t": 0,
+          "market": "0x015a7abae0778e800bebe787224dae4d1d000000000000000000000000000000",
+          "swing": 0.8775,
+          "minutes": 19.0,
+          "spread_minutes": 16.0
+        },
+        {
+          "event": "price sweep",
+          "t": 2.9
+        },
+        {
+          "event": "price done",
+          "t": 7.4
+        },
+        {
+          "event": "click",
+          "t": 8.4,
+          "market": "0x010e8b3030df87e69369192c962bc3a44c000000000000000000000000000000",
+          "text": "Dota 2: V vs Zero Tenacity - Game 1 Winner",
+          "swing": 0.62,
+          "minutes": 24.0,
+          "spread_minutes": 22.0
+        },
+        {
+          "event": "second market",
+          "t": 13.437,
+          "market": "0x010e8b3030df87e69369192c962bc3a44c000000000000000000000000000000"
+        }
+      ],
+      "panels": {
+        "first market": [
+          {
+            "title": "Markets named",
+            "text": "Markets named\n16.0 K",
+            "box": [
+              40,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Markets traded",
+            "text": "Markets traded\n1.08 K",
+            "box": [
+              412,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Trades",
+            "text": "Trades\n27.4 K",
+            "box": [
+              783,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\n$2.14M",
+            "box": [
+              1155,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Most traded markets",
+            "text": "Most traded markets\nMarket\nTrades\nUSDC\nLast trade\nPrice\nDelaware vs. Miami (OH)\n831\n$591K\nDelaware\n46.0%\nInter Milano vs. Lazio Rome: O/U 2.5\n278\n$398K\nUnder\n37.0%\nInter Milano vs. Lazio Rome: O/U 3.5\n164\n$154K\nUnder\n62.0%\nDota 2: V vs Zero Tenacity - Game 1 Winner\n1.80 K\n$91K\nV\n99.9%\nValorant: BBL ",
+            "box": [
+              40,
+              305,
+              859,
+              372
+            ],
+            "plot": null,
+            "links": [
+              {
+                "text": "Delaware vs. Miami (OH)",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x01e7b08ad519b5e5560847cb75d865b615000000000000000000000000000000",
+                "box": [
+                  55,
+                  386.5,
+                  167.46875,
+                  22
+                ]
+              },
+              {
+                "text": "Inter Milano vs. Lazio Rome: O/U 2.5",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x011aff88a7c2da98da30bda66502139ac4000000000000000000000000000000",
+                "box": [
+                  55,
+                  422.5,
+                  245.421875,
+                  22
+                ]
+              },
+              {
+                "text": "Inter Milano vs. Lazio Rome: O/U 3.5",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x018fd2982d23cdfee7fb48cec2211c92d0000000000000000000000000000000",
+                "box": [
+                  55,
+                  458.5,
+                  245.21875,
+                  22
+                ]
+              },
+              {
+                "text": "Dota 2: V vs Zero Tenacity - Game 1 Winner",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x010e8b3030df87e69369192c962bc3a44c000000000000000000000000000000",
+                "box": [
+                  55,
+                  494.5,
+                  295.015625,
+                  22
+                ]
+              },
+              {
+                "text": "Valorant: BBL Esports vs Eternal Fire (BO5) - TESFED Turkish Cup Playoffs",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x015a7abae0778e800bebe787224dae4d1d000000000000000000000000000000",
+                "box": [
+                  55,
+                  530.5,
+                  501.859375,
+                  22
+                ]
+              },
+              {
+                "text": "Mavericks vs. Warriors",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x016a64deae33c1ad85470bd7b20614dc44000000000000000000000000000000",
+                "box": [
+                  55,
+                  566.5,
+                  154.6875,
+                  22
+                ]
+              },
+              {
+                "text": "Putin out as President of Russia by December 31, 2026?",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x6bd56627aa21311850825edb27e53434a0e17a4f782be0086bc07f71eee00d0d",
+                "box": [
+                  55,
+                  602.5,
+                  377.890625,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 22, 3:10PM-3:15PM ET",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x01eedd166510e32b9c74b9544695d4d942000000000000000000000000000000",
+                "box": [
+                  55,
+                  638.5,
+                  371.71875,
+                  22
+                ]
+              },
+              {
+                "text": "Will SC Braga win on 2026-12-22?",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x020cb41af29fec6ee75c192042e81a2011000300000000000000000000000000",
+                "box": [
+                  55,
+                  674.5,
+                  231.65625,
+                  22
+                ]
+              },
+              {
+                "text": "SC Braga vs. Acad\u00e9mico de Viseu FC: O/U 2.5",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x01559bb7fad51933904d8971a116b9dfd3000000000000000000000000000000",
+                "box": [
+                  55,
+                  710.5,
+                  312.0625,
+                  22
+                ]
+              },
+              {
+                "text": "Will Sporting CP win on 2026-12-22?",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x0262ef735f00eb49e95e5f354f87be6a1f000300000000000000000000000000",
+                "box": [
+                  55,
+                  746.5,
+                  249.59375,
+                  22
+                ]
+              },
+              {
+                "text": "Israel x Iran ceasefire continues through December 31?",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x1c4c6a698f0591ddf0c96e1beb56f8c75112ef849331bf3b0388f14830a7421d",
+                "box": [
+                  55,
+                  782.5,
+                  372.15625,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 22, 2:50PM-2:55PM ET",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x016503db9174438e5a9dc67ae3f6f8f599000000000000000000000000000000",
+                "box": [
+                  55,
+                  818.5,
+                  376.40625,
+                  22
+                ]
+              }
+            ]
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\nUSDC",
+            "box": [
+              907,
+              305,
+              611,
+              372
+            ],
+            "plot": [
+              964,
+              354,
+              537,
+              261
+            ],
+            "links": []
+          },
+          {
+            "title": "About this market",
+            "text": "About this market\nQuestion\nEvent\nOutcomes\nEnds\nValorant: BBL Esports vs Eternal Fire (BO5) - TESFED Turkish Cup Playoffs\nValorant: BBL Esports vs Eternal Fire (BO5) - TESFED Turkish Cup Playoffs\nBBL Esports / Eternal Fire\n2026-12-22 21:00:00",
+            "box": [
+              40,
+              725,
+              1478,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Price by outcome",
+            "text": "Price by outcome\nBBL Esports\nEternal Fire",
+            "box": [
+              40,
+              877,
+              983,
+              334
+            ],
+            "plot": [
+              90,
+              926,
+              916,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "USDC traded by outcome",
+            "text": "USDC traded by outcome\nBBL Esports\nEternal Fire",
+            "box": [
+              1031,
+              877,
+              487,
+              334
+            ],
+            "plot": [
+              1073,
+              926,
+              428,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "Spread",
+            "text": "Spread\nBBL Esports\nEternal Fire",
+            "box": [
+              40,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              87,
+              1268,
+              671,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Liquidity within 5\u00a2 of the mid",
+            "text": "Liquidity within 5\u00a2 of the mid\nBBL Esports\nEternal Fire",
+            "box": [
+              783,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              832,
+              1268,
+              669,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Latest trades",
+            "text": "Latest trades\nTime\nOutcome\nSide\nPrice\nShares\nUSDC\n2026-12-22 20:13:59\nEternal Fire\nSELL\n99.9%\n200.00\n$199.80\n2026-12-22 20:13:28\nEternal Fire\nSELL\n99.9%\n56.99\n$56.93\n2026-12-22 20:13:17\nEternal Fire\nSELL\n99.9%\n180.10\n$179.92\n2026-12-22 20:13:12\nEternal Fire\nSELL\n99.9%\n3.54 K\n$3.53K\n2026-12-22 20:12:",
+            "box": [
+              40,
+              1523,
+              1478,
+              334
+            ],
+            "plot": null,
+            "links": []
+          }
+        ],
+        "before click": [
+          {
+            "title": "Markets named",
+            "text": "Markets named\n16.0 K",
+            "box": [
+              40,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Markets traded",
+            "text": "Markets traded\n1.08 K",
+            "box": [
+              412,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Trades",
+            "text": "Trades\n27.4 K",
+            "box": [
+              783,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\n$2.14M",
+            "box": [
+              1155,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Most traded markets",
+            "text": "Most traded markets\nMarket\nTrades\nUSDC\nLast trade\nPrice\nDelaware vs. Miami (OH)\n831\n$591K\nDelaware\n46.0%\nInter Milano vs. Lazio Rome: O/U 2.5\n278\n$398K\nUnder\n37.0%\nInter Milano vs. Lazio Rome: O/U 3.5\n164\n$154K\nUnder\n62.0%\nDota 2: V vs Zero Tenacity - Game 1 Winner\n1.80 K\n$91K\nV\n99.9%\nValorant: BBL ",
+            "box": [
+              40,
+              305,
+              859,
+              372
+            ],
+            "plot": null,
+            "links": [
+              {
+                "text": "Delaware vs. Miami (OH)",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x01e7b08ad519b5e5560847cb75d865b615000000000000000000000000000000",
+                "box": [
+                  55,
+                  386.5,
+                  167.46875,
+                  22
+                ]
+              },
+              {
+                "text": "Inter Milano vs. Lazio Rome: O/U 2.5",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x011aff88a7c2da98da30bda66502139ac4000000000000000000000000000000",
+                "box": [
+                  55,
+                  422.5,
+                  245.421875,
+                  22
+                ]
+              },
+              {
+                "text": "Inter Milano vs. Lazio Rome: O/U 3.5",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x018fd2982d23cdfee7fb48cec2211c92d0000000000000000000000000000000",
+                "box": [
+                  55,
+                  458.5,
+                  245.21875,
+                  22
+                ]
+              },
+              {
+                "text": "Dota 2: V vs Zero Tenacity - Game 1 Winner",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x010e8b3030df87e69369192c962bc3a44c000000000000000000000000000000",
+                "box": [
+                  55,
+                  494.5,
+                  295.015625,
+                  22
+                ]
+              },
+              {
+                "text": "Valorant: BBL Esports vs Eternal Fire (BO5) - TESFED Turkish Cup Playoffs",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x015a7abae0778e800bebe787224dae4d1d000000000000000000000000000000",
+                "box": [
+                  55,
+                  530.5,
+                  501.859375,
+                  22
+                ]
+              },
+              {
+                "text": "Mavericks vs. Warriors",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x016a64deae33c1ad85470bd7b20614dc44000000000000000000000000000000",
+                "box": [
+                  55,
+                  566.5,
+                  154.6875,
+                  22
+                ]
+              },
+              {
+                "text": "Putin out as President of Russia by December 31, 2026?",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x6bd56627aa21311850825edb27e53434a0e17a4f782be0086bc07f71eee00d0d",
+                "box": [
+                  55,
+                  602.5,
+                  377.890625,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 22, 3:10PM-3:15PM ET",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x01eedd166510e32b9c74b9544695d4d942000000000000000000000000000000",
+                "box": [
+                  55,
+                  638.5,
+                  371.71875,
+                  22
+                ]
+              },
+              {
+                "text": "Will SC Braga win on 2026-12-22?",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x020cb41af29fec6ee75c192042e81a2011000300000000000000000000000000",
+                "box": [
+                  55,
+                  674.5,
+                  231.65625,
+                  22
+                ]
+              },
+              {
+                "text": "SC Braga vs. Acad\u00e9mico de Viseu FC: O/U 2.5",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x01559bb7fad51933904d8971a116b9dfd3000000000000000000000000000000",
+                "box": [
+                  55,
+                  710.5,
+                  312.0625,
+                  22
+                ]
+              },
+              {
+                "text": "Will Sporting CP win on 2026-12-22?",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x0262ef735f00eb49e95e5f354f87be6a1f000300000000000000000000000000",
+                "box": [
+                  55,
+                  746.5,
+                  249.59375,
+                  22
+                ]
+              },
+              {
+                "text": "Israel x Iran ceasefire continues through December 31?",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x1c4c6a698f0591ddf0c96e1beb56f8c75112ef849331bf3b0388f14830a7421d",
+                "box": [
+                  55,
+                  782.5,
+                  372.15625,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 22, 2:50PM-2:55PM ET",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x016503db9174438e5a9dc67ae3f6f8f599000000000000000000000000000000",
+                "box": [
+                  55,
+                  818.5,
+                  376.40625,
+                  22
+                ]
+              }
+            ]
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\nUSDC",
+            "box": [
+              907,
+              305,
+              611,
+              372
+            ],
+            "plot": [
+              964,
+              354,
+              537,
+              261
+            ],
+            "links": []
+          },
+          {
+            "title": "About this market",
+            "text": "About this market\nQuestion\nEvent\nOutcomes\nEnds\nValorant: BBL Esports vs Eternal Fire (BO5) - TESFED Turkish Cup Playoffs\nValorant: BBL Esports vs Eternal Fire (BO5) - TESFED Turkish Cup Playoffs\nBBL Esports / Eternal Fire\n2026-12-22 21:00:00",
+            "box": [
+              40,
+              725,
+              1478,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Price by outcome",
+            "text": "Price by outcome\nBBL Esports\nEternal Fire",
+            "box": [
+              40,
+              877,
+              983,
+              334
+            ],
+            "plot": [
+              90,
+              926,
+              916,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "USDC traded by outcome",
+            "text": "USDC traded by outcome\nBBL Esports\nEternal Fire",
+            "box": [
+              1031,
+              877,
+              487,
+              334
+            ],
+            "plot": [
+              1073,
+              926,
+              428,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "Spread",
+            "text": "Spread\nBBL Esports\nEternal Fire",
+            "box": [
+              40,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              87,
+              1268,
+              671,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Liquidity within 5\u00a2 of the mid",
+            "text": "Liquidity within 5\u00a2 of the mid\nBBL Esports\nEternal Fire",
+            "box": [
+              783,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              832,
+              1268,
+              669,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Latest trades",
+            "text": "Latest trades\nTime\nOutcome\nSide\nPrice\nShares\nUSDC\n2026-12-22 20:13:59\nEternal Fire\nSELL\n99.9%\n200.00\n$199.80\n2026-12-22 20:13:28\nEternal Fire\nSELL\n99.9%\n56.99\n$56.93\n2026-12-22 20:13:17\nEternal Fire\nSELL\n99.9%\n180.10\n$179.92\n2026-12-22 20:13:12\nEternal Fire\nSELL\n99.9%\n3.54 K\n$3.53K\n2026-12-22 20:12:",
+            "box": [
+              40,
+              1523,
+              1478,
+              334
+            ],
+            "plot": null,
+            "links": []
+          }
+        ],
+        "second market": [
+          {
+            "title": "Markets named",
+            "text": "Markets named\n16.0 K",
+            "box": [
+              40,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Markets traded",
+            "text": "Markets traded\n1.08 K",
+            "box": [
+              412,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Trades",
+            "text": "Trades\n27.4 K",
+            "box": [
+              783,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\n$2.14M",
+            "box": [
+              1155,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Most traded markets",
+            "text": "Most traded markets\nMarket\nTrades\nUSDC\nLast trade\nPrice\nDelaware vs. Miami (OH)\n831\n$591K\nDelaware\n46.0%\nInter Milano vs. Lazio Rome: O/U 2.5\n278\n$398K\nUnder\n37.0%\nInter Milano vs. Lazio Rome: O/U 3.5\n164\n$154K\nUnder\n62.0%\nDota 2: V vs Zero Tenacity - Game 1 Winner\n1.80 K\n$91K\nV\n99.9%\nValorant: BBL ",
+            "box": [
+              40,
+              305,
+              859,
+              372
+            ],
+            "plot": null,
+            "links": [
+              {
+                "text": "Delaware vs. Miami (OH)",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x01e7b08ad519b5e5560847cb75d865b615000000000000000000000000000000",
+                "box": [
+                  55,
+                  386.5,
+                  167.46875,
+                  22
+                ]
+              },
+              {
+                "text": "Inter Milano vs. Lazio Rome: O/U 2.5",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x011aff88a7c2da98da30bda66502139ac4000000000000000000000000000000",
+                "box": [
+                  55,
+                  422.5,
+                  245.421875,
+                  22
+                ]
+              },
+              {
+                "text": "Inter Milano vs. Lazio Rome: O/U 3.5",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x018fd2982d23cdfee7fb48cec2211c92d0000000000000000000000000000000",
+                "box": [
+                  55,
+                  458.5,
+                  245.21875,
+                  22
+                ]
+              },
+              {
+                "text": "Dota 2: V vs Zero Tenacity - Game 1 Winner",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x010e8b3030df87e69369192c962bc3a44c000000000000000000000000000000",
+                "box": [
+                  55,
+                  494.5,
+                  295.015625,
+                  22
+                ]
+              },
+              {
+                "text": "Valorant: BBL Esports vs Eternal Fire (BO5) - TESFED Turkish Cup Playoffs",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x015a7abae0778e800bebe787224dae4d1d000000000000000000000000000000",
+                "box": [
+                  55,
+                  530.5,
+                  501.859375,
+                  22
+                ]
+              },
+              {
+                "text": "Mavericks vs. Warriors",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x016a64deae33c1ad85470bd7b20614dc44000000000000000000000000000000",
+                "box": [
+                  55,
+                  566.5,
+                  154.6875,
+                  22
+                ]
+              },
+              {
+                "text": "Putin out as President of Russia by December 31, 2026?",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x6bd56627aa21311850825edb27e53434a0e17a4f782be0086bc07f71eee00d0d",
+                "box": [
+                  55,
+                  602.5,
+                  377.890625,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 22, 3:10PM-3:15PM ET",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x01eedd166510e32b9c74b9544695d4d942000000000000000000000000000000",
+                "box": [
+                  55,
+                  638.5,
+                  371.71875,
+                  22
+                ]
+              },
+              {
+                "text": "Will SC Braga win on 2026-12-22?",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x020cb41af29fec6ee75c192042e81a2011000300000000000000000000000000",
+                "box": [
+                  55,
+                  674.5,
+                  231.65625,
+                  22
+                ]
+              },
+              {
+                "text": "SC Braga vs. Acad\u00e9mico de Viseu FC: O/U 2.5",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x01559bb7fad51933904d8971a116b9dfd3000000000000000000000000000000",
+                "box": [
+                  55,
+                  710.5,
+                  312.0625,
+                  22
+                ]
+              },
+              {
+                "text": "Will Sporting CP win on 2026-12-22?",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x0262ef735f00eb49e95e5f354f87be6a1f000300000000000000000000000000",
+                "box": [
+                  55,
+                  746.5,
+                  249.59375,
+                  22
+                ]
+              },
+              {
+                "text": "Israel x Iran ceasefire continues through December 31?",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x1c4c6a698f0591ddf0c96e1beb56f8c75112ef849331bf3b0388f14830a7421d",
+                "box": [
+                  55,
+                  782.5,
+                  372.15625,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 22, 2:50PM-2:55PM ET",
+                "href": "/d/pmrt-markets/markets?from=now-30m&to=now&timezone=utc&var-market=0x016503db9174438e5a9dc67ae3f6f8f599000000000000000000000000000000",
+                "box": [
+                  55,
+                  818.5,
+                  376.40625,
+                  22
+                ]
+              }
+            ]
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\nUSDC",
+            "box": [
+              907,
+              305,
+              611,
+              372
+            ],
+            "plot": [
+              964,
+              354,
+              537,
+              261
+            ],
+            "links": []
+          },
+          {
+            "title": "About this market",
+            "text": "About this market\nQuestion\nEvent\nOutcomes\nEnds\nDota 2: V vs Zero Tenacity - Game 1 Winner\nDota 2: V vs Zero Tenacity (BO3) - EPL Masters Group A\nV / Zero Tenacity\n2026-12-23 01:00:00",
+            "box": [
+              40,
+              725,
+              1478,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Price by outcome",
+            "text": "Price by outcome\nV\nZero Tenacity",
+            "box": [
+              40,
+              877,
+              983,
+              334
+            ],
+            "plot": [
+              90,
+              926,
+              916,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "USDC traded by outcome",
+            "text": "USDC traded by outcome\nV\nZero Tenacity",
+            "box": [
+              1031,
+              877,
+              487,
+              334
+            ],
+            "plot": [
+              1078,
+              926,
+              423,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "Spread",
+            "text": "Spread\nV\nZero Tenacity",
+            "box": [
+              40,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              87,
+              1268,
+              671,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Liquidity within 5\u00a2 of the mid",
+            "text": "Liquidity within 5\u00a2 of the mid\nV\nZero Tenacity",
+            "box": [
+              783,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              843,
+              1268,
+              658,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Latest trades",
+            "text": "Latest trades\nTime\nOutcome\nSide\nPrice\nShares\nUSDC\n2026-12-22 20:16:41\nV\nSELL\n99.9%\n18.11\n$18.09\n2026-12-22 20:16:20\nV\nSELL\n99.9%\n268.00\n$267.73\n2026-12-22 20:16:00\nV\nSELL\n99.9%\n98.76\n$98.66\n2026-12-22 20:15:47\nV\nSELL\n99.9%\n10.00\n$9.99\n2026-12-22 20:15:32\nV\nSELL\n99.9%\n214.63\n$214.42\n2026-12-22 20:15:",
+            "box": [
+              40,
+              1523,
+              1478,
+              334
+            ],
+            "plot": null,
+            "links": []
+          }
+        ]
+      },
+      "readings": []
+    }
+  },
+  "problems": [],
+  "stats_after": {
+    "read_utc": "2026-12-22T20:18:20Z",
+    "frames_per_second": 7291.51111111111,
+    "connections_open": 65.0,
+    "normalizer_behind_seconds": 0.11737370491027832,
+    "rows_stored_per_second": 3380.555555555555,
+    "alerts_firing": 0.0,
+    "disk_used_ratio": 0.46863581211363536,
+    "lanes_up": 2.0,
+    "receive_to_broker_p99_seconds": 0.09965393236714977,
+    "receive_to_processed_p99_seconds": 0.24829593155231358,
+    "cpu_cores": [
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "normalizer",
+          "lane": "1"
+        },
+        "value": 0.1315555555555559
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "sink"
+        },
+        "value": 0.019111111111111256
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "normalizer",
+          "lane": "0"
+        },
+        "value": 0.15288888888888877
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "capture",
+          "lane": "0"
+        },
+        "value": 0.2586666666666663
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "capture",
+          "lane": "1"
+        },
+        "value": 0.22488888888888897
+      }
+    ],
+    "markets_named": 15960.0,
+    "markets_traded": 1084.0,
+    "trades": 28250.0,
+    "usdc_traded": 2131801.7434529723,
+    "rows_in_clickhouse": 10252381.0
+  }
+}
