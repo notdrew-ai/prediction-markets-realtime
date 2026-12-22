@@ -7,9 +7,10 @@ which loads the same markets once a day.
 
 **Status:** the platform is built and tested on live data on GitHub-hosted runners: capture
 (M1), books and the tick store (M2), failure tests, checkpoints and monitoring (M3), and
-market names, dashboards and phone alerts (M4). It isn't running 24/7 yet: the free
-Oracle Cloud Arm VM it's meant for has had no capacity since 2026-12-18, and a workflow
-keeps asking for one.
+market names, dashboards and phone alerts (M4). Since 2026-12-22 it runs 24/7 on a small
+paid VPS ([ADR 0016](docs/adr/0016-paid-vps.md)), after Oracle's free tier stayed full. That
+host's cores are slower than the runners', so its normalizer runs seconds behind the feed;
+spreading the work over more cores is next.
 
 ## What's measured
 

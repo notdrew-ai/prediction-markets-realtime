@@ -40,3 +40,10 @@ firewall lets in SSH only, and every service port stays bound to 127.0.0.1
   disks are SSDs, not NVMe, so throughput and lag are measured on the host, not assumed.
 - Retention (ADR 0003) was sized for 200 GB; the DiskSpace alerts (70% and 85%) say
   if the host's real rates differ.
+- **First measurement on the host** (2026-12-22, 15:08 UTC, ~10 minutes after start, at
+  7,409 frames a second): capture and the normalizer each used about one full core, and
+  the normalizer ran 12.9 s behind the newest record (p99 receive to processed 29.5 s),
+  where the runners stayed near a second at twice the rate. The host's CPU counters add up
+  to ~3.9 of its 6 cores, with steal reported as 0, so part of each second never reaches
+  the VM. One process per core is the limit, and the feed's evening peaks are about twice
+  this rate: the fix is ADR 0007's scale-out path, lanes, or a faster host.
