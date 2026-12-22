@@ -7,6 +7,7 @@ import json
 import re
 import threading
 import urllib.request
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import ClassVar
@@ -217,8 +218,16 @@ def test_scrape_targets_and_receivers_are_compose_services():
         }
         assert lanes_seen == {str(i) for i in range(int(count))}
     am = yaml.safe_load((ROOT / "docker/monitoring/alertmanager/alertmanager.yml").read_text())
-    urls = [w["url"] for r in am["receivers"] for w in r.get("webhook_configs", [])]
-    assert urls == ["http://alertlog:9095/alerts"] and "alertlog" in compose
+    hooks = {r["name"]: w for r in am["receivers"] for w in r.get("webhook_configs", [])}
+    assert "alertlog" in compose and {name: w["url"] for name, w in hooks.items()} == {
+        "log": "http://alertlog:9095/alerts",
+        "heartbeat": "http://alertlog:9095/heartbeat",
+    }
+    # One heartbeat a minute: Alertmanager skips a repeat that comes a moment too early, so
+    # repeating has to be allowed sooner than the groups are flushed
+    [watchdog] = [r for r in am["route"]["routes"] if r["receiver"] == "heartbeat"]
+    assert (watchdog["group_interval"], watchdog["repeat_interval"]) == ("1m", "30s")
+    assert hooks["heartbeat"]["send_resolved"] is False
 
 
 # --- the alert log ----------------------------------------------------------------------
@@ -268,6 +277,123 @@ def test_alert_log_serves_alertmanagers_webhook(tmp_path):
     finally:
         server.shutdown()
     assert len((tmp_path / "alerts.jsonl").read_text().splitlines()) == 1
+
+
+# --- the dead man's switch ------------------------------------------------------------------
+
+WATCHDOG = {
+    "receiver": "heartbeat",
+    "alerts": [{"status": "firing", "labels": {"alertname": "Watchdog", "severity": "none"}}],
+}
+
+
+class FakeCheck(BaseHTTPRequestHandler):
+    """Stands in for healthchecks.io: counts the requests to /ping/<id>, answers ``answer``."""
+
+    answer: ClassVar[tuple[int, bytes]] = (200, b"OK")
+    paths: ClassVar[list[str]] = []
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        cls = type(self)
+        cls.paths.append(self.path)
+        self.send_response(cls.answer[0])
+        self.send_header("Content-Length", str(len(cls.answer[1])))
+        self.end_headers()
+        self.wfile.write(cls.answer[1])
+
+
+def serve(handler: type[BaseHTTPRequestHandler]) -> tuple[ThreadingHTTPServer, str]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}"
+
+
+def test_only_a_firing_watchdog_reaches_the_outside_check():
+    check = type("Check", (FakeCheck,), {"paths": []})
+    server, base = serve(check)
+    try:
+        heartbeat = alertlog.Heartbeat(f"{base}/ping/secret-id")
+        [firing] = alertlog.entries(WATCHDOG, 1.0)
+        assert heartbeat.beat([firing]) and check.paths == ["/ping/secret-id"]
+        # Nothing to pass on, and nothing wrong either
+        assert heartbeat.beat([{**firing, "status": "resolved"}])
+        assert heartbeat.beat(alertlog.entries(PAYLOAD, 1.0))
+        assert len(check.paths) == 1 and heartbeat.counts() == {"sent": 1, "failed": 0}
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [((404, b"not found"), "HTTP 404"), ((200, b"OK (not found)"), "OK (not found)"), (None, "URLError")],
+)
+def test_a_heartbeat_that_fails_is_counted_and_never_shows_its_url(caplog, answer, why):
+    check = type("Check", (FakeCheck,), {"paths": [], "answer": answer})
+    server, base = serve(check)
+    if answer is None:  # nothing listens
+        server.shutdown()
+        server.server_close()
+    try:
+        heartbeat = alertlog.Heartbeat(f"{base}/ping/secret-id")
+        assert not heartbeat.beat(alertlog.entries(WATCHDOG, 1.0))
+        assert heartbeat.counts() == {"sent": 0, "failed": 1}
+        assert why in caplog.text and "secret-id" not in caplog.text and base not in caplog.text
+    finally:
+        if answer is not None:
+            server.shutdown()
+    with pytest.raises(ValueError, match="must be http") as err:
+        alertlog.Heartbeat("hc-ping.example/secret-id")
+    assert "secret-id" not in str(err.value)
+
+
+def test_alertmanager_hears_when_the_outside_check_did_not(tmp_path):
+    """A 502 makes Alertmanager try again and count a failure, so AlertsNotDelivered fires."""
+    check = type("Check", (FakeCheck,), {"paths": []})
+    check_server, check_base = serve(check)
+    sink = alertlog.AlertLog(tmp_path / "alerts.jsonl")
+    heartbeat = alertlog.Heartbeat(f"{check_base}/ping/x")
+    server, base = serve(alertlog.handler_for(sink, None, heartbeat))
+    unset, unset_base = serve(alertlog.handler_for(sink))
+    try:
+
+        def post(to: str) -> int:
+            body = json.dumps(WATCHDOG).encode()
+            request = urllib.request.Request(f"{to}/heartbeat", body, {"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(request, timeout=5) as response:
+                    return response.status
+            except urllib.error.HTTPError as exc:
+                return exc.code
+
+        assert post(base) == 200
+        check.answer = (503, b"")
+        assert post(base) == 502
+        assert post(unset_base) == 200  # no HEARTBEAT_URL: nothing to pass on, and no alert about it
+        with urllib.request.urlopen(f"{base}/healthz", timeout=5) as response:
+            assert json.load(response)["heartbeat"] == {"sent": 1, "failed": 1}
+    finally:
+        for s in (check_server, server, unset):
+            s.shutdown()
+    assert sink.received == 0  # heartbeats aren't alerts: the log stays readable
+
+
+def test_chaos_heartbeats_may_not_go_quiet_for_the_checks_period():
+    def line(second: int) -> str:
+        at = datetime.fromtimestamp(second, UTC).strftime("%d/%b/%Y %H:%M:%S")
+        return f'172.18.0.9 - - [{at}] "GET / HTTP/1.1" 200 -'
+
+    start = 1_766_100_000
+    noise = "Serving HTTP on 0.0.0.0 port 8000 (http://0.0.0.0:8000/) ..."
+    beats = [line(start + s) for s in range(-30, 600, 60)]
+    report = monitoring.judge_heartbeat([noise, *beats], start, start + 600)
+    assert report == {"heartbeats": 10, "seconds": 600, "longest_silence_s": 60, "ok": True}
+    without = [b for i, b in enumerate(beats) if i not in (4, 5)]  # two missed in a row
+    late = monitoring.judge_heartbeat(without, start, start + 600)
+    assert late["longest_silence_s"] == 180 and not late["ok"]
+    assert not monitoring.judge_heartbeat([noise], start, start + 60)["ok"]
 
 
 # --- alerts to a phone through ntfy -------------------------------------------------------

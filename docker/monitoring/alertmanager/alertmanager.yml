@@ -10,13 +10,15 @@ route:
   group_interval: 5m
   repeat_interval: 4h
   routes:
-    # The always-firing Watchdog proves the pipeline works; a dead man's switch service
-    # (alerts if it stops hearing it) is the receiver it's meant for.
+    # The always-firing Watchdog, once a minute: a dead man's switch. The alert log passes
+    # each one to a check outside this host (HEARTBEAT_URL), which rings the phone when they
+    # stop. repeat_interval is under group_interval so that every minute's flush sends:
+    # at exactly a minute, each one would arrive a moment too early and be skipped.
     - receiver: heartbeat
       matchers: ['alertname="Watchdog"']
       group_wait: 0s
       group_interval: 1m
-      repeat_interval: 5m
+      repeat_interval: 30s
 
 receivers:
   - name: log
@@ -24,6 +26,9 @@ receivers:
       - url: http://alertlog:9095/alerts
         send_resolved: true
   - name: heartbeat
+    webhook_configs:
+      - url: http://alertlog:9095/heartbeat
+        send_resolved: false
 
 # One cause, one alert: when a service is down, the alerts that follow from it are held.
 inhibit_rules:

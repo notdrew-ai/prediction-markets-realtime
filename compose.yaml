@@ -211,7 +211,7 @@ services:
       - --storage.path=/alertmanager
       - --cluster.listen-address= # one instance: no gossip port
     volumes:
-      - ./docker/monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./docker/monitoring/alertmanager:/etc/alertmanager:ro
       - alertmanager-data:/alertmanager
     ports:
       - "127.0.0.1:9093:9093"
@@ -222,7 +222,9 @@ services:
       retries: 30
     restart: unless-stopped
 
-  alertlog: # Alertmanager's receiver: a log, and your phone through ntfy if NTFY_TOPIC is set
+  # Alertmanager's receiver: a log, your phone through ntfy if NTFY_TOPIC is set, and the
+  # heartbeat of a dead man's switch if HEARTBEAT_URL is set
+  alertlog:
     image: pmrt-app:local
     build:
       context: .
@@ -232,6 +234,7 @@ services:
     environment:
       NTFY_TOPIC: ${NTFY_TOPIC:-}
       NTFY_URL: ${NTFY_URL:-https://ntfy.sh}
+      HEARTBEAT_URL: ${HEARTBEAT_URL:-}
     volumes:
       - alertlog-data:/var/log/pmrt
     restart: unless-stopped

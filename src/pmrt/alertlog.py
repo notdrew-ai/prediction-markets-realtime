@@ -12,6 +12,13 @@ notification that opens the alert's runbook section. Sending happens on a backgr
 thread with retries, so a slow or failing ntfy never holds up the log. The topic name is
 the only key to the topic, so it is never logged.
 
+With ``HEARTBEAT_URL`` set, this is also the last step of a dead man's switch. Alertmanager
+sends the always-firing Watchdog to ``/heartbeat`` every minute, and each one becomes a
+request to that URL, a check at an outside service (healthchecks.io). When the requests
+stop, because the host, Docker, Prometheus, Alertmanager or this service is down, that
+service raises the alarm: nothing on a dead host could. The URL is the check's only key,
+so it is never logged either.
+
     python -m pmrt.alertlog --port 9095 --out /var/log/pmrt/alerts.jsonl
 """
 
@@ -199,10 +206,49 @@ class Ntfy:
                 return
 
 
-def handler_for(sink: AlertLog, notifier: Ntfy | None = None) -> type[BaseHTTPRequestHandler]:
+class Heartbeat:
+    """Passes the Watchdog on to a check outside this host, once per notification. A failed
+    request is Alertmanager's to retry and count (its AlertsNotDelivered alert), so there
+    are no retries here."""
+
+    def __init__(self, url: str, *, timeout_s: float = 10.0) -> None:
+        if not url.startswith(("https://", "http://")):
+            raise ValueError("HEARTBEAT_URL must be http(s)")  # never show the URL itself
+        self.url = url
+        self.timeout_s = timeout_s
+        self.sent = 0
+        self.failed = 0
+
+    def beat(self, records: list[dict[str, Any]]) -> bool:
+        """True unless a firing Watchdog couldn't be passed on."""
+        if not any(r.get("alertname") == "Watchdog" and r.get("status") == "firing" for r in records):
+            return True
+        try:
+            with urllib.request.urlopen(self.url, timeout=self.timeout_s) as response:  # noqa: S310
+                answer = response.read(200).decode(errors="replace").strip()
+            # healthchecks.io has answered some refusals with a 200: "OK (not found)", "OK (rate limited)"
+            problem = answer if "not found" in answer or "rate limited" in answer else None
+        except urllib.error.HTTPError as exc:
+            problem = f"HTTP {exc.code}"
+        except (OSError, ValueError) as exc:  # refused, no route, timed out
+            problem = type(exc).__name__
+        if problem is None:
+            self.sent += 1
+            return True
+        self.failed += 1
+        log.error("couldn't reach the heartbeat check (URL not shown): %s", problem)
+        return False
+
+    def counts(self) -> dict[str, int]:
+        return {"sent": self.sent, "failed": self.failed}
+
+
+def handler_for(
+    sink: AlertLog, notifier: Ntfy | None = None, heartbeat: Heartbeat | None = None
+) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
-            if self.path != "/alerts":
+            if self.path not in ("/alerts", "/heartbeat"):
                 self.send_error(404)
                 return
             length = int(self.headers.get("Content-Length") or 0)
@@ -215,9 +261,14 @@ def handler_for(sink: AlertLog, notifier: Ntfy | None = None) -> type[BaseHTTPRe
             except (ValueError, AttributeError, TypeError):
                 self.send_error(400, "not an Alertmanager webhook payload")
                 return
-            sink.write(records)
-            if notifier is not None:
-                notifier.notify(records)
+            if self.path == "/heartbeat":
+                if heartbeat is not None and not heartbeat.beat(records):
+                    self.send_error(502, "the heartbeat check didn't take it")  # Alertmanager tries again
+                    return
+            else:
+                sink.write(records)
+                if notifier is not None:
+                    notifier.notify(records)
             self.send_response(200)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -229,6 +280,8 @@ def handler_for(sink: AlertLog, notifier: Ntfy | None = None) -> type[BaseHTTPRe
             health: dict[str, Any] = {"ok": True, "received": sink.received}
             if notifier is not None:
                 health["ntfy"] = notifier.counts()
+            if heartbeat is not None:
+                health["heartbeat"] = heartbeat.counts()
             body = json.dumps(health).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -247,19 +300,31 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default="0.0.0.0")  # noqa: S104 (the container network)
     parser.add_argument("--port", type=int, default=int(os.environ.get("ALERTLOG_PORT", "9095")))
     parser.add_argument("--out", type=Path, default=Path(os.environ.get("ALERTLOG_PATH", "alerts.jsonl")))
+    parser.add_argument(
+        "--health", action="store_true", help="print the running alert log's counts and exit (docker exec)"
+    )
     args = parser.parse_args(argv)
+    if args.health:
+        with urllib.request.urlopen(f"http://127.0.0.1:{args.port}/healthz", timeout=5) as response:
+            print(response.read().decode())
+        return 0
     logging.basicConfig(
         level="INFO", format="%(asctime)s %(levelname)s %(name)s %(message)s", stream=sys.stdout
     )
     topic = os.environ.get("NTFY_TOPIC", "").strip()
     notifier = Ntfy(topic, os.environ.get("NTFY_URL") or NTFY_URL) if topic else None
-    server = ThreadingHTTPServer((args.host, args.port), handler_for(AlertLog(args.out), notifier))
+    check = os.environ.get("HEARTBEAT_URL", "").strip()
+    heartbeat = Heartbeat(check) if check else None
+    server = ThreadingHTTPServer((args.host, args.port), handler_for(AlertLog(args.out), notifier, heartbeat))
     log.info(
-        "listening on %s:%d, writing %s%s",
+        "listening on %s:%d, writing %s%s%s",
         args.host,
         args.port,
         args.out,
         f", and sending to ntfy at {notifier.url} (topic not shown)" if notifier else "",
+        ", with a heartbeat to an outside check (URL not shown)"
+        if heartbeat
+        else "; no HEARTBEAT_URL, so nothing outside this host would notice it die",
     )
     with contextlib.suppress(KeyboardInterrupt):
         server.serve_forever()
