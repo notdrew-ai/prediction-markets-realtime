@@ -128,9 +128,16 @@ SQL = {  # {since}: the dashboards' time range
     "usdc_traded": "SELECT sum(price * size) / 1e6 AS v FROM pm.trades FINAL WHERE {since}",
     "rows_in_clickhouse": "SELECT sum(rows) AS v FROM system.parts WHERE database = 'pm' AND active",
 }
-# The Markets dashboard offers only markets whose best price or size changed in the range:
-# the others have no price chart to draw
-WITH_BOOK = "SELECT DISTINCT market FROM pm.tob WHERE {since}"
+# How much each market's charts have to show in the range: the minutes in which its best
+# price or size changed, how far an outcome's price moved, and the minutes with a spread
+MOVES = """SELECT market, max(swing) AS swing, max(minutes) AS minutes FROM (
+    SELECT market, asset_id, (max(bid + ask) - min(bid + ask)) / 2e6 AS swing,
+        uniqExact(intDiv(ts, 60000)) AS minutes
+    FROM pm.tob WHERE {since} AND bid IS NOT NULL AND ask IS NOT NULL
+    GROUP BY market, asset_id
+) GROUP BY market"""
+SPREADS = """SELECT market, uniqExact(minute) AS minutes FROM pm.depth_1m
+WHERE {since_minute} AND spread IS NOT NULL GROUP BY market"""
 
 
 class Clip:
@@ -283,7 +290,9 @@ class Sources:
         user = os.environ.get("CLICKHOUSE_USER", "pmrt")
         secret = os.environ.get("CLICKHOUSE_PASSWORD", "")
         self.auth = "Basic " + base64.b64encode(f"{user}:{secret}".encode()).decode()
-        self.since = f"ts >= toUnixTimestamp64Milli(now64(3) - INTERVAL {float(minutes):g} MINUTE)"
+        self.minutes = float(minutes)
+        start = f"toUnixTimestamp64Milli(now64(3) - INTERVAL {self.minutes:g} MINUTE)"
+        self.since, self.since_minute = f"ts >= {start}", f"minute >= {start}"
 
     def promql(self, expr: str) -> Any:
         url = f"{self.prometheus}/api/v1/query?" + urllib.parse.urlencode({"query": expr})
@@ -293,7 +302,7 @@ class Sources:
         return [{"labels": v["metric"], "value": float(v["value"][1])} for v in values] or None
 
     def sql(self, query: str) -> list[dict[str, Any]]:
-        body = (query.format(since=self.since) + "\nFORMAT JSON").encode()
+        body = (query.format(since=self.since, since_minute=self.since_minute) + "\nFORMAT JSON").encode()
         return get_json(self.clickhouse, {"Authorization": self.auth}, body)["data"]
 
     def stats(self) -> dict[str, Any]:
@@ -314,8 +323,38 @@ class Sources:
                 print(f"couldn't read {key}: {exc!r}")
         return out
 
-    def markets_with_book(self) -> set[str]:
-        return {row["market"] for row in self.sql(WITH_BOOK)}
+    def richness(self) -> dict[str, dict[str, float]]:
+        out = {
+            r["market"]: {"swing": float(r["swing"]), "minutes": float(r["minutes"]), "spread_minutes": 0.0}
+            for r in self.sql(MOVES)
+        }
+        for r in self.sql(SPREADS):
+            if r["market"] in out:
+                out[r["market"]]["spread_minutes"] = float(r["minutes"])
+        return out
+
+
+def pick(
+    markets: list[str], rich: dict[str, dict[str, float]], minutes: float, other_than: set[str]
+) -> str | None:
+    """Of these markets (in the table's order), the one whose charts have most to show: its
+    book changed in most minutes of the range and it has spreads, and of those, the one
+    whose price moved most. A market with no book change in the range has no price chart."""
+    pool = [m for m in markets if m in rich and m not in other_than]
+    full = [m for m in pool if min(rich[m]["minutes"], rich[m]["spread_minutes"]) >= 0.4 * minutes]
+    if full:
+        return max(full, key=lambda m: rich[m]["swing"])  # max keeps the first of equals
+    return max(pool, key=lambda m: rich[m]["minutes"] + rich[m]["spread_minutes"]) if pool else None
+
+
+def table_markets(panels: list[dict[str, Any]]) -> list[tuple[dict[str, Any], str]]:
+    """The table's rows on screen, top down: (link, market)."""
+    rows: list[tuple[dict[str, Any], str]] = []
+    for link in panel(panels, "Most traded markets")["links"]:
+        market = market_of(link["href"] or "")
+        if market and all(market != m for _, m in rows):
+            rows.append((link, market))
+    return rows
 
 
 def board(uid: str) -> dict[str, Any]:
@@ -346,6 +385,14 @@ def film_markets(
     queries.settle(page)
     page.wait_for_timeout(2000)
     panels = clip.geometry("first market")
+    # Start on the market in the table with the most to show, if the dashboard's first pick isn't
+    rich = sources.richness()
+    first = pick([m for _, m in table_markets(panels)], rich, sources.minutes, set())
+    if first and first != market_of(page.url):
+        page.goto(f"{url}&var-market={urllib.parse.quote(first)}", wait_until="networkidle", timeout=120_000)
+        queries.settle(page)
+        page.wait_for_timeout(2000)
+        panels = clip.geometry("first market")
     # Where the pointer waits: in the market's row header, away from every chart's tooltip
     try:
         about = panel(panels, "About this market")["box"]
@@ -354,7 +401,8 @@ def film_markets(
         rest = (WIDTH * 0.8, 40.0)
     page.mouse.move(*rest)
     page.evaluate(SETTLE_JS)
-    clip.mark("first market", market=market_of(page.url))
+    shown = market_of(page.url)
+    clip.mark("first market", market=shown, **rich.get(shown or "", {}))
     clip.shot(2.0)
 
     # Over the price chart, left to right: Grafana's tooltip gives each outcome's price
@@ -376,29 +424,26 @@ def film_markets(
     # Another market from the table: the pointer goes to it and clicks it. If that fails,
     # the clip keeps what it has and meta.json says why: nothing is staged to look like it.
     try:
-        click_another(clip, queries, sources, panels, rest)
+        click_another(clip, queries, sources, rich, rest)
     except (LookupError, TimeoutError, OSError, ValueError, PlaywrightError) as exc:
         problems.append(f"click on another market: {exc!r}")
     return clip
 
 
 def click_another(
-    clip: Clip, queries: Queries, sources: Sources, panels: list[dict[str, Any]], rest: tuple[float, float]
+    clip: Clip,
+    queries: Queries,
+    sources: Sources,
+    rich: dict[str, dict[str, float]],
+    rest: tuple[float, float],
 ) -> None:
     page = clip.page
-    shown, with_book = market_of(page.url), sources.markets_with_book()
-    panels = clip.geometry("before click")  # the table as it is now
-    rows: list[tuple[dict[str, Any], str]] = []
-    for link in panel(panels, "Most traded markets")["links"]:
-        market = market_of(link["href"] or "")
-        if market and market in with_book and all(market != m for _, m in rows):
-            rows.append((link, market))
-    # The first market down the table other than the one shown (if the address doesn't say
-    # which that is, the first of these: the dashboard picks the same way)
-    others = [(link, m) for link, m in rows if m != shown] if shown else rows[1:]
-    if not others:
-        raise LookupError(f"no other market in the table has a price chart ({len(rows)} do)")
-    link, market = others[0]
+    shown = market_of(page.url)
+    rows = table_markets(clip.geometry("before click"))  # the table as it is now
+    market = pick([m for _, m in rows], rich, sources.minutes, {shown or ""})
+    if market is None:
+        raise LookupError(f"no other market in the table has a price chart ({len(rows)} rows)")
+    link = next(link for link, m in rows if m == market)
     box = link["box"]
     x, y = box[0] + min(box[2] * 0.35, 160), box[1] + box[3] / 2
     before, asked = page.url, queries.started
@@ -406,7 +451,7 @@ def click_another(
     under = market_of(page.evaluate(LINK_AT_JS, [x, y]) or "")
     if under != market:
         raise LookupError(f"the pointer is on {under}, not {market}: the table changed")
-    clip.mark("click", market=market, text=link["text"])
+    clip.mark("click", market=market, text=link["text"], **rich[market])
     for i in range(4):
         ring(clip, i / 10)
         clip.shot()
