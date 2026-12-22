@@ -39,11 +39,12 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, sync_playwright
 from screenshots import DASHBOARDS, wait_for_grafana, window_height
 
-WIDTH, SCALE, FPS = 1400, 2, 30  # under 1440 px wide, Grafana keeps its menu closed
+WIDTH, SCALE, FPS = 1600, 2, 30  # as wide as the screenshots, so no panel title is cut short
 FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
 
 # A pointer and a click ring drawn by the page itself, so the screenshots show them
-# (headless Chrome draws no cursor), and Grafana's menu closed, so it doesn't cover panels.
+# (headless Chrome draws no cursor), and Grafana's menu closed: from 1440 px wide it would
+# open docked by default, beside the panels.
 INIT_JS = """(() => {
   try {
     localStorage.setItem('grafana.navigation.docked', 'false');
@@ -76,8 +77,8 @@ INIT_JS = """(() => {
   document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', install) : install();
 })();"""
 
-# Every panel's place on the page, in CSS pixels: its title, and for charts the plot area
-# (uPlot's overlay), and for tables each link with its address
+# Every panel's place on the page, in CSS pixels: its title, the text it shows (a stat's
+# number), and for charts the plot area (uPlot's overlay), and for tables each link
 PANELS_JS = """() => {
   const box = (e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
   const header = 'data-testid Panel header ';
@@ -89,6 +90,7 @@ PANELS_JS = """() => {
       : el.querySelector(`[data-testid^="${header}"]`))?.getAttribute('data-testid') || '';
     return {
       title: (el.querySelector('h2')?.innerText || id.slice(header.length)).trim(),
+      text: el.innerText.trim().slice(0, 300),
       box: box(el),
       plot: over ? box(over) : null,
       links: [...el.querySelectorAll('a[href]')]
@@ -326,7 +328,12 @@ def film_markets(
     queries.settle(page)
     page.wait_for_timeout(2000)
     panels = clip.geometry("first market")
-    rest = (WIDTH * 0.72, 360.0)  # where the pointer waits, away from the charts
+    # Where the pointer waits: in the market's row header, away from every chart's tooltip
+    try:
+        about = panel(panels, "About this market")["box"]
+        rest = (about[0] + about[2] * 0.8, about[1] - 20)
+    except LookupError:
+        rest = (WIDTH * 0.8, 40.0)
     page.mouse.move(*rest)
     page.evaluate(SETTLE_JS)
     clip.mark("first market", market=market_of(page.url))
