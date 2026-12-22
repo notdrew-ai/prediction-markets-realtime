@@ -41,7 +41,7 @@ async def follow(tokens, seconds, first, trades):
                 if kind == "book" and event["asset_id"] not in first:
                     first[event["asset_id"]] = event.get("last_trade_price")
                 elif kind == "last_trade_price" and trades is not None:
-                    trades.append((event["asset_id"], to_units(event.get("price"))))
+                    trades.append((event["asset_id"], to_units(event.get("price")), int(event["timestamp"]), event.get("side"), float(event.get("size") or 0)))
 
 
 def main():
@@ -92,25 +92,35 @@ def main():
                 pairs["add to 1" + (" (both 0.5)" if x == 500_000 else "")] += 1
             else:
                 pairs["don't add to 1" + (", one is 0.5" if 500_000 in (x, y) else "")] += 1
-    own, market_last = {}, {}
-    for asset, price in trades:
-        own[asset] = price
-        market_last[asset] = price
-        if asset in sibling and price is not None:
-            market_last[sibling[asset]] = 1_000_000 - price
-    after = Counter()
+    by = {}
+    for n, (asset, price, ts, side, size) in enumerate(trades):
+        by.setdefault(asset, []).append((ts, n, price, side))
+    after, detail = Counter(), Counter()
     for asset, v in second.items():
-        now = to_units(v)
-        before = to_units(first.get(asset))
-        if asset in own:
-            mirrored = market_last[asset]
-            after["own trades: " + ("= own last" if now == own[asset] else "= 1 - the sibling's later trade" if now == mirrored else "neither")] += 1
-        elif asset in market_last:
-            after["only the sibling traded: " + ("unchanged" if now == before and now != market_last[asset] else "= 1 - its last" if now == market_last[asset] and now != before else "both the same" if now == before else "neither")] += 1
-        else:
+        now, before = to_units(v), to_units(first.get(asset))
+        own = sorted(by.get(asset, []))
+        sib = [(ts, n, 1_000_000 - p, side) for ts, n, p, side in sorted(by.get(sibling.get(asset), []))]
+        both = sorted(own + sib)
+        if not both:
             after["no trades: " + ("unchanged" if now == before else "changed")] += 1
+            continue
+        kind = "own only" if not sib else "sibling only" if not own else "both traded"
+        def ago(rows):  # how many trades back is the server's price?
+            for k, row in enumerate(reversed(rows), 1):
+                if row[2] == now:
+                    return k
+            return None
+        last_ts = both[-1][0]
+        last_group = {row[2] for row in both if row[0] == last_ts}
+        verdict = ("last trade of either outcome" if both[-1][2] == now else "in the last trade's group (same ms)" if now in last_group
+                   else "last own trade" if own and own[-1][2] == now else f"{min(ago(both) or 99, 6)}{'+' if (ago(both) or 99) >= 6 and ago(both) else ''} trades back" if ago(both) else "unchanged" if now == before else "a price never seen")
+        after[f"{kind}: {verdict}"] += 1
+        if verdict == "a price never seen":
+            detail[f"off by {round(abs(now - both[-1][2]) / 10_000, 1) if now else None} cents"] += 1
+        sides = {row[3] for row in both if row[0] == last_ts}
+        detail[f"last side own={both[-1] in own} {both[-1][3]} -> {'match' if both[-1][2] == now else 'no'}"] += 1
     print(json.dumps({"tokens": len(first), "again": len(second), "trades": len(trades), "listed": raw, "soccer_tokens": len(soccer),
-                      "first_snapshot": forms, "pairs": pairs, "after": after, "soccer_end_minus_start_hours": hours.most_common(12)}, indent=1))
+                      "first_snapshot": forms, "pairs": pairs, "after": dict(after.most_common()), "detail": dict(detail.most_common(40)), "soccer_end_minus_start_hours": hours.most_common(12)}, indent=1))
 
 
 main()
