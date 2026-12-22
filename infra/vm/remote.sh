@@ -8,6 +8,7 @@
 #   status              the deployed commit, the containers, disk, and the main numbers
 #   deploy              the latest main (infra/vm/deploy.sh)
 #   rollback <commit>   an earlier commit of main, by its full 40-character hash
+#   drill               stop everything until the phone says so, then start it (infra/vm/drill.sh)
 #
 # Everything it prints lands in a public Actions log, so it prints no address, no setting
 # from .env and no service's own log lines.
@@ -36,12 +37,20 @@ ask() { # a label and a PromQL expression: one line per series it returns
       + ": \(.value[1] | tonumber * 1000 | round / 1000)"'
 }
 
+phone() { # what the alert log has sent since it started: counts only
+  docker compose --profile monitoring exec -T alertlog python -m pmrt.alertlog --health 2>/dev/null |
+    jq -r '"Sent to the phone: " + (if .ntfy then "\(.ntfy.sent), \(.ntfy.failed + .ntfy.dropped) failed" else "off (no NTFY_TOPIC)" end),
+      "Heartbeats sent: " + (if .heartbeat then "\(.heartbeat.sent), \(.heartbeat.failed) failed" else "off (no HEARTBEAT_URL)" end)' ||
+    echo "The alert log doesn't answer."
+}
+
 status() {
   cd "$DIR"
   echo "Commit: $(git log -1 --format='%h, %cs: %s')"
   echo "Server: $(uptime -p), load$(uptime | sed 's/.*load average://')"
   df -h / | awk 'NR == 2 {print "Disk: " $3 " of " $2 " used (" $5 ")"}'
   docker compose --profile monitoring --profile lanes ps --format 'table {{.Service}}\t{{.Status}}'
+  phone
   if ! curl -fsS -m 5 -o /dev/null "$PROMETHEUS/-/ready"; then
     echo "Prometheus doesn't answer, so no numbers."
     return
@@ -70,8 +79,9 @@ main() {
       fi
       detached bash "$DIR/infra/vm/deploy.sh" "$commit"
       ;;
+    drill) detached bash "$DIR/infra/vm/drill.sh" ;;
     *)
-      echo "Not allowed. This key can ask for: status, deploy, rollback <commit>"
+      echo "Not allowed. This key can ask for: status, deploy, rollback <commit>, drill"
       exit 1
       ;;
   esac

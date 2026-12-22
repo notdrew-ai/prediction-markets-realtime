@@ -9,8 +9,9 @@ fix waited until someone sat at that PC, and what the server measured reached th
 copy and paste instead of from a run anyone can open.
 
 ## Decision
-The `Server` workflow asks the server for one of three things: `status`, `deploy` (the
-latest `main`) or `rollback <commit>`.
+The `Server` workflow asks the server for one of four things: `status`, `deploy` (the
+latest `main`), `rollback <commit>`, or `drill` (stop everything until the phone says so,
+then start it again: [ADR 0015](0015-phone-alerts.md)).
 
 - **Nothing happens without an approval.** The key is a secret of the `production`
   environment. GitHub hands it to a run only after the required reviewer approves that run,
@@ -28,7 +29,7 @@ latest `main`) or `rollback <commit>`.
 - **A dropped connection doesn't stop a deploy halfway:** it runs on in a session of its own.
 
 `infra/vm/test-remote.sh` proves this on every change to these scripts, over a real sshd and
-sudo: the three requests work, and a shell, a terminal, a tunnel, a file copy, a second
+sudo: the four requests work, and a shell, a terminal, a tunnel, a file copy, a second
 command after an allowed one and a commit that isn't on `main` are all refused.
 
 ## Alternatives

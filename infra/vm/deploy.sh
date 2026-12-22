@@ -55,6 +55,17 @@ main() {
     *) echo "LANES in .env must be 1 or 2, not ${lanes}"; exit 1 ;;
   esac
   docker compose "${profiles[@]}" up -d --build --wait --wait-timeout 900 --remove-orphans
+
+  # Prometheus and Alertmanager read their files when they start, and compose doesn't
+  # notice a change inside a mounted file: restart one whose files are newer than it is
+  local service since
+  for service in prometheus alertmanager; do
+    since=$(docker inspect -f '{{.State.StartedAt}}' "$(docker compose "${profiles[@]}" ps -q "$service")")
+    if [[ -n $(find "docker/monitoring/$service" -type f -newermt "$since" -print -quit) ]]; then
+      echo "Restarting $service: its settings changed"
+      docker compose "${profiles[@]}" restart "$service"
+    fi
+  done
   docker compose "${profiles[@]}" ps --format 'table {{.Service}}\t{{.Status}}'
 }
 

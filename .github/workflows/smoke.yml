@@ -215,7 +215,8 @@ jobs:
       - name: Compose with two lanes, as the server runs them
         # The steps above ran the services from the checkout; this starts them from
         # compose.yaml with LANES=2 and the "lanes" profile, as setup.sh and deploy.sh do,
-        # and waits until both captures stream and both normalizers process records.
+        # and waits until both captures stream and both normalizers process records. Then
+        # everything stops and starts again, as in infra/vm/drill.sh, and must stream again.
         if: matrix.lanes == 2
         run: |
           set -a; source ./.env; set +a
@@ -223,21 +224,31 @@ jobs:
           docker compose build capture
           lanes=(capture normalizer capture-lane1 normalizer-lane1 sink)
           docker compose --profile lanes up -d --wait --wait-timeout 300 "${lanes[@]}"
-          deadline=$((SECONDS + 420))
-          for check in "9108 pmrt_capture_bytes_total" "9118 pmrt_capture_bytes_total" \
-            "9109 pmrt_normalizer_records_total" "9119 pmrt_normalizer_records_total"; do
-            read -r port metric <<<"$check"
-            until awk -v m="$metric" '$1 == m && $2 > 0 {found = 1} END {exit !found}' \
-              <<<"$(curl -fs "127.0.0.1:$port/metrics" || true)"; do
-              if ((SECONDS > deadline)); then
-                echo "::error::nothing counted in $metric on :$port"
-                docker compose --profile lanes logs --no-color --tail 40 "${lanes[@]}"
-                exit 1
-              fi
-              sleep 5
+          streaming() {
+            local deadline=$((SECONDS + 420)) check port metric
+            for check in "9108 pmrt_capture_bytes_total" "9118 pmrt_capture_bytes_total" \
+              "9109 pmrt_normalizer_records_total" "9119 pmrt_normalizer_records_total"; do
+              read -r port metric <<<"$check"
+              until awk -v m="$metric" '$1 == m && $2 > 0 {found = 1} END {exit !found}' \
+                <<<"$(curl -fs "127.0.0.1:$port/metrics" || true)"; do
+                if ((SECONDS > deadline)); then
+                  echo "::error::nothing counted in $metric on :$port"
+                  docker compose --profile lanes logs --no-color --tail 40 "${lanes[@]}"
+                  exit 1
+                fi
+                sleep 5
+              done
+              echo "$metric on :$port is counting"
             done
-            echo "$metric on :$port is counting"
-          done
+          }
+          streaming
+          mapfile -t services < <(docker compose --profile monitoring --profile lanes ps --services --status running)
+          echo "== stopping ${services[*]}, then starting them again"
+          docker compose --profile monitoring --profile lanes stop "${services[@]}"
+          restarted=$SECONDS
+          docker compose --profile monitoring --profile lanes start "${services[@]}"
+          streaming
+          echo "both lanes streaming $((SECONDS - restarted)) s after the restart began"
           docker compose --profile lanes ps --format 'table {{.Service}}\t{{.Status}}'
           docker compose --profile lanes stop "${lanes[@]}"
 

@@ -1,11 +1,12 @@
 name: Server
 
-# Asks the server for one of three things: status, deploy (the latest main) or rollback
-# (an earlier commit of main). Started by hand, from main only, and nothing reaches the
-# server until the run is approved: the key is a secret of the "production" environment,
-# which GitHub releases only after its required reviewer says yes. The key can't ask for
-# anything else (infra/vm/remote.sh, ADR 0018). The log is public, so what the server
-# prints has no address, setting or service log in it.
+# Asks the server for one of four things: status, deploy (the latest main), rollback (an
+# earlier commit of main) or drill (stop everything until the phone says the server is
+# down, then start it again: about 8 minutes of data). Started by hand, from main only, and
+# nothing reaches the server until the run is approved: the key is a secret of the
+# "production" environment, which GitHub releases only after its required reviewer says
+# yes. The key can't ask for anything else (infra/vm/remote.sh, ADR 0018). The log is
+# public, so what the server prints has no address, setting or service log in it.
 run-name: "Server: ${{ inputs.action }}${{ inputs.commit && format(' {0}', inputs.commit) || '' }}"
 
 on:
@@ -14,7 +15,7 @@ on:
       action:
         description: What to ask for
         type: choice
-        options: [status, deploy, rollback]
+        options: [status, deploy, rollback, drill]
         default: status
         required: true
       commit:

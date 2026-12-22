@@ -91,7 +91,7 @@ jobs:
           n = topic_messages("127.0.0.1:19092", ["pm.dlq.v1"])["pm.dlq.v1"]
           print(json.dumps({"dead_letters": n})); sys.exit(1 if n else 0)' | tee out/dlq.json
 
-      - name: Check the monitoring (targets, metrics, recording rules; the alerts fired; the phone got them)
+      - name: Check the monitoring (targets, metrics, rules; the alerts fired; the phone and the outside check heard)
         if: ${{ !cancelled() }}
         run: |
           status=0
@@ -105,6 +105,9 @@ jobs:
           NTFY_TOPIC=$(sed -n 's/^NTFY_TOPIC=//p' .env) uv run python -m pmrt.monitoring phone \
             --start "$(jq .start out/chaos-times.json)" --out out/monitoring-phone.json > /dev/null || status=1
           echo "== phone"; jq -c . out/monitoring-phone.json || true
+          uv run python -m pmrt.monitoring heartbeat --start "$(jq .start out/chaos-times.json)" \
+            --end "$(jq .end out/chaos-times.json)" --out out/monitoring-heartbeat.json > /dev/null || status=1
+          echo "== heartbeat"; jq -c . out/monitoring-heartbeat.json || true
           exit "$status"
 
       - name: Size the storage (every table merged first)
@@ -161,6 +164,7 @@ jobs:
             out/monitoring-alerts.json
             out/alerts.jsonl
             out/monitoring-phone.json
+            out/monitoring-heartbeat.json
           retention-days: 30
 
       - name: Logs on failure

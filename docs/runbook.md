@@ -19,12 +19,14 @@ warning, and an alert a down service explains is held back while that service is
 
 **On your phone:** with `NTFY_TOPIC` set in `.env`, every critical and warning alert, and
 its resolution, also arrives as a notification from the ntfy app; tapping it opens the
-alert's section here. Critical alerts use ntfy's highest priority, warnings high. To
-set it up: install ntfy, subscribe to a topic name nobody could guess (it's the topic's
-only key), put `NTFY_TOPIC=<name>` in `.env`, then
-`docker compose --profile monitoring up -d alertlog`. To test the phone, send a message
-to the topic from https://ntfy.sh/ in a browser. The alert log's own log says at start
-whether it sends to ntfy (never the topic), and logs every message it couldn't send.
+alert's section here. Critical alerts use ntfy's highest priority, warnings high.
+[infra/README.md](../infra/README.md#alerts-to-your-phone) has the setup. The alert log's
+own log says at start whether it sends to ntfy (never the topic), and logs every message
+it couldn't send. One alert doesn't come from the server: healthchecks.io says "... is
+DOWN" when the server itself has gone quiet ([below](#the-server-went-quiet)).
+
+**From your phone:** Actions → **Server** → `status` shows the containers and the main
+numbers, and `deploy` starts whatever is stopped, each after you approve the run.
 
 **Lanes** ([ADR 0017](adr/0017-lanes.md)): with `LANES=2` in `.env`, lane 0 is the
 `capture` and `normalizer` services and lane 1 is `capture-lane1` and `normalizer-lane1`
@@ -210,13 +212,37 @@ its disk low. Retention is set to fit 200 GB: ClickHouse TTLs (top of book 21 da
 ## Watchdog
 
 Always firing on purpose: it proves rules are evaluated and alerts can reach a receiver.
-Pointed at a dead man's switch service, its silence would be the alert.
+Every minute it leaves as a heartbeat to a check at healthchecks.io, whose silence is the
+alert (next section).
+
+## The server went quiet
+
+Your phone says "... is DOWN", from healthchecks.io: it has heard nothing from the server
+for 7 minutes. Something on the way from Prometheus to the internet has stopped, and
+usually that's the whole server. Nothing is captured while it's down.
+
+- Actions → **Server** → `status`. If the server answers, look for a container that isn't
+  up (Prometheus, Alertmanager and the alert log carry the heartbeat); `deploy` starts them.
+- If it doesn't answer, open the VPS in Contabo's control panel: is it running? Start it, or
+  restart it there. Docker starts every service again at boot, capture reconnects from its
+  saved market list, and the normalizer resumes from its checkpoint.
+- The server runs but can't reach the internet: Contabo's status page, then their support.
+- Only healthchecks.io is unreachable: `AlertsNotDelivered` fires too, and data is fine.
+
+"... is UP" follows within about 2 minutes of the services starting. The time in between
+is in `pm.gaps`, one row per connection.
+
+To test it, run the **Server** workflow's `drill`: it stops everything until the phone has
+been told, starts it again, and prints how long each took. It costs about 8 minutes of
+data, so don't run it during an evening you want to measure.
 
 ## AlertsNotDelivered
 
 Alertmanager can't deliver notifications to a receiver: alerts may be going unseen.
 
 - `docker compose --profile monitoring logs --tail 50 alertmanager alertlog`.
+- "couldn't reach the heartbeat check" in the alert log's log: healthchecks.io is down, or the
+  check was deleted. Set a new URL with `infra/vm/alerts.sh HEARTBEAT_URL`.
 - Phone notifications stopped but this didn't fire: the alert log still received them, so
   look for "couldn't send" lines in its log (ntfy down, or its rate limit), and check
   `NTFY_TOPIC` in `.env`.
