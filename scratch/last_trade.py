@@ -79,48 +79,38 @@ def main():
     asyncio.run(all_of(MINUTES * 60, first, trades))
     asyncio.run(all_of(40, second, None))
 
-    forms = Counter()
-    for v in first.values():
-        forms["none" if v in (None, "") else "0.5" if to_units(v) == 500_000 else "other"] += 1
-    pairs = Counter()
-    for a, b in sibling.items():
-        if a < b and a in first and b in first:
-            x, y = to_units(first[a]), to_units(first[b])
-            if x is None or y is None:
-                pairs["one is empty"] += 1
-            elif x + y == 1_000_000:
-                pairs["add to 1" + (" (both 0.5)" if x == 500_000 else "")] += 1
-            else:
-                pairs["don't add to 1" + (", one is 0.5" if 500_000 in (x, y) else "")] += 1
-    by = {}
-    for n, (asset, price, ts, side, size) in enumerate(trades):
-        by.setdefault(asset, []).append((ts, n, price, side))
-    after, detail = Counter(), Counter()
-    for asset, v in second.items():
-        now, before = to_units(v), to_units(first.get(asset))
-        own = sorted(by.get(asset, []))
-        sib = [(ts, n, 1_000_000 - p, side) for ts, n, p, side in sorted(by.get(sibling.get(asset), []))]
-        both = sorted(own + sib)
-        if not both:
-            after["no trades: " + ("unchanged" if now == before else "changed")] += 1
+    index, market_of = {}, {}
+    for mid, info in u.market_info.items():
+        if len(info["tokens"]) == 2:
+            for i, t in enumerate(info["tokens"]):
+                index[t], market_of[t] = i, mid
+    ONE = 1_000_000
+
+    def pairs(snap):
+        out = Counter()
+        for a, b in sibling.items():
+            if index.get(a) == 0 and a in snap and b in snap:
+                x, y = to_units(snap[a]) or None, to_units(snap[b]) or None
+                out["both empty" if x is None and y is None else "only the first outcome has one" if y is None
+                    else "only the second outcome has one" if x is None else "the same number" if x == y else "add to 1" if x + y == ONE else "neither"] += 1
+        return dict(out)
+
+    last = {}
+    for asset, price, ts, side, size in trades:
+        if asset in market_of and price is not None:
+            last[market_of[asset]] = (index[asset], price, side)
+    after = Counter()
+    for t, v in second.items():
+        if market_of.get(t) not in last:
             continue
-        kind = "own only" if not sib else "sibling only" if not own else "both traded"
-        def ago(rows):  # how many trades back is the server's price?
-            for k, row in enumerate(reversed(rows), 1):
-                if row[2] == now:
-                    return k
-            return None
-        last_ts = both[-1][0]
-        last_group = {row[2] for row in both if row[0] == last_ts}
-        verdict = ("last trade of either outcome" if both[-1][2] == now else "in the last trade's group (same ms)" if now in last_group
-                   else "last own trade" if own and own[-1][2] == now else f"{min(ago(both) or 99, 6)}{'+' if (ago(both) or 99) >= 6 and ago(both) else ''} trades back" if ago(both) else "unchanged" if now == before else "a price never seen")
-        after[f"{kind}: {verdict}"] += 1
-        if verdict == "a price never seen":
-            detail[f"off by {round(abs(now - both[-1][2]) / 10_000, 1) if now else None} cents"] += 1
-        sides = {row[3] for row in both if row[0] == last_ts}
-        detail[f"last side own={both[-1] in own} {both[-1][3]} -> {'match' if both[-1][2] == now else 'no'}"] += 1
-    print(json.dumps({"tokens": len(first), "again": len(second), "trades": len(trades), "listed": raw, "soccer_tokens": len(soccer),
-                      "first_snapshot": forms, "pairs": pairs, "after": dict(after.most_common()), "detail": dict(detail.most_common(40)), "soccer_end_minus_start_hours": hours.most_common(12)}, indent=1))
+        i, p, side = last[market_of[t]]
+        q = to_units(v) or None
+        first_terms = p if i == 0 else ONE - p
+        own_terms = p if index[t] == i else ONE - p
+        after[f"token {index[t]}, traded {i}: " + ("empty" if q is None else "first outcome's terms" if q == first_terms and first_terms != own_terms
+              else "both ways equal" if q == first_terms == own_terms else "its own terms" if q == own_terms else "as the event said" if q == p else "something else")] += 1
+    print(json.dumps({"tokens": len(first), "again": len(second), "trades": len(trades), "markets_traded": len(last),
+                      "pairs_first": pairs(first), "pairs_second": pairs(second), "after": dict(sorted(after.items()))}, indent=1))
 
 
 main()
