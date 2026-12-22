@@ -120,6 +120,31 @@ def test_fetch_universe_follows_cursor_and_orders_by_volume():
     assert calls[1]["after_cursor"] == "c1"
 
 
+def test_fetch_universe_adds_other_listings_whatever_their_volume():
+    """Soccer's match winners come from a listing of their own; the ones that have already
+    traded enough to be in the main listing aren't taken twice."""
+    busy = {"id": 1, "volumeNum": 5_000, "clobTokenIds": '["a1", "a2"]', "slug": "busy"}
+    thin = {"id": 2, "volumeNum": 12, "clobTokenIds": '["b1", "b2"]', "slug": "thin"}
+    new = {"id": 3, "clobTokenIds": '["c1", "c2"]', "slug": "new"}
+    calls = []
+
+    def fake_get(url, params):
+        calls.append(params)
+        if "tag_id" not in params:
+            return {"markets": [busy]}
+        if "after_cursor" not in params:
+            return {"markets": [busy, new], "next_cursor": "n"}
+        return {"markets": [thin]}
+
+    soccer = {"tag_id": 100350, "sports_market_types": "moneyline"}
+    universe = fetch_universe(1000, get_json=fake_get, also=(soccer,), sleep=lambda s: None)
+    assert universe.tokens == ["a1", "a2", "b1", "b2", "c1", "c2"]  # busiest first
+    assert (universe.markets_listed, universe.markets_used, universe.pages) == (3, 3, 3)
+    assert calls[1] == {"limit": 100, "closed": "false", **soccer}  # no volume cutoff
+    capped = fetch_universe(1000, get_json=fake_get, also=(soccer,), max_markets=5, sleep=lambda s: None)
+    assert capped.tokens == ["a1", "a2"]
+
+
 def test_fetch_universe_refuses_a_repeated_cursor():
     def fake_get(url, params):
         return {"markets": [{"id": 1, "clobTokenIds": '["a"]'}], "next_cursor": "same"}

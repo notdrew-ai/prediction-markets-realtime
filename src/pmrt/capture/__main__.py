@@ -37,6 +37,12 @@ from pmrt.capture.sinks import KafkaSink, MemorySink, Sink
 
 log = logging.getLogger("pmrt.capture")
 
+# Captured from the day they're listed, whatever their volume (ADR 0019): soccer's match
+# winners, "Will X win on DATE?" and the draw. A week before kickoff almost none of them has
+# traded $1,000 yet, and their thin books from then are what the analysis is about. About 700
+# markets at a time, and quiet ones.
+SOCCER_MATCH_WINNERS = {"tag_id": 100350, "sports_market_types": "moneyline"}
+
 
 def env(name: str, default: str | None = None) -> str | None:
     value = os.environ.get(name)
@@ -152,7 +158,9 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
             loop.add_signal_handler(sig, stop.set)
 
     def fetch() -> measure.Universe:
-        listed = measure.fetch_universe(args.volume_min, max_markets=args.max_markets)
+        listed = measure.fetch_universe(
+            args.volume_min, max_markets=args.max_markets, also=(SOCCER_MATCH_WINNERS,)
+        )
         universe = lanes.keep(listed, args.lanes, args.lane)
         metrics.universe_refresh.set(time.time())
         if args.lanes == 1:

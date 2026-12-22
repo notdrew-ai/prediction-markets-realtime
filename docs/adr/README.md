@@ -22,3 +22,4 @@ costs, and the measurement behind it. Numbers link to the run they come from.
 | [0015](0015-phone-alerts.md) | Alerts reach a phone through ntfy |
 | [0016](0016-paid-vps.md) | A small paid VPS (Contabo, $11.95 a month), after Oracle's free tier stayed full |
 | [0017](0017-lanes.md) | Lanes: the markets split by a hash of their id, each slice with its own capture, raw topic and normalizer |
+| [0019](0019-soccer-from-listing.md) | Soccer's match-winner markets are captured from the day they're listed, whatever their volume |
