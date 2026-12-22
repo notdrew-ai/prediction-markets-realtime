@@ -3,6 +3,9 @@
 Run: ``uv run python -m pmrt.normalize`` with ``KAFKA_BROKERS`` set (and Kafka's SASL
 login in the environment). ``--until-idle-s`` stops once no raw record has arrived for
 that long (tests), and ``--summary-out`` writes the processor's checks at exit.
+
+``--lanes N --lane I`` (or ``LANES`` and ``LANE``) reads lane I's raw topic in its own
+consumer group (see ``pmrt.lanes``). Each lane's normalizer needs its own checkpoint file.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from pathlib import Path
 
 from prometheus_client import CollectorRegistry
 
-from pmrt.capture.frames import RAW_TOPIC
+from pmrt import lanes
 from pmrt.kafka import client_config
 from pmrt.metrics import serve
 from pmrt.normalize.metrics import NormalizerCollector
@@ -35,8 +38,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--brokers", default=os.environ.get("KAFKA_BROKERS", "127.0.0.1:19092"))
-    parser.add_argument("--topic", default=RAW_TOPIC)
-    parser.add_argument("--group", default=os.environ.get("NORMALIZER_GROUP", "pmrt-normalizer"))
+    parser.add_argument("--lanes", type=int, default=int(os.environ.get("LANES") or 1), help="how many lanes")
+    parser.add_argument("--lane", type=int, default=int(os.environ.get("LANE") or 0), help="the lane to read")
+    parser.add_argument("--topic", default=os.environ.get("RAW_TOPIC"), help="default: the lane's raw topic")
+    parser.add_argument("--group", default=os.environ.get("NORMALIZER_GROUP"), help="default: the lane's")
     parser.add_argument("--metrics-port", type=int, default=int(os.environ.get("METRICS_PORT", "9109")))
     parser.add_argument("--until-idle-s", type=float, default=None)
     parser.add_argument("--summary-out", type=Path, default=None)
@@ -54,6 +59,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--log-level", default=os.environ.get("LOG_LEVEL", "INFO"))
     args = parser.parse_args(argv)
+    try:
+        args.topic = args.topic or lanes.raw_topic(args.lanes, args.lane)
+        args.group = args.group or lanes.normalizer_group(args.lanes, args.lane)
+    except ValueError as exc:
+        parser.error(str(exc))
     logging.basicConfig(
         level=args.log_level.upper(),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
@@ -126,6 +136,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 pstats.Stats(profiler, stream=out).sort_stats("tottime").print_stats(30)
         consumer.close()
     summary = {
+        "lanes": args.lanes,
+        "lane": args.lane,
+        "topic": args.topic,
         "records": normalizer.records,
         "published": normalizer.published,
         "dead_letters": normalizer.dead_letters,

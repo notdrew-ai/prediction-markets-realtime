@@ -35,6 +35,12 @@ swap, clones the code to `/opt/pmrt`, writes `/opt/pmrt/.env` with new random pa
 (root only, never printed), asks for your ntfy topic without showing it, starts the
 stack with monitoring and checks that capture is streaming. It's safe to run again.
 
+## Two lanes
+
+On a host whose cores are slow, give each stage two cores ([ADR 0017](../docs/adr/0017-lanes.md)):
+add `LANES=2` to `/opt/pmrt/.env`, then deploy (below). The setup and deploy scripts start
+lane 1's services whenever `.env` says `LANES=2`.
+
 ## 4. Deploy changes (`vm/deploy.sh`)
 
 ```bash

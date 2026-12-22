@@ -34,9 +34,9 @@ tests:
   - name: capture up but silent for 5 minutes fires
     interval: 15s
     input_series:
-      - series: 'up{job="capture", instance="capture:9108"}'
+      - series: 'up{job="capture", instance="capture:9108", lane="0"}'
         values: "1x60"
-      - series: 'pmrt_capture_frames_total{job="capture", instance="capture:9108", conn="c000"}'
+      - series: 'pmrt_capture_frames_total{job="capture", instance="capture:9108", lane="0", conn="c000"}'
         values: "0+100x8 800x52" # streams for 2 minutes, then stops
     alert_rule_test:
       - eval_time: 7m
@@ -49,6 +49,7 @@ tests:
               severity: critical
               job: capture
               instance: capture:9108
+              lane: "0"
             exp_annotations:
               summary: Capture is up but has received no frames for 5 minutes
               runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#capturenotstreaming
@@ -56,14 +57,63 @@ tests:
   - name: capture streaming doesn't fire
     interval: 15s
     input_series:
-      - series: 'up{job="capture", instance="capture:9108"}'
+      - series: 'up{job="capture", instance="capture:9108", lane="0"}'
         values: "1x60"
-      - series: 'pmrt_capture_frames_total{job="capture", instance="capture:9108", conn="c000"}'
+      - series: 'pmrt_capture_frames_total{job="capture", instance="capture:9108", lane="0", conn="c000"}'
         values: "0+100x60"
     alert_rule_test:
       - eval_time: 14m
         alertname: CaptureNotStreaming
         exp_alerts: []
+
+  - name: with two lanes, a silent lane fires even while the other streams
+    interval: 15s
+    input_series:
+      - series: 'up{job="capture", instance="capture:9108", lane="0"}'
+        values: "1x60"
+      - series: 'pmrt_capture_frames_total{job="capture", instance="capture:9108", lane="0", conn="l0c000"}'
+        values: "0+100x60"
+      - series: 'up{job="capture", instance="capture-lane1:9108", lane="1"}'
+        values: "1x60"
+      - series: 'pmrt_capture_frames_total{job="capture", instance="capture-lane1:9108", lane="1", conn="l1c000"}'
+        values: "0+100x8 800x52"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: CaptureNotStreaming
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: capture
+              instance: capture-lane1:9108
+              lane: "1"
+            exp_annotations:
+              summary: Capture is up but has received no frames for 5 minutes
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#capturenotstreaming
+
+  - name: a lane's normalizer stalled while its capture streams fires for that lane only
+    interval: 15s
+    input_series:
+      - series: 'pmrt_capture_frames_total{job="capture", instance="capture:9108", lane="0", conn="l0c000"}'
+        values: "0+100x60"
+      - series: 'pmrt_capture_frames_total{job="capture", instance="capture-lane1:9108", lane="1", conn="l1c000"}'
+        values: "0+100x60"
+      - series: 'pmrt_normalizer_records_total{job="normalizer", instance="normalizer:9109", lane="0"}'
+        values: "0+100x60"
+      - series: 'pmrt_normalizer_records_total{job="normalizer", instance="normalizer-lane1:9109", lane="1"}'
+        values: "0+100x8 800x52" # processes for 2 minutes, then stops
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: NormalizerStalled
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: NormalizerStalled
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              lane: "1"
+            exp_annotations:
+              summary: The normalizer has processed nothing for 3 minutes while capture streams
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#normalizerstalled
 
   - name: a quarter of connections closed for 2 minutes fires
     interval: 15s

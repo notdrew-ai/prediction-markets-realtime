@@ -49,9 +49,10 @@ groups:
         expr: |
           1 - node_filesystem_avail_bytes{mountpoint="/", fstype!~"tmpfs|ramfs"}
             / node_filesystem_size_bytes{mountpoint="/", fstype!~"tmpfs|ramfs"}
-      # CPU cores each of the platform's processes uses (from each service's own metrics)
+      # CPU cores each of the platform's processes uses (from each service's own metrics),
+      # per lane: one Python process can't use more than one core
       - record: pmrt:process_cpu:cores
-        expr: sum by (job) (rate(process_cpu_seconds_total{job=~"capture|normalizer|sink"}[1m]))
+        expr: sum by (job, lane) (rate(process_cpu_seconds_total{job=~"capture|normalizer|sink"}[1m]))
 
   - name: pmrt-availability
     rules:
@@ -66,8 +67,8 @@ groups:
 
   - name: pmrt-capture
     rules:
-      - alert: CaptureNotStreaming
-        expr: up{job="capture"} == 1 unless on () (pmrt:capture_frames:rate1m > 0)
+      - alert: CaptureNotStreaming # per lane: one lane streaming doesn't hide another that isn't
+        expr: up{job="capture"} == 1 unless on (lane) (sum by (lane) (rate(pmrt_capture_frames_total[1m])) > 0)
         for: 5m
         labels:
           severity: critical
@@ -132,8 +133,10 @@ groups:
         annotations:
           summary: "The normalizer is more than 15 minutes behind capture"
           runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#normalizerbehind
-      - alert: NormalizerStalled
-        expr: pmrt:normalizer_records:rate1m == 0 and on () pmrt:capture_frames:rate1m > 0
+      - alert: NormalizerStalled # per lane, like CaptureNotStreaming
+        expr: |
+          sum by (lane) (rate(pmrt_normalizer_records_total[1m])) == 0
+            and on (lane) sum by (lane) (rate(pmrt_capture_frames_total[1m])) > 0
         for: 3m
         labels:
           severity: critical

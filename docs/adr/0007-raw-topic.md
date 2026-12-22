@@ -24,4 +24,5 @@ Zero loss has to be provable, and a replay has to apply each token's updates in 
 
 ## Consequences
 One normalizer reads the whole stream. Scaling out means lanes: a partition per group of
-markets, chosen by capture, so a market never changes partition.
+markets, chosen by capture, so a market never changes partition. Built in ADR 0017, as a
+raw topic per lane, each with one partition.

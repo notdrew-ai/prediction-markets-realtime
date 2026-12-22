@@ -165,18 +165,28 @@ def test_every_alert_is_classified_for_the_chaos_test():
 
 def test_scrape_targets_and_receivers_are_compose_services():
     compose = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]
-    prom = yaml.safe_load((ROOT / "docker/monitoring/prometheus/prometheus.yml").read_text())
-    hosts = {
-        target.split(":")[0]
-        for job in prom["scrape_configs"]
-        for static in job["static_configs"]
-        for target in static["targets"]
-    }
-    assert hosts - {"localhost"} <= set(compose)
-    jobs = {job["job_name"] for job in prom["scrape_configs"]}
+    prometheus = ROOT / "docker/monitoring/prometheus"
+    prom = yaml.safe_load((prometheus / "prometheus.yml").read_text())
+    assert prom["scrape_config_files"] == ["/etc/prometheus/lanes/*.yml"]
     [down] = [r for r in monitoring.load_rules(ROOT / monitoring.RULES) if r.get("alert") == "TargetDown"]
     watched = set(down["expr"].split('"')[1].split("|"))
-    assert watched <= jobs
+    lane_dirs = sorted(d.name for d in (prometheus / "lanes").iterdir())
+    assert lane_dirs == ["1", "2"]  # the LANES values compose.yaml can mount
+    for count in lane_dirs:  # what Prometheus scrapes with that many lanes
+        jobs = list(prom["scrape_configs"])
+        for path in sorted((prometheus / "lanes" / count).glob("*.yml")):
+            jobs += yaml.safe_load(path.read_text())["scrape_configs"]
+        statics = [static for job in jobs for static in job["static_configs"]]
+        hosts = {target.split(":")[0] for static in statics for target in static["targets"]}
+        assert hosts - {"localhost"} <= set(compose)
+        assert watched <= {job["job_name"] for job in jobs}
+        lanes_seen = {
+            static["labels"]["lane"]
+            for job in jobs
+            if job["job_name"] in ("capture", "normalizer")
+            for static in job["static_configs"]
+        }
+        assert lanes_seen == {str(i) for i in range(int(count))}
     am = yaml.safe_load((ROOT / "docker/monitoring/alertmanager/alertmanager.yml").read_text())
     urls = [w["url"] for r in am["receivers"] for w in r.get("webhook_configs", [])]
     assert urls == ["http://alertlog:9095/alerts"] and "alertlog" in compose

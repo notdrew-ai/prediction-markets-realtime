@@ -958,8 +958,8 @@
           "type": "grafana-clickhouse-datasource",
           "uid": "clickhouse"
         },
-        "definition": "SELECT market, ifNull(question, market) AS label\nFROM (\n    SELECT market, sum(price * size) AS traded\n    FROM pm.trades\n    WHERE ts BETWEEN toUnixTimestamp64Milli($__fromTime_ms) AND toUnixTimestamp64Milli($__toTime_ms)\n    GROUP BY market\n    ORDER BY traded DESC\n    LIMIT 50\n) AS t\nLEFT JOIN (\n    SELECT market, any(question) AS question FROM pm.outcomes FINAL GROUP BY market\n) AS q USING (market)\nORDER BY traded DESC",
-        "description": "The 50 markets with the most USDC traded in the time range",
+        "definition": "SELECT market, ifNull(question, market) AS label\nFROM (\n    SELECT market, sum(price * size) AS traded\n    FROM pm.trades\n    WHERE ts BETWEEN toUnixTimestamp64Milli($__fromTime_ms) AND toUnixTimestamp64Milli($__toTime_ms) AND market IN (SELECT market FROM pm.tob WHERE ts BETWEEN toUnixTimestamp64Milli($__fromTime_ms) AND toUnixTimestamp64Milli($__toTime_ms) GROUP BY market)\n    GROUP BY market\n    ORDER BY traded DESC\n    LIMIT 50\n) AS t\nLEFT JOIN (\n    SELECT market, any(question) AS question FROM pm.outcomes FINAL GROUP BY market\n) AS q USING (market)\nORDER BY traded DESC",
+        "description": "The 50 markets with the most USDC traded in the time range, among those whose best price or size changed in it",
         "hide": 0,
         "includeAll": false,
         "label": "Market",
@@ -970,7 +970,7 @@
           "editorType": "sql",
           "format": 1,
           "pluginVersion": "4.22.1",
-          "rawSql": "SELECT market, ifNull(question, market) AS label\nFROM (\n    SELECT market, sum(price * size) AS traded\n    FROM pm.trades\n    WHERE ts BETWEEN toUnixTimestamp64Milli($__fromTime_ms) AND toUnixTimestamp64Milli($__toTime_ms)\n    GROUP BY market\n    ORDER BY traded DESC\n    LIMIT 50\n) AS t\nLEFT JOIN (\n    SELECT market, any(question) AS question FROM pm.outcomes FINAL GROUP BY market\n) AS q USING (market)\nORDER BY traded DESC",
+          "rawSql": "SELECT market, ifNull(question, market) AS label\nFROM (\n    SELECT market, sum(price * size) AS traded\n    FROM pm.trades\n    WHERE ts BETWEEN toUnixTimestamp64Milli($__fromTime_ms) AND toUnixTimestamp64Milli($__toTime_ms) AND market IN (SELECT market FROM pm.tob WHERE ts BETWEEN toUnixTimestamp64Milli($__fromTime_ms) AND toUnixTimestamp64Milli($__toTime_ms) GROUP BY market)\n    GROUP BY market\n    ORDER BY traded DESC\n    LIMIT 50\n) AS t\nLEFT JOIN (\n    SELECT market, any(question) AS question FROM pm.outcomes FINAL GROUP BY market\n) AS q USING (market)\nORDER BY traded DESC",
           "refId": "market"
         },
         "refresh": 2,

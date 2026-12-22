@@ -6,12 +6,16 @@ name: Live pipeline smoke test
 # stored rows against the derived topics, and sizes the storage.
 # Writes aggregates only (counts, sizes, timings); no market data leaves the runner.
 # Pull requests that change the pipeline run it for 5 minutes; by hand, up to 90.
+# It runs twice: with one lane, and with the markets split in two lanes (ADR 0017), each
+# with its own capture, raw topic and normalizer.
 on:
   pull_request:
     paths:
       - .github/workflows/smoke.yml
       - src/pmrt/capture/**
       - src/pmrt/verify_raw.py
+      - src/pmrt/verify_store.py
+      - src/pmrt/lanes.py
       - src/pmrt/normalize/**
       - src/pmrt/sink/**
       - src/pmrt/kafka.py
@@ -41,11 +45,17 @@ defaults:
 
 jobs:
   smoke:
+    name: smoke (${{ matrix.lanes }} lane${{ matrix.lanes > 1 && 's' || '' }})
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        lanes: [1, 2]
     env:
       MINUTES: ${{ inputs.minutes || '5' }}
       VOLUME_MIN: ${{ inputs.volume_min || '1000' }}
+      LANES: ${{ matrix.lanes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,48 +86,75 @@ jobs:
             echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)"
             echo "KAFKA_BROKERS=127.0.0.1:19092"
             echo "CLICKHOUSE_URL=http://127.0.0.1:8123"
+            echo "LANES=$LANES"
           } > .env
           docker compose up -d --wait --wait-timeout 180 redpanda clickhouse
 
       - name: Capture, with the normalizer and the sink running alongside
-        # The normalizer stops 45 s after the last raw record and the sink 120 s after its
-        # last batch, so both drain everything capture wrote before the checks below.
+        # One capture and one normalizer per lane. The normalizers stop 45 s after their last
+        # raw record and the sink 120 s after its last batch, so they drain everything
+        # capture wrote before the checks below.
         run: |
           set -a; source ./.env; set +a
           mkdir -p out
-          /usr/bin/time -v -o out/time-normalizer.txt .venv/bin/python -m pmrt.normalize --metrics-port 0 \
-            --until-idle-s 45 --summary-out out/normalizer.json \
-            --checkpoint-path out/normalizer.ckpt.json.gz --checkpoint-every-s 60 > out/normalizer.log 2>&1 &
-          normalizer=$!
+          normalizers=() captures=()
+          for ((lane = 0; lane < LANES; lane++)); do
+            /usr/bin/time -v -o "out/time-normalizer-$lane.txt" .venv/bin/python -m pmrt.normalize \
+              --lanes "$LANES" --lane "$lane" --metrics-port 0 --until-idle-s 45 \
+              --summary-out "out/normalizer-$lane.json" --checkpoint-path "out/normalizer-$lane.ckpt.json.gz" \
+              --checkpoint-every-s 60 > "out/normalizer-$lane.log" 2>&1 &
+            normalizers+=($!)
+          done
           /usr/bin/time -v -o out/time-sink.txt .venv/bin/python -m pmrt.sink --metrics-port 0 \
             --until-idle-s 120 --summary-out out/sink.json > out/sink.log 2>&1 &
           sink=$!
+          for ((lane = 0; lane < LANES; lane++)); do
+            /usr/bin/time -v -o "out/time-capture-$lane.txt" .venv/bin/python -m pmrt.capture \
+              --brokers "$KAFKA_BROKERS" --lanes "$LANES" --lane "$lane" --minutes "$MINUTES" \
+              --volume-min "$VOLUME_MIN" --metrics-port 0 --summary-out "out/capture-$lane.json" \
+              > "out/capture-$lane.log" 2>&1 &
+            captures+=($!)
+          done
           status=0
-          /usr/bin/time -v -o out/time.txt .venv/bin/python -m pmrt.capture --brokers "$KAFKA_BROKERS" \
-            --minutes "$MINUTES" --volume-min "$VOLUME_MIN" --metrics-port 0 --summary-out out/capture.json \
-            || status=$?
-          if [ "$status" -ne 0 ]; then kill -TERM "$normalizer" "$sink" 2>/dev/null || true; fi
-          wait "$normalizer" || status=$?
-          wait "$sink" || status=$?
-          echo "--- normalizer"; tail -n 3 out/normalizer.log
-          echo "--- sink"; tail -n 3 out/sink.log
+          for pid in "${captures[@]}"; do wait "$pid" || status=$?; done
+          if [ "$status" -ne 0 ]; then kill -TERM "${normalizers[@]}" "$sink" 2>/dev/null || true; fi
+          for pid in "${normalizers[@]}" "$sink"; do wait "$pid" || status=$?; done
+          for f in out/capture-*.log out/normalizer-*.log out/sink.log; do echo "--- $f"; tail -n 3 "$f"; done
           exit "$status"
 
-      - name: Verify the raw topic against capture's counts
+      - name: Verify each lane's raw topic against its capture's counts
         run: |
           set -a; source ./.env; set +a
-          uv run python -m pmrt.verify_raw --brokers 127.0.0.1:19092 \
-            --capture-summary out/capture.json --out out/verify.json
+          status=0
+          for ((lane = 0; lane < LANES; lane++)); do
+            topic=pm.raw.v1; ((LANES == 1)) || topic="pm.raw.v1.lane$lane"
+            uv run python -m pmrt.verify_raw --brokers 127.0.0.1:19092 --topic "$topic" \
+              --capture-summary "out/capture-$lane.json" --out "out/verify-$lane.json" || status=$?
+          done
+          exit "$status"
 
       - name: Check the stored rows against the derived topics, and size them
         run: |
           set -a; source ./.env; set +a
           status=0
-          uv run python -m pmrt.sink.report --normalizer-summary out/normalizer.json \
+          summaries=()
+          for f in out/normalizer-*.json; do summaries+=(--normalizer-summary "$f"); done
+          uv run python -m pmrt.sink.report "${summaries[@]}" \
             --sink-summary out/sink.json --out out/pipeline.json --optimize || status=$?
           # The full aggregates in the log too (artifacts need a download; logs don't)
-          for f in out/pipeline.json out/normalizer.json out/sink.json; do echo "== $f"; jq -c . "$f"; done
+          for f in out/pipeline.json out/normalizer-*.json out/sink.json; do echo "== $f"; jq -c . "$f"; done
           exit "$status"
+
+      - name: ClickHouse against a replay of every lane's raw topic
+        run: |
+          set -a; source ./.env; set +a
+          topics=()
+          for ((lane = 0; lane < LANES; lane++)); do
+            if ((LANES == 1)); then topics+=(--topic pm.raw.v1); else topics+=(--topic "pm.raw.v1.lane$lane"); fi
+          done
+          uv run python -m pmrt.verify_store --brokers 127.0.0.1:19092 "${topics[@]}" --out out/store.json > /dev/null \
+            || { jq . out/store.json; exit 1; }
+          jq -c '{ok, raw_records_by_topic, tables: (.tables | map_values(.stored_rows))}' out/store.json
 
       - name: The Markets dashboard through Grafana (every query must return rows)
         run: |
@@ -129,8 +166,9 @@ jobs:
         if: always()
         run: |
           set -a; source ./.env; set +a
+          topic=pm.raw.v1; ((LANES == 1)) || topic=pm.raw.v1.lane0 # lane 0 stands for each lane
           uv run python -m cProfile -o out/replay.prof -m pmrt.normalize.check --brokers 127.0.0.1:19092 \
-            --out out/books.json > /dev/null
+            --topic "$topic" --out out/books.json > /dev/null
           uv run python -c 'import pstats; pstats.Stats("out/replay.prof").sort_stats("tottime").print_stats(30)' \
             | grep -v "^$" | tail -n 35
 
@@ -138,28 +176,32 @@ jobs:
         if: always()
         run: |
           echo "runner CPU: $(lscpu | sed -n 's/^Model name: *//p') x $(nproc)" | tee out/cpu.txt
-          docker compose exec -T redpanda du -sb /var/lib/redpanda/data/kafka/pm.raw.v1 | cut -f1 > out/raw_topic_bytes_on_disk.txt || true
+          docker compose exec -T redpanda bash -c 'du -sbc /var/lib/redpanda/data/kafka/pm.raw.v1*' | tail -n 1 | cut -f1 > out/raw_topic_bytes_on_disk.txt || true
           docker compose exec -T clickhouse du -sb /var/lib/clickhouse/store | cut -f1 > out/clickhouse_bytes_on_disk.txt || true
           docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' > out/docker_stats.txt || true
           echo "raw topic bytes on disk: $(cat out/raw_topic_bytes_on_disk.txt 2>/dev/null)"
           cat out/docker_stats.txt 2>/dev/null || true
-          for f in out/time.txt out/time-normalizer.txt out/time-sink.txt; do
+          for f in out/time-*.txt; do
             echo "$f"; grep -E 'Percent of CPU|Maximum resident|Elapsed|User time|System time' "$f" 2>/dev/null || true
           done
           {
-            echo '## Smoke test'
-            echo '```json'
-            jq '{records, data_records, control_records, sessions, missing_inside_sessions, repeated, span_seconds, against_capture}' out/verify.json 2>/dev/null || echo '{}'
-            echo '```'
+            echo "## Smoke test, $LANES lane(s)"
+            for ((lane = 0; lane < LANES; lane++)); do
+              echo "### Lane $lane"
+              echo '```json'
+              jq '{records, data_records, control_records, sessions, missing_inside_sessions, repeated, span_seconds, against_capture}' "out/verify-$lane.json" 2>/dev/null || echo '{}'
+              jq '{lanes, lane, topic, connections, tokens, records_numbered, sink, pending_after_flush, closes}' "out/capture-$lane.json" 2>/dev/null || echo '{}'
+              jq '{records, published, dead_letters, seq_missing_updates, message_match_rate_synced, bba_next_change_match_rate_synced}' "out/normalizer-$lane.json" 2>/dev/null || echo '{}'
+              echo '```'
+              for f in "out/time-capture-$lane.txt" "out/time-normalizer-$lane.txt"; do
+                echo "$f: $(grep -E 'Percent of CPU|Maximum resident' "$f" 2>/dev/null | tr -s ' \t' ' ' | paste -sd ';')"
+              done
+            done
             echo "Raw topic bytes on disk: $(cat out/raw_topic_bytes_on_disk.txt 2>/dev/null)"
-            echo '```'
-            jq '{connections, tokens, records_numbered, sink, pending_after_flush, closes}' out/capture.json 2>/dev/null || echo '{}'
-            grep -E 'Percent of CPU|Maximum resident|Elapsed' out/time.txt 2>/dev/null || true
-            echo '```'
-            echo '### Normalizer and ClickHouse'
+            echo '### ClickHouse'
             echo '```json'
-            jq '{records, published, dead_letters, seq_missing_updates, message_match_rate_synced, bba_next_change_match_rate_synced, derived_events}' out/normalizer.json 2>/dev/null || echo '{}'
             jq '{ok, checks, derived_messages, sink_rows, duplicates_absorbed, event_span_seconds, per_day_estimate, event_to_stored_ms_after_warm_up}' out/pipeline.json 2>/dev/null || echo '{}'
+            jq '{ok, raw_records_replayed, raw_records_by_topic, tables}' out/store.json 2>/dev/null || echo '{}'
             echo '```'
             echo '### Market names and the Markets dashboard'
             echo '```json'
@@ -167,22 +209,50 @@ jobs:
             jq '{ok, datasource_health, failed, dashboards}' out/dashboards.json 2>/dev/null || echo '{}'
             echo '```'
             echo "ClickHouse bytes on disk: $(cat out/clickhouse_bytes_on_disk.txt 2>/dev/null)"
-            for f in out/time-normalizer.txt out/time-sink.txt; do
-              echo "$f: $(grep -E 'Percent of CPU|Maximum resident' "$f" 2>/dev/null | tr -s ' \t' ' ' | paste -sd ';')"
-            done
+            echo "out/time-sink.txt: $(grep -E 'Percent of CPU|Maximum resident' out/time-sink.txt 2>/dev/null | tr -s ' \t' ' ' | paste -sd ';')"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compose with two lanes, as the server runs them
+        # The steps above ran the services from the checkout; this starts them from
+        # compose.yaml with LANES=2 and the "lanes" profile, as setup.sh and deploy.sh do,
+        # and waits until both captures stream and both normalizers process records.
+        if: matrix.lanes == 2
+        run: |
+          set -a; source ./.env; set +a
+          docker compose --profile lanes config --quiet
+          docker compose build capture
+          lanes=(capture normalizer capture-lane1 normalizer-lane1 sink)
+          docker compose --profile lanes up -d --wait --wait-timeout 300 "${lanes[@]}"
+          deadline=$((SECONDS + 420))
+          for check in "9108 pmrt_capture_bytes_total" "9118 pmrt_capture_bytes_total" \
+            "9109 pmrt_normalizer_records_total" "9119 pmrt_normalizer_records_total"; do
+            read -r port metric <<<"$check"
+            until awk -v m="$metric" '$1 == m && $2 > 0 {found = 1} END {exit !found}' \
+              <<<"$(curl -fs "127.0.0.1:$port/metrics" || true)"; do
+              if ((SECONDS > deadline)); then
+                echo "::error::nothing counted in $metric on :$port"
+                docker compose --profile lanes logs --no-color --tail 40 "${lanes[@]}"
+                exit 1
+              fi
+              sleep 5
+            done
+            echo "$metric on :$port is counting"
+          done
+          docker compose --profile lanes ps --format 'table {{.Service}}\t{{.Status}}'
+          docker compose --profile lanes stop "${lanes[@]}"
 
       - name: Keep the summaries
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: smoke-${{ github.run_id }}
+          name: smoke-${{ github.run_id }}-lanes-${{ matrix.lanes }}
           path: |
-            out/capture.json
-            out/verify.json
-            out/normalizer.json
+            out/capture-*.json
+            out/verify-*.json
+            out/normalizer-*.json
             out/sink.json
             out/pipeline.json
+            out/store.json
             out/dashboards.json
             out/time*.txt
             out/raw_topic_bytes_on_disk.txt
@@ -195,4 +265,4 @@ jobs:
         run: |
           docker compose logs --no-color redpanda clickhouse | tail -n 200
           docker compose --profile monitoring logs --no-color grafana 2>/dev/null | tail -n 100 || true
-          tail -n 50 out/normalizer.log out/sink.log 2>/dev/null || true
+          tail -n 50 out/capture-*.log out/normalizer-*.log out/sink.log 2>/dev/null || true

@@ -39,3 +39,18 @@ def test_compare_flags_a_missing_row_and_a_swapped_one():
     assert compare(want, missing)["tables"]["pm.tob"]["missing_or_extra"] == -1
     swapped = same | {"pm.tob": {"rows": 2, "fingerprint": 11}}  # same count, a different row
     assert not compare(want, swapped)["ok"]
+
+
+def test_each_lanes_raw_topic_replays_through_its_own_processor_into_one_set_of_rows():
+    from pmrt.verify_store import Expected, replay_all
+
+    processors = []
+
+    def replayer(brokers, topic, processor, timeout_s):
+        processors.append(processor)
+        return {"pm.raw.v1.lane0": 3, "pm.raw.v1.lane1": 4}[topic]
+
+    expected = Expected()
+    counts = replay_all("b:1", ["pm.raw.v1.lane0", "pm.raw.v1.lane1"], expected, 10.0, replayer)
+    assert counts == {"pm.raw.v1.lane0": 3, "pm.raw.v1.lane1": 4}
+    assert len(processors) == 2 and processors[0] is not processors[1]  # books per lane, as live

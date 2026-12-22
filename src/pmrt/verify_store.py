@@ -10,8 +10,11 @@ implies is stored, and stored once (up to a 64-bit hash collision).
 
 It doesn't read any service's counters, so it holds across crashes and restarts: the
 chaos test runs it after killing each service in turn. It compares whole tables, so it
-is meant for a database that only this raw topic has written to (CI, the smoke and
-chaos tests); ``--where`` narrows both sides for anything else.
+is meant for a database that only these raw topics have written to (CI, the smoke and
+chaos tests).
+
+With lanes, give every lane's raw topic (``--topic`` once per lane): each replays through
+a processor of its own, as each lane's normalizer did, into one set of expected rows.
 
 Run: ``uv run python -m pmrt.verify_store --out out/store.json``
 """
@@ -111,27 +114,42 @@ def compare(expected: dict[str, dict[str, int]], actual: dict[str, dict[str, int
     return {"ok": all(t["same_rows"] for t in tables.values()), "tables": tables}
 
 
+def replay_all(
+    brokers: str,
+    topics: Sequence[str],
+    expected: Expected,
+    timeout_s: float,
+    replayer: Callable[[str, str, Processor, float], int] = replay,
+) -> dict[str, int]:
+    """Replay each raw topic through its own processor into ``expected``; records per topic."""
+    replayed = {}
+    for topic in topics:
+        processor = Processor(expected)
+        replayed[topic] = replayer(brokers, topic, processor, timeout_s)
+        processor.finish()
+    return replayed
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--brokers", default=os.environ.get("KAFKA_BROKERS", "127.0.0.1:19092"))
-    parser.add_argument("--topic", default=RAW_TOPIC)
+    parser.add_argument("--topic", action="append", help=f"a raw topic, once per lane (default: {RAW_TOPIC})")
     parser.add_argument("--clickhouse-url", default=os.environ.get("CLICKHOUSE_URL", "http://127.0.0.1:8123"))
     parser.add_argument("--timeout-s", type=float, default=1800.0)
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args(argv)
 
     expected = Expected()
-    processor = Processor(expected)
     started = time.monotonic()
-    records = replay(args.brokers, args.topic, processor, args.timeout_s)
-    processor.finish()
+    replayed = replay_all(args.brokers, args.topic or [RAW_TOPIC], expected, args.timeout_s)
     clickhouse = ClickHouseHttp(
         args.clickhouse_url,
         os.environ.get("CLICKHOUSE_USER", "pmrt"),
         os.environ.get("CLICKHOUSE_PASSWORD", ""),
     )
     result = {
-        "raw_records_replayed": records,
+        "raw_records_replayed": sum(replayed.values()),
+        "raw_records_by_topic": replayed,
         "replay_seconds": round(time.monotonic() - started, 1),
         **compare(expected.tables(), stored(clickhouse)),
     }

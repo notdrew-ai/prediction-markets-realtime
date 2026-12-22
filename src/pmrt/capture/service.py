@@ -79,8 +79,10 @@ class CaptureService:
         cached: measure.Universe | None = None,
         cached_plan: list[list[str]] | None = None,
         on_planned: Callable[[measure.Universe, list[list[str]]], None] | None = None,
+        name_prefix: str = "c",
     ) -> None:
         self.sink = sink
+        self.name_prefix = name_prefix  # "c" (c000, c001, ...), or a lane's ("l1c")
         self.fetch_universe = fetch_universe
         self.cached = cached
         self.cached_plan = cached_plan
@@ -161,7 +163,7 @@ class CaptureService:
 
     def _start(self, tokens: list[str], stop: asyncio.Event) -> Connection:
         conn = Connection(
-            f"c{len(self.connections):03d}",
+            f"{self.name_prefix}{len(self.connections):03d}",
             tokens,
             self.sink,
             url=self.url,
