@@ -3,9 +3,10 @@ name: Demo video
 # Runs the whole platform from compose, with two lanes as the server does, on the live
 # market channel for a while, then films the Grafana dashboards for the demo video
 # (scripts/demo_capture.py) and pushes the raw clips, with what they show and the numbers
-# behind them, to the branch demo/raw, where the video is cut from them. What's on screen
-# is public Polymarket data and the platform's own metrics; nothing else leaves the
-# runner. Runs briefly on pull requests that change it; otherwise by hand.
+# behind them, to the branch demo/raw (demo/raw-test from a pull request's test run), where
+# the video is cut from them. What's on screen is public Polymarket data and the
+# platform's own metrics; nothing else leaves the runner. Runs briefly on pull requests
+# that change it; otherwise by hand.
 on:
   pull_request:
     paths:
@@ -36,6 +37,7 @@ jobs:
     timeout-minutes: 150
     env:
       MINUTES: ${{ inputs.minutes || '8' }}
+      BRANCH: ${{ github.event_name == 'workflow_dispatch' && 'demo/raw' || 'demo/raw-test' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,7 +89,7 @@ jobs:
           uv run --no-project --with playwright==1.66.1 python scripts/demo_capture.py \
             --out out/demo --minutes "$RANGE"
 
-      - name: Push the clips to demo/raw
+      - name: Push the clips to demo/raw (or demo/raw-test)
         if: ${{ !cancelled() }} # what was filmed, even when a step went wrong, to see why
         env:
           GH_TOKEN: ${{ github.token }}
@@ -102,8 +104,8 @@ jobs:
             -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "Demo clips: run $GITHUB_RUN_ID, $MINUTES minutes of live data"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
-            HEAD:refs/heads/demo/raw
-          echo "Pushed ${#files[@]} files to demo/raw ($(git rev-parse --short HEAD)):"
+            "HEAD:refs/heads/$BRANCH"
+          echo "Pushed ${#files[@]} files to $BRANCH ($(git rev-parse --short HEAD)):"
           du -h -- "${files[@]}"
 
       - name: Logs on failure

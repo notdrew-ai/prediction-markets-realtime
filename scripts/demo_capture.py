@@ -348,11 +348,14 @@ def pick(
 
 
 def table_markets(panels: list[dict[str, Any]]) -> list[tuple[dict[str, Any], str]]:
-    """The table's rows on screen, top down: (link, market)."""
+    """The table's rows in sight, top down: (link, market). The table draws a row or two past
+    its bottom edge, hidden, and a click there would land on something else."""
+    table = panel(panels, "Most traded markets")
+    bottom = table["box"][1] + table["box"][3] - 4
     rows: list[tuple[dict[str, Any], str]] = []
-    for link in panel(panels, "Most traded markets")["links"]:
+    for link in table["links"]:
         market = market_of(link["href"] or "")
-        if market and all(market != m for _, m in rows):
+        if market and link["box"][1] + link["box"][3] <= bottom and all(market != m for _, m in rows):
             rows.append((link, market))
     return rows
 
