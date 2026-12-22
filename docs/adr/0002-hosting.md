@@ -1,6 +1,6 @@
 # 0002. One Oracle Cloud Always Free Arm VM
 
-- **Status:** accepted; the VM itself waits on Oracle capacity (none since 2026-12-18)
+- **Status:** superseded by [0016](0016-paid-vps.md): Oracle never had capacity
 - **Date:** 2026-12-18
 
 ## Context

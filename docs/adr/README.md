@@ -6,7 +6,7 @@ costs, and the measurement behind it. Numbers link to the run they come from.
 | ADR | Decision |
 | --- | --- |
 | [0001](0001-source-universe-and-sharding.md) | Polymarket's market channel; markets with $1,000+ volume; connections grouped by market |
-| [0002](0002-hosting.md) | One Oracle Cloud Always Free Arm VM, Docker Compose |
+| [0002](0002-hosting.md) | One Oracle Cloud Always Free Arm VM, Docker Compose (superseded by 0016) |
 | [0003](0003-store-derived-data.md) | Store derived data and keep raw messages only in a 6-hour buffer |
 | [0004](0004-broker.md) | Redpanda, single node |
 | [0005](0005-tick-store.md) | ClickHouse, with each row's identity as its sorting key |
@@ -20,3 +20,4 @@ costs, and the measurement behind it. Numbers link to the run they come from.
 | [0013](0013-capture-restarts.md) | Capture reconnects from its last market list |
 | [0014](0014-market-names.md) | Market names go through the raw topic |
 | [0015](0015-phone-alerts.md) | Alerts reach a phone through ntfy |
+| [0016](0016-paid-vps.md) | A small paid VPS (Contabo, $11.95 a month), after Oracle's free tier stayed full |
