@@ -4,6 +4,7 @@ the services export, the alert log, and how the chaos test judges what fired."""
 from __future__ import annotations
 
 import json
+import re
 import threading
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -135,6 +136,34 @@ def test_rules_and_dashboards_only_use_metrics_the_services_export(tmp_path):
     assert records, "the dashboards use the recording rules"
     assert not {n for n in used if n.startswith("pmrt:")}, "a recording rule is used but not defined"
     assert {n for n in used if n.startswith("pmrt_")} - exported == set()
+
+
+def test_links_pass_market_ids_as_text():
+    """A data link reads each field it names by its displayed value: a field shown as a
+    number (Grafana's default unit) would put "8.6e+50 Sept" in the link, not the 0x… id."""
+    linked = 0
+    for path in sorted((ROOT / monitoring.DASHBOARDS).glob("*.json")):
+        for panel in json.loads(path.read_text())["panels"]:
+            config = panel.get("fieldConfig", {})
+            units = {
+                o["matcher"]["options"]: p["value"]
+                for o in config.get("overrides", [])
+                if o["matcher"]["id"] == "byName"
+                for p in o["properties"]
+                if p["id"] == "unit"
+            }
+            urls = [
+                link["url"]
+                for o in config.get("overrides", [])
+                for p in o["properties"]
+                if p["id"] == "links"
+                for link in p["value"]
+            ] + [link["url"] for link in config.get("defaults", {}).get("links", [])]
+            for url in urls:
+                for field in re.findall(r"\$\{__data\.fields\.(\w+)\}", url):
+                    assert units.get(field) == "string", f"{path.name} {panel['title']}: {field} in {url}"
+                    linked += 1
+    assert linked, "the Markets table links each market by its id"
 
 
 @pytest.mark.parametrize(

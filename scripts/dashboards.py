@@ -499,7 +499,9 @@ LIMIT 20
                 width=14,
                 height=10,
                 columns={
-                    "Id": {"custom.hidden": True},
+                    # The link below reads Id's displayed value. As text, so Grafana doesn't
+                    # read a 0x… market id as a number and link to "8.6e+50 Sept"
+                    "Id": {"custom.hidden": True, "unit": "string"},
                     "Market": {
                         "links": [{"title": "Show this market below", "url": SHOW_MARKET}],
                         "custom.width": 400,  # questions are long; the numbers aren't
