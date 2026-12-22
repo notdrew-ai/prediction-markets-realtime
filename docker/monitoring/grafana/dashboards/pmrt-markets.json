@@ -317,6 +317,10 @@
               {
                 "id": "custom.hidden",
                 "value": true
+              },
+              {
+                "id": "unit",
+                "value": "string"
               }
             ]
           },
