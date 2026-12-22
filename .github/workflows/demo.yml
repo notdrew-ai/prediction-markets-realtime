@@ -1,0 +1,115 @@
+name: Demo video
+
+# Runs the whole platform from compose, with two lanes as the server does, on the live
+# market channel for a while, then films the Grafana dashboards for the demo video
+# (scripts/demo_capture.py) and pushes the raw clips, with what they show and the numbers
+# behind them, to the branch demo/raw (demo/raw-test from a pull request's test run), where
+# the video is cut from them. What's on screen is public Polymarket data and the
+# platform's own metrics; nothing else leaves the runner. Runs briefly on pull requests
+# that change it; otherwise by hand.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/demo.yml
+      - scripts/demo_capture.py
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes of live data before filming (5 to 120)
+        default: "45"
+        required: true
+
+permissions:
+  contents: write # to push the clips to demo/raw
+
+concurrency:
+  group: demo-${{ github.event_name }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  film:
+    if: github.repository == 'notdrew-ai/prediction-markets-realtime' # never on a fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      MINUTES: ${{ inputs.minutes || '8' }}
+      BRANCH: ${{ github.event_name == 'workflow_dispatch' && 'demo/raw' || 'demo/raw-test' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Check inputs
+        run: |
+          if ! [[ "$MINUTES" =~ ^[0-9]+$ ]] || ((MINUTES < 5 || MINUTES > 120)); then
+            echo "::error::minutes must be a whole number from 5 to 120"
+            exit 1
+          fi
+          echo "RANGE=$((MINUTES < 30 ? MINUTES : 30))" >> "$GITHUB_ENV" # what the dashboards show
+
+      - name: ffmpeg, to make the clips
+        run: |
+          command -v ffmpeg >/dev/null \
+            || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg; }
+          ffmpeg -hide_banner -version | head -n 1
+
+      - name: Throwaway passwords, two lanes, and the services' image
+        run: |
+          umask 077
+          {
+            echo "KAFKA_SASL_USERNAME=pmrt"
+            echo "KAFKA_SASL_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_USER=pmrt"
+            echo "CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_GRAFANA_PASSWORD=$(openssl rand -hex 24)"
+            echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)"
+            echo "LANES=2"
+          } > .env
+          docker compose build capture
+
+      - name: Start everything, monitoring and the second lane included
+        run: docker compose --profile monitoring --profile lanes up -d --wait --wait-timeout 300
+
+      - name: Let live data come in
+        run: |
+          sleep $((MINUTES * 60))
+          docker compose --profile monitoring --profile lanes ps --format '{{.Service}} {{.Status}}'
+
+      - name: Film the dashboards
+        run: |
+          set -a; source ./.env; set +a
+          uv run --no-project --with playwright==1.66.1 python scripts/demo_capture.py \
+            --out out/demo --minutes "$RANGE"
+
+      - name: Push the clips to demo/raw (or demo/raw-test)
+        if: ${{ !cancelled() }} # what was filmed, even when a step went wrong, to see why
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ -f out/demo/meta.json ]] || { echo "Nothing was filmed."; exit 0; }
+          cd out/demo
+          shopt -s nullglob
+          files=(meta.json ./*.mp4 ./*.jpg)
+          git init -q -b demo
+          git add -- "${files[@]}"
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Demo clips: run $GITHUB_RUN_ID, $MINUTES minutes of live data"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            "HEAD:refs/heads/$BRANCH"
+          echo "Pushed ${#files[@]} files to $BRANCH ($(git rev-parse --short HEAD)):"
+          du -h -- "${files[@]}"
+
+      - name: Logs on failure
+        if: failure()
+        run: |
+          docker compose --profile monitoring --profile lanes ps -a
+          docker compose --profile monitoring --profile lanes logs --no-color | tail -n 300

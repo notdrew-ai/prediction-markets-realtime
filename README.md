@@ -13,6 +13,18 @@ host's cores are slower than the runners', so the markets are split into two lan
 ([ADR 0017](docs/adr/0017-lanes.md)): the normalizer went from 12.9 s behind the feed to
 0.2 s.
 
+## Demo
+
+https://github.com/user-attachments/assets/cafc6d64-34cf-4bf7-9a86-02de1ba6173c
+
+66 seconds of the platform on live data. The `demo` workflow filmed it on a GitHub runner,
+running two lanes like the server, after 45 minutes of the live feed
+([run 51149371832](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51149371832)).
+First the Platform overview refreshes in real time. Then the Markets dashboard: a pointer
+sweeps a market's price chart and clicks into another market, which Grafana loads in real
+time. Every frame is a screenshot of Grafana, and the captions quote only what the
+dashboards showed while they were on screen.
+
 ## What's measured
 
 Every number comes from a run you can open; runners are 2 vCPUs shared by every service.
