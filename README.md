@@ -9,8 +9,9 @@ which loads the same markets once a day.
 (M1), books and the tick store (M2), failure tests, checkpoints and monitoring (M3), and
 market names, dashboards and phone alerts (M4). Since 2026-12-22 it runs 24/7 on a small
 paid VPS ([ADR 0016](docs/adr/0016-paid-vps.md)), after Oracle's free tier stayed full. That
-host's cores are slower than the runners', so its normalizer runs seconds behind the feed;
-spreading the work over more cores is next.
+host's cores are slower than the runners', so the markets are split into two lanes there
+([ADR 0017](docs/adr/0017-lanes.md)): the normalizer went from 12.9 s behind the feed to
+0.2 s.
 
 ## What's measured
 
