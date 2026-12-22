@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# What GitHub Actions can ask this server to do, and nothing else (ADR 0018).
+#
+# sshd runs this script for the Actions key, whatever command the client asked for: it's
+# the forced command in that account's authorized_keys (infra/vm/add-actions-key.sh). The
+# request arrives as one string and must match a line below exactly:
+#
+#   status              the deployed commit, the containers, disk, and the main numbers
+#   deploy              the latest main (infra/vm/deploy.sh)
+#   rollback <commit>   an earlier commit of main, by its full 40-character hash
+#
+# Everything it prints lands in a public Actions log, so it prints no address, no setting
+# from .env and no service's own log lines.
+set -euo pipefail
+
+DIR=/opt/pmrt
+PROMETHEUS=http://127.0.0.1:9090
+
+# Run a script to the end even if the connection drops halfway, and show its output: a
+# deploy cut off in the middle could leave services stopped.
+detached() {
+  local log pid status=0
+  log=$(mktemp /var/tmp/pmrt-remote.XXXXXX)
+  setsid nohup "$@" >"$log" 2>&1 </dev/null &
+  pid=$!
+  tail -n +1 -f --pid="$pid" "$log"
+  wait "$pid" || status=$?
+  rm -f "$log"
+  return "$status"
+}
+
+ask() { # a label and a PromQL expression: one line per series it returns
+  curl -fsS -m 10 --get --data-urlencode "query=$2" "$PROMETHEUS/api/v1/query" |
+    jq -r --arg label "$1" '.data.result[] | $label
+      + (if .metric.lane then " (lane \(.metric.lane))" else "" end)
+      + ": \(.value[1] | tonumber * 1000 | round / 1000)"'
+}
+
+status() {
+  cd "$DIR"
+  echo "Commit: $(git log -1 --format='%h, %cs: %s')"
+  echo "Server: $(uptime -p), load$(uptime | sed 's/.*load average://')"
+  df -h / | awk 'NR == 2 {print "Disk: " $3 " of " $2 " used (" $5 ")"}'
+  docker compose --profile monitoring --profile lanes ps --format 'table {{.Service}}\t{{.Status}}'
+  if ! curl -fsS -m 5 -o /dev/null "$PROMETHEUS/-/ready"; then
+    echo "Prometheus doesn't answer, so no numbers."
+    return
+  fi
+  ask "Frames a second" 'sum by (lane) (rate(pmrt_capture_frames_total[5m]))'
+  ask "Normalizer behind, in seconds" \
+    'timestamp(pmrt_normalizer_newest_received_timestamp_seconds) - pmrt_normalizer_newest_received_timestamp_seconds'
+  ask "Rows stored a second" 'sum(rate(pmrt_sink_rows_total[5m]))'
+  ask "Gaps recorded in the last 24 hours" 'sum(increase(pmrt_normalizer_rows_total{kind="gap"}[24h]))'
+  echo "Alerts firing: $(curl -fsS -m 10 "$PROMETHEUS/api/v1/alerts" | jq -r '
+    [.data.alerts[] | select(.state == "firing" and .labels.severity != "none") | .labels.alertname]
+    | if length == 0 then "none" else unique | join(", ") end')"
+}
+
+main() {
+  [[ $EUID -eq 0 ]] || { echo "Run this as root."; exit 1; }
+  local request=${1:-} commit
+  case $request in
+    status) status ;;
+    deploy) detached bash "$DIR/infra/vm/deploy.sh" ;;
+    "rollback "*)
+      commit=${request#rollback }
+      if [[ ! $commit =~ ^[0-9a-f]{40}$ ]]; then
+        echo "Rollback takes a commit's full 40-character hash."
+        exit 1
+      fi
+      detached bash "$DIR/infra/vm/deploy.sh" "$commit"
+      ;;
+    *)
+      echo "Not allowed. This key can ask for: status, deploy, rollback <commit>"
+      exit 1
+      ;;
+  esac
+}
+
+# A deploy replaces this file while it runs: bash has read all of it before main starts.
+main "$@"
