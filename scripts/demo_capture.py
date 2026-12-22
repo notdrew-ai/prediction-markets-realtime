@@ -101,6 +101,11 @@ PANELS_JS = """() => {
 }"""
 
 SETTLE_JS = "() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))"
+# What the named panels show now (a stat's number), by title
+READ_JS = """(titles) => Object.fromEntries([...document.querySelectorAll('[data-viz-panel-key]')]
+  .map((el) => [(el.querySelector('h2')?.innerText || '').trim(), el.innerText.trim().slice(0, 120)])
+  .filter(([title]) => titles.includes(title)))"""
+STATS = ["Frames in", "Connections open", "Normalizer behind", "Rows stored", "Alerts firing", "Disk used"]
 LINK_AT_JS = "([x, y]) => document.elementFromPoint(x, y)?.closest('a')?.getAttribute('href') || null"
 
 # The numbers on the dashboards' stat panels, with the same queries, and a few more
@@ -138,6 +143,7 @@ class Clip:
         self.frames: list[list[Any]] = []  # [file name, seconds]
         self.events: list[dict[str, Any]] = []
         self.panels: dict[str, Any] = {}
+        self.readings: list[tuple[int, dict[str, str]]] = []  # (frame, what the stat panels showed)
 
     def now(self) -> float:
         return sum(seconds for _, seconds in self.frames)
@@ -153,13 +159,18 @@ class Clip:
     def hold(self, seconds: float) -> None:
         self.frames[-1][1] += seconds
 
-    def live(self, max_s: float, done: Callable[[], bool] | None = None, min_s: float = 0.0) -> None:
+    def live(
+        self, max_s: float, done: Callable[[], bool] | None = None, min_s: float = 0.0, read: bool = False
+    ) -> None:
         """Real time: frames as fast as screenshots go, each shown until the next was taken,
-        for max_s seconds, or until done() says so (asked from min_s on)."""
+        for max_s seconds, or until done() says so (asked from min_s on). With read, what
+        the stat panels show is kept with each frame, so a caption can quote the screen."""
         first, stamps, started = len(self.frames), [], time.monotonic()
         while True:
             stamps.append(time.monotonic())
             self.shot(0.0)
+            if read:
+                self.readings.append((len(self.frames) - 1, self.page.evaluate(READ_JS, STATS)))
             elapsed = time.monotonic() - started
             if elapsed >= max_s or (done is not None and elapsed >= min_s and done()):
                 break
@@ -191,8 +202,12 @@ class Clip:
         return video
 
     def meta(self) -> dict[str, Any]:
+        starts = [0.0]
+        for _, seconds in self.frames:
+            starts.append(starts[-1] + seconds)
+        readings = [{"t": round(starts[i], 3), "shown": shown} for i, shown in self.readings]
         return {"seconds": round(self.now(), 3), "frames": len(self.frames), "events": self.events,
-                "panels": self.panels}  # fmt: skip
+                "panels": self.panels, "readings": readings}  # fmt: skip
 
 
 class Queries:
@@ -315,7 +330,7 @@ def film_overview(page: Page, queries: Queries, base: str, out: Path, minutes: f
     page.wait_for_timeout(3000)
     clip.geometry("start")
     clip.mark("live")
-    clip.live(live_s)
+    clip.live(live_s, read=True)
     clip.mark("end")
     return clip
 
