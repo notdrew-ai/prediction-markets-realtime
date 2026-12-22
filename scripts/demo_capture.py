@@ -101,6 +101,7 @@ PANELS_JS = """() => {
 }"""
 
 SETTLE_JS = "() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))"
+LINK_AT_JS = "([x, y]) => document.elementFromPoint(x, y)?.closest('a')?.getAttribute('href') || null"
 
 # The numbers on the dashboards' stat panels, with the same queries, and a few more
 PROMQL = {
@@ -323,7 +324,9 @@ def film_markets(
     page: Page, queries: Queries, sources: Sources, base: str, out: Path, minutes: float, problems: list[str]
 ) -> Clip:
     clip = Clip(page, out, "markets")
-    url = f"{base}/d/pmrt-markets?orgId=1&from=now-{minutes:g}m&to=now"
+    # No refresh while filming (the dashboard's own is every minute): each frame takes a
+    # moment, and a refresh would reorder the table under the pointer
+    url = f"{base}/d/pmrt-markets?orgId=1&from=now-{minutes:g}m&to=now&refresh=1d"
     page.goto(url, wait_until="networkidle", timeout=120_000)
     queries.settle(page)
     page.wait_for_timeout(2000)
@@ -369,6 +372,7 @@ def click_another(
 ) -> None:
     page = clip.page
     shown, with_book = market_of(page.url), sources.markets_with_book()
+    panels = clip.geometry("before click")  # the table as it is now
     rows: list[tuple[dict[str, Any], str]] = []
     for link in panel(panels, "Most traded markets")["links"]:
         market = market_of(link["href"] or "")
@@ -384,6 +388,9 @@ def click_another(
     x, y = box[0] + min(box[2] * 0.35, 160), box[1] + box[3] / 2
     before, asked = page.url, queries.started
     glide(clip, rest, (x, y), 1.0)
+    under = market_of(page.evaluate(LINK_AT_JS, [x, y]) or "")
+    if under != market:
+        raise LookupError(f"the pointer is on {under}, not {market}: the table changed")
     clip.mark("click", market=market, text=link["text"])
     for i in range(4):
         ring(clip, i / 10)
