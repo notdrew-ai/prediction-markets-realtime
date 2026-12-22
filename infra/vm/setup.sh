@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prepare a fresh Ubuntu 24.04 server to run the platform, then start it.
 #
-# Run it as root over SSH, with -t so it can ask for your ntfy topic without showing it:
+# Run it as root over SSH, with -t so it can ask where alerts go without showing it:
 #   ssh -t -i ~/.ssh/pmrt_vps root@<server-ip> \
 #     'bash <(curl -fsSL https://raw.githubusercontent.com/notdrew-ai/prediction-markets-realtime/main/infra/vm/setup.sh)'
 # It is safe to run again: each step checks before it changes anything.
@@ -14,7 +14,7 @@
 #   4. a 2 GB swap file, so a memory spike slows the box instead of killing a service
 #   5. the code in /opt/pmrt, cloned over HTTPS (the repo is public)
 #   6. /opt/pmrt/.env with new random passwords, readable by root only, never printed,
-#      and, if you type it, your ntfy topic for alerts to your phone (hidden as you type)
+#      and, if you have them, your ntfy topic and the outside check's URL (vm/alerts.sh)
 #   7. the stack with the monitoring profile, then a check that capture is streaming
 #
 # Every port in compose.yaml is bound to 127.0.0.1, so the firewall is a second layer:
@@ -132,23 +132,7 @@ EOF
   else
     echo "Kept the existing .env."
   fi
-  if grep -q '^NTFY_TOPIC=.' "$DIR/.env"; then
-    echo "Kept the ntfy topic already in .env: alerts go to your phone."
-  elif [[ -t 0 ]]; then
-    read -rsp "Your ntfy topic for phone alerts (hidden as you type; Enter to skip): " topic
-    echo
-    if [[ -z $topic ]]; then
-      echo "Skipped. Later: add NTFY_TOPIC=<topic> to $DIR/.env (see docs/runbook.md)."
-    elif [[ ! $topic =~ ^[A-Za-z0-9_-]{1,64}$ ]]; then
-      echo "That isn't a ntfy topic name (letters, digits, - and _, up to 64); skipped."
-    else
-      (umask 077 && printf 'NTFY_TOPIC=%s\n' "$topic" >>"$DIR/.env")
-      echo "Saved: alerts will go to your phone."
-    fi
-    unset topic
-  else
-    echo "No terminal to ask for an ntfy topic: add NTFY_TOPIC=<topic> to $DIR/.env later."
-  fi
+  if [[ -f $DIR/infra/vm/alerts.sh ]]; then bash "$DIR/infra/vm/alerts.sh"; fi # not in an older checkout
 
   step "7. Start"
   cd "$DIR"

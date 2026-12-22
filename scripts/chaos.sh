@@ -90,6 +90,7 @@ uv run python -m pmrt.monitoring metrics --out "$OUT/monitoring-metrics.json" > 
   || log "monitoring check failed (see monitoring-metrics.json)"
 ended=$(date +%s)
 printf '{"start": %s, "end": %s}\n' "$started" "$ended" > "$OUT/chaos-times.json"
+"${COMPOSE[@]}" logs --no-color --no-log-prefix check > "$OUT/heartbeats.txt" # what the outside check heard
 
 log "stop capture (graceful), then drain"
 "${COMPOSE[@]}" stop capture

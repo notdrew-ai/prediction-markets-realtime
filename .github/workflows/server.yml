@@ -1,0 +1,65 @@
+name: Server
+
+# Asks the server for one of four things: status, deploy (the latest main), rollback (an
+# earlier commit of main) or drill (stop everything until the phone says the server is
+# down, then start it again: about 8 minutes of data). Started by hand, from main only, and
+# nothing reaches the server until the run is approved: the key is a secret of the
+# "production" environment, which GitHub releases only after its required reviewer says
+# yes. The key can't ask for anything else (infra/vm/remote.sh, ADR 0018). The log is
+# public, so what the server prints has no address, setting or service log in it.
+run-name: "Server: ${{ inputs.action }}${{ inputs.commit && format(' {0}', inputs.commit) || '' }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to ask for
+        type: choice
+        options: [status, deploy, rollback, drill]
+        default: status
+        required: true
+      commit:
+        description: For rollback only, the commit of main to go back to (its full hash)
+        default: ""
+        required: false
+
+permissions:
+  contents: read
+
+concurrency: # one at a time, and a deploy is never cut off
+  group: server
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  ask:
+    if: github.repository == 'notdrew-ai/prediction-markets-realtime' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Ask the server
+        env:
+          ACTION: ${{ inputs.action }}
+          COMMIT: ${{ inputs.commit }}
+          HOST_ACCESS: ${{ secrets.HOST_ACCESS }}
+        run: |
+          request=$ACTION
+          if [[ $ACTION == rollback ]]; then
+            if [[ ! $COMMIT =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::rollback needs a commit's full 40-character hash"
+              exit 1
+            fi
+            request="rollback $COMMIT"
+          fi
+          status=0
+          infra/ask-server.sh "$request" | tee "$RUNNER_TEMP/answer.txt" || status=$?
+          { echo "## $request"; echo '```'; grep -v '^::' "$RUNNER_TEMP/answer.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

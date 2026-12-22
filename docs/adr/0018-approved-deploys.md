@@ -1,0 +1,46 @@
+# 0018. Deploys run from GitHub Actions, approved on a phone
+
+- **Status:** accepted
+- **Date:** 2026-12-22
+
+## Context
+Every deploy, and every look at the server, needed the one PC that holds the SSH key. A
+fix waited until someone sat at that PC, and what the server measured reached this repo by
+copy and paste instead of from a run anyone can open.
+
+## Decision
+The `Server` workflow asks the server for one of four things: `status`, `deploy` (the
+latest `main`), `rollback <commit>`, or `drill` (stop everything until the phone says so,
+then start it again: [ADR 0015](0015-phone-alerts.md)).
+
+- **Nothing happens without an approval.** The key is a secret of the `production`
+  environment. GitHub hands it to a run only after the required reviewer approves that run,
+  which works from a phone, and only to workflows on `main`.
+- **The key can't do anything else, even if it leaks.** On the server it belongs to an
+  account of its own with no password (`pmrt-actions`). sshd runs `infra/vm/remote.sh`
+  whatever the client asks for, and gives it no terminal, tunnel or file copy. sudo lets the
+  account run that script and nothing more, and the script matches the request exactly.
+- **A rollback has to name a commit of `main`,** so the worst a leaked key could do is move
+  the server between versions that were already merged.
+- **The server's identity is pinned** in the same secret, so a run can't be tricked into
+  talking to another machine.
+- **The log is public,** so the script prints no address, no setting from `.env` and none of
+  the services' own logs.
+- **A dropped connection doesn't stop a deploy halfway:** it runs on in a session of its own.
+
+`infra/vm/test-remote.sh` proves this on every change to these scripts, over a real sshd and
+sudo: the four requests work, and a shell, a terminal, a tunnel, a file copy, a second
+command after an allowed one and a commit that isn't on `main` are all refused.
+
+## Alternatives
+- **The root key as an Actions secret:** the least work, but a leak would be the whole server.
+- **A self-hosted runner on the server:** GitHub warns against one on a public repository,
+  where a pull request from a fork can run code on it.
+- **The server pulls `main` on a timer:** no key at all, but no approval either, and a bad
+  merge would deploy itself.
+
+## Consequences
+- Whoever can merge to `main` and approve a run can run code as root on the server. That's
+  one person, as before.
+- Each deploy now leaves a record: the commit, who approved it and what happened.
+- SSH from the PC still works, for what this can't do.

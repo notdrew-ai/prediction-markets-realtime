@@ -1,0 +1,39 @@
+name: Server scripts
+
+# Lints the server's scripts and tests the Actions key end to end on the runner, over a
+# real sshd and sudo: what it can ask for works, and everything else is refused (ADR 0018).
+on:
+  pull_request:
+    paths:
+      - infra/**
+      - .github/workflows/server.yml
+      - .github/workflows/server-scripts.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-scripts-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint
+        run: shellcheck infra/*.sh infra/vm/*.sh
+
+      - name: What the Actions key can and can't do
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends openssh-server
+          sudo infra/vm/test-remote.sh

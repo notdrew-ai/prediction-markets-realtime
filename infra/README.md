@@ -32,24 +32,74 @@ ssh -t -i ~/.ssh/pmrt_vps root@<server-ip> \
 It turns off password logins (only once root has a key), turns on the firewall (SSH
 only), installs Docker from Docker's repository and chrony for the clock, adds 2 GB of
 swap, clones the code to `/opt/pmrt`, writes `/opt/pmrt/.env` with new random passwords
-(root only, never printed), asks for your ntfy topic without showing it, starts the
-stack with monitoring and checks that capture is streaming. It's safe to run again.
+(root only, never printed), asks where alerts go ([below](#alerts-to-your-phone); Enter
+three times skips a question), starts the stack with monitoring and checks that capture is
+streaming. It's safe to run again.
 
 ## Two lanes
 
 On a host whose cores are slow, give each stage two cores ([ADR 0017](../docs/adr/0017-lanes.md)):
-add `LANES=2` to `/opt/pmrt/.env`, then deploy (below). The setup and deploy scripts start
+add `LANES=2` to `/opt/pmrt/.env`, then deploy (step 5). The setup and deploy scripts start
 lane 1's services whenever `.env` says `LANES=2`.
 
-## 4. Deploy changes (`vm/deploy.sh`)
+## 4. Let GitHub Actions deploy, with your approval (once)
+
+The [`Server` workflow](../.github/workflows/server.yml) can ask the server for `status`,
+`deploy`, `rollback` or `drill`, and nothing else, and each run waits until you approve it
+([ADR 0018](../docs/adr/0018-approved-deploys.md)).
+
+1. On GitHub: Settings → Environments → New environment, named `production`. Turn on
+   **Required reviewers** and add yourself. Under **Deployment branches and tags**, choose
+   selected branches and add `main`.
+2. Make the key. In PowerShell this deploys the latest `main`, then puts the secret in your
+   clipboard without showing it:
+
+   ```powershell
+   ssh -i $HOME\.ssh\pmrt_vps root@<server-ip> "bash /opt/pmrt/infra/vm/deploy.sh >&2 && bash /opt/pmrt/infra/vm/add-actions-key.sh" | Set-Clipboard
+   ```
+
+3. Back in the `production` environment: Add environment secret, name `HOST_ACCESS`, paste.
+   Paste it nowhere else. Running step 2 again makes a new key and turns the old one off.
+
+## 5. Deploy changes, or roll back (`vm/deploy.sh`)
+
+Actions → **Server** → Run workflow, pick `deploy`, then approve the run (the GitHub app
+sends a notification). It moves `/opt/pmrt` to the latest `main` and restarts what changed.
+Capture reconnects from its saved market list and the normalizer resumes from its
+checkpoint, so a deploy costs seconds of data, recorded as gaps.
+
+To roll back, pick `rollback` and give the full hash of the commit of `main` to go back to.
+To see how the server is doing, pick `status`.
+
+From your PC instead, for example if GitHub is down:
 
 ```bash
-ssh -i ~/.ssh/pmrt_vps root@<server-ip> bash /opt/pmrt/infra/vm/deploy.sh
+ssh -i ~/.ssh/pmrt_vps root@<server-ip> bash /opt/pmrt/infra/vm/deploy.sh            # the latest main
+ssh -i ~/.ssh/pmrt_vps root@<server-ip> bash /opt/pmrt/infra/vm/deploy.sh <commit>   # roll back
 ```
 
-It moves `/opt/pmrt` to the latest `main` and restarts what changed. Capture reconnects
-from its saved market list and the normalizer resumes from its checkpoint, so a deploy
-costs seconds of data, recorded as gaps.
+## Alerts to your phone
+
+Two things ring your phone ([ADR 0015](../docs/adr/0015-phone-alerts.md)): the platform's
+own alerts, and a check outside the server for when the server itself is gone. Both are
+free.
+
+1. **The app:** install ntfy and subscribe to a topic name nobody could guess. The name is
+   the topic's only key, so keep it private.
+2. **The check:** make a free account at [healthchecks.io](https://healthchecks.io), then a
+   check with a simple schedule: period **2 minutes**, grace time **5 minutes**. Under
+   Integrations, add **ntfy** with the same topic, and **Max priority** for "down" events.
+   Leave the email integration on, in case ntfy is what's down.
+3. **Tell the server.** Copy the check's ping URL, then:
+
+   ```powershell
+   ssh -t -i $HOME\.ssh\pmrt_vps root@<server-ip> "bash /opt/pmrt/infra/vm/alerts.sh"
+   ```
+
+   It asks for whichever of the two isn't set, tries it out, and saves it in `.env` without
+   showing it. To replace one later, put its name after the command: `NTFY_TOPIC` or
+   `HEARTBEAT_URL`.
+4. **Try it:** Actions → **Server** → `drill`. The phone must ring within 10 minutes.
 
 ## Dashboards
 

@@ -19,7 +19,8 @@ costs, and the measurement behind it. Numbers link to the run they come from.
 | [0012](0012-monitoring.md) | Metrics read at scrape time; alerts tested by breaking things |
 | [0013](0013-capture-restarts.md) | Capture reconnects from its last market list |
 | [0014](0014-market-names.md) | Market names go through the raw topic |
-| [0015](0015-phone-alerts.md) | Alerts reach a phone through ntfy |
+| [0015](0015-phone-alerts.md) | Alerts reach a phone through ntfy, and a check outside the server rings it when the server goes quiet |
 | [0016](0016-paid-vps.md) | A small paid VPS (Contabo, $11.95 a month), after Oracle's free tier stayed full |
 | [0017](0017-lanes.md) | Lanes: the markets split by a hash of their id, each slice with its own capture, raw topic and normalizer |
+| [0018](0018-approved-deploys.md) | Deploys run from GitHub Actions, each one approved on a phone, with a key that can do nothing else |
 | [0019](0019-soccer-from-listing.md) | Soccer's match-winner markets are captured from the day they're listed, whatever their volume |

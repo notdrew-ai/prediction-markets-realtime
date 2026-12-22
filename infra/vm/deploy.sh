@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Deploy the latest main on the server, from your PC:
+# Deploy the latest main on the server, or go back to an earlier commit of main:
+#   deploy.sh             # the latest main
+#   deploy.sh <commit>    # roll back: the commit's full 40-character hash
+# The "Server" workflow runs it once you approve (infra/README.md). From your PC instead:
 #   ssh -i ~/.ssh/pmrt_vps root@<server-ip> bash /opt/pmrt/infra/vm/deploy.sh
 #
 # Rebuilds and restarts only the services whose image or settings changed.
@@ -8,17 +11,31 @@
 set -euo pipefail
 
 main() {
+  local want=${1:-}
   cd /opt/pmrt
   [[ -f .env ]] || { echo "No .env: run setup.sh first."; exit 1; }
+  exec 9>/run/lock/pmrt-deploy.lock
+  flock -n 9 || { echo "Another deploy is running."; exit 1; }
   if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
     echo "/opt/pmrt has local changes, so nothing was deployed."
     exit 1
   fi
 
   git fetch -q origin main
+  if [[ -n $want ]]; then
+    if [[ ! $want =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "$want" origin/main 2>/dev/null; then
+      echo "Not a commit of main (give its full hash), so nothing was deployed."
+      exit 1
+    fi
+    # An older commit without this script's companions couldn't be left again from Actions
+    if ! git cat-file -e "$want:infra/vm/remote.sh" 2>/dev/null; then
+      echo "That commit is older than infra/vm/remote.sh: go back to it from your PC, by hand."
+      exit 1
+    fi
+  fi
   local from to
   from=$(git rev-parse --short HEAD)
-  git checkout -q --detach origin/main
+  git checkout -q --detach "${want:-origin/main}"
   to=$(git rev-parse --short HEAD)
   echo "Deploying $from -> $to"
 
@@ -38,6 +55,17 @@ main() {
     *) echo "LANES in .env must be 1 or 2, not ${lanes}"; exit 1 ;;
   esac
   docker compose "${profiles[@]}" up -d --build --wait --wait-timeout 900 --remove-orphans
+
+  # Prometheus and Alertmanager read their files when they start, and compose doesn't
+  # notice a change inside a mounted file: restart one whose files are newer than it is
+  local service since
+  for service in prometheus alertmanager; do
+    since=$(docker inspect -f '{{.State.StartedAt}}' "$(docker compose "${profiles[@]}" ps -q "$service")")
+    if [[ -n $(find "docker/monitoring/$service" -type f -newermt "$since" -print -quit) ]]; then
+      echo "Restarting $service: its settings changed"
+      docker compose "${profiles[@]}" restart "$service"
+    fi
+  done
   docker compose "${profiles[@]}" ps --format 'table {{.Service}}\t{{.Status}}'
 }
 

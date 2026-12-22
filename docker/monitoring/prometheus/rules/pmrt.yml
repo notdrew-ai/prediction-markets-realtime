@@ -278,7 +278,8 @@ groups:
   - name: pmrt-meta
     rules:
       # Always firing, so the path from Prometheus to a receiver is proven all the time.
-      # Routed to the heartbeat receiver (a dead man's switch, once one is set up).
+      # Routed to the heartbeat receiver every minute: a check outside this host rings the
+      # phone when it stops arriving (HEARTBEAT_URL).
       - alert: Watchdog
         expr: vector(1)
         labels:

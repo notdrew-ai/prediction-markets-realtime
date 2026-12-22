@@ -19,6 +19,13 @@ outage must be there, firing and resolved, just as a phone would have shown it.
 
     NTFY_TOPIC=... python -m pmrt.monitoring phone --start 1766100000
 
+``heartbeat`` (after the chaos test): the Watchdog reached the outside check every minute
+while everything else was breaking, so a silence there means the monitoring itself, or
+the host, is down. The chaos test stands in for the check with a web server and reads its
+access log.
+
+    python -m pmrt.monitoring heartbeat --start 1766100000 --end 1766102400 --check-log out/heartbeats.txt
+
 ``dashboards`` (CI and the smoke test): every ClickHouse query in the dashboards runs
 through Grafana, as a panel would run it: Grafana's ClickHouse plugin, its macros, and
 the read-only ClickHouse user it signs in as. Variables get their first option, as when
@@ -32,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import itertools
 import json
 import os
 import re
@@ -40,6 +48,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -286,6 +295,29 @@ def judge_phone(messages: list[dict[str, Any]]) -> dict[str, Any]:
     return report
 
 
+# --- the dead man's switch: what reached the outside check ----------------------------------
+
+_REQUEST = re.compile(r'\[(\d{2}/[A-Z][a-z]{2}/\d{4} \d{2}:\d{2}:\d{2})\] "GET ')
+CHECK_PERIOD_S = 120.0  # the period the real check is set to (infra/README.md)
+
+
+def judge_heartbeat(lines: list[str], start: float, end: float) -> dict[str, Any]:
+    """``lines``: the access log of the check's stand-in (Python's http.server, in UTC). No
+    silence between ``start`` and ``end`` may outlast the check's period."""
+    found = (_REQUEST.search(line) for line in lines)
+    times = sorted(
+        datetime.strptime(m.group(1), "%d/%b/%Y %H:%M:%S").replace(tzinfo=UTC).timestamp() for m in found if m
+    )
+    inside = [t for t in times if start <= t <= end]
+    longest = max(b - a for a, b in itertools.pairwise([start, *inside, end]))
+    return {
+        "heartbeats": len(inside),
+        "seconds": round(end - start),
+        "longest_silence_s": round(longest),
+        "ok": bool(inside) and longest <= CHECK_PERIOD_S,
+    }
+
+
 # --- through a live Grafana: the ClickHouse dashboards ------------------------------------
 
 CLICKHOUSE_PLUGIN = "grafana-clickhouse-datasource"
@@ -420,7 +452,7 @@ def run_board(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("phase", choices=["metrics", "alerts", "phone", "dashboards"])
+    parser.add_argument("phase", choices=["metrics", "alerts", "phone", "heartbeat", "dashboards"])
     parser.add_argument("--prometheus", default="http://127.0.0.1:9090")
     parser.add_argument("--grafana", default="http://127.0.0.1:3000")
     parser.add_argument(
@@ -428,9 +460,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--rules", type=Path, default=RULES)
     parser.add_argument("--dashboards", type=Path, default=DASHBOARDS)
-    parser.add_argument("--start", type=float, help="unix time the test started (alerts)")
-    parser.add_argument("--end", type=float, help="unix time the test ended (alerts)")
+    parser.add_argument("--start", type=float, help="unix time the test started")
+    parser.add_argument("--end", type=float, help="unix time the test ended (alerts, heartbeat)")
     parser.add_argument("--alert-log", type=Path, default=Path("out/alerts.jsonl"))
+    parser.add_argument("--check-log", type=Path, default=Path("out/heartbeats.txt"))
     parser.add_argument("--out", type=Path)
     parser.add_argument(
         "--external-only", action="store_true", help="metrics: only Redpanda, ClickHouse, host, monitoring"
@@ -452,6 +485,10 @@ def main(argv: list[str] | None = None) -> int:
         report = judge_phone(
             ntfy_messages(os.environ.get("NTFY_URL") or "https://ntfy.sh", topic, args.start)
         )
+    elif args.phase == "heartbeat":
+        if args.start is None or args.end is None:
+            parser.error("heartbeat needs --start and --end")
+        report = judge_heartbeat(args.check_log.read_text().splitlines(), args.start, args.end)
     elif args.phase == "dashboards":
         password = os.environ.get("GRAFANA_ADMIN_PASSWORD", "")
         if not password:
