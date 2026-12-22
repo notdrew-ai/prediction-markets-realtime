@@ -38,18 +38,44 @@ stack with monitoring and checks that capture is streaming. It's safe to run aga
 ## Two lanes
 
 On a host whose cores are slow, give each stage two cores ([ADR 0017](../docs/adr/0017-lanes.md)):
-add `LANES=2` to `/opt/pmrt/.env`, then deploy (below). The setup and deploy scripts start
+add `LANES=2` to `/opt/pmrt/.env`, then deploy (step 5). The setup and deploy scripts start
 lane 1's services whenever `.env` says `LANES=2`.
 
-## 4. Deploy changes (`vm/deploy.sh`)
+## 4. Let GitHub Actions deploy, with your approval (once)
+
+The [`Server` workflow](../.github/workflows/server.yml) can ask the server for `status`,
+`deploy` or `rollback`, and nothing else, and each run waits until you approve it
+([ADR 0018](../docs/adr/0018-approved-deploys.md)).
+
+1. On GitHub: Settings → Environments → New environment, named `production`. Turn on
+   **Required reviewers** and add yourself. Under **Deployment branches and tags**, choose
+   selected branches and add `main`.
+2. Make the key. In PowerShell this deploys the latest `main`, then puts the secret in your
+   clipboard without showing it:
+
+   ```powershell
+   ssh -i $HOME\.ssh\pmrt_vps root@<server-ip> "bash /opt/pmrt/infra/vm/deploy.sh >&2 && bash /opt/pmrt/infra/vm/add-actions-key.sh" | Set-Clipboard
+   ```
+
+3. Back in the `production` environment: Add environment secret, name `HOST_ACCESS`, paste.
+   Paste it nowhere else. Running step 2 again makes a new key and turns the old one off.
+
+## 5. Deploy changes, or roll back (`vm/deploy.sh`)
+
+Actions → **Server** → Run workflow, pick `deploy`, then approve the run (the GitHub app
+sends a notification). It moves `/opt/pmrt` to the latest `main` and restarts what changed.
+Capture reconnects from its saved market list and the normalizer resumes from its
+checkpoint, so a deploy costs seconds of data, recorded as gaps.
+
+To roll back, pick `rollback` and give the full hash of the commit of `main` to go back to.
+To see how the server is doing, pick `status`.
+
+From your PC instead, for example if GitHub is down:
 
 ```bash
-ssh -i ~/.ssh/pmrt_vps root@<server-ip> bash /opt/pmrt/infra/vm/deploy.sh
+ssh -i ~/.ssh/pmrt_vps root@<server-ip> bash /opt/pmrt/infra/vm/deploy.sh            # the latest main
+ssh -i ~/.ssh/pmrt_vps root@<server-ip> bash /opt/pmrt/infra/vm/deploy.sh <commit>   # roll back
 ```
-
-It moves `/opt/pmrt` to the latest `main` and restarts what changed. Capture reconnects
-from its saved market list and the normalizer resumes from its checkpoint, so a deploy
-costs seconds of data, recorded as gaps.
 
 ## Dashboards
 
