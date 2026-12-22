@@ -211,11 +211,18 @@ def evaluate(
     }
 
 
+def merge_normalizers(summaries: list[dict[str, Any]]) -> dict[str, Any]:
+    """One summary for every lane's normalizer: the checks need only the rows published."""
+    if len(summaries) == 1:
+        return summaries[0]
+    return {"published": sum(s.get("published", 0) for s in summaries), "lanes": len(summaries)}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--brokers", default=os.environ.get("KAFKA_BROKERS", "127.0.0.1:19092"))
     parser.add_argument("--clickhouse-url", default=os.environ.get("CLICKHOUSE_URL", "http://127.0.0.1:8123"))
-    parser.add_argument("--normalizer-summary", type=Path, default=None)
+    parser.add_argument("--normalizer-summary", type=Path, action="append", help="once per lane's normalizer")
     parser.add_argument("--sink-summary", type=Path, default=None)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--optimize", action="store_true", help="merge every table before sizing it")
@@ -226,7 +233,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         os.environ.get("CLICKHOUSE_USER", "pmrt"),
         os.environ.get("CLICKHOUSE_PASSWORD", ""),
     )
-    normalizer = json.loads(args.normalizer_summary.read_text()) if args.normalizer_summary else None
+    normalizer = (
+        merge_normalizers([json.loads(p.read_text()) for p in args.normalizer_summary])
+        if args.normalizer_summary
+        else None
+    )
     sink = json.loads(args.sink_summary.read_text()) if args.sink_summary else None
     topics = topic_messages(args.brokers, [*TOPICS.values(), DLQ_TOPIC])
     tables = table_stats(clickhouse)

@@ -152,24 +152,35 @@ EOF
 
   step "7. Start"
   cd "$DIR"
-  docker compose --profile monitoring up -d --build --wait --wait-timeout 900
-  docker compose --profile monitoring ps --format 'table {{.Service}}\t{{.Status}}'
+  local lanes
+  lanes=$(sed -n 's/^LANES=\([0-9]*\)$/\1/p' .env | tail -n 1)
+  local -a profiles=(--profile monitoring) ports=(9108) # capture's metrics port, per lane
+  case ${lanes:-1} in
+    1) ;;
+    2) profiles+=(--profile lanes) ports+=(9118) ;;
+    *) echo "LANES in .env must be 1 or 2, not ${lanes}"; exit 1 ;;
+  esac
+  docker compose "${profiles[@]}" up -d --build --wait --wait-timeout 900
+  docker compose "${profiles[@]}" ps --format 'table {{.Service}}\t{{.Status}}'
 
-  step "Check: capture is streaming"
+  step "Check: capture is streaming (${lanes:-1} lane(s))"
   # Capture lists the markets (about a minute), then opens its connections.
-  local metrics planned=0 open=0
-  for _ in $(seq 60); do
-    metrics=$(curl -fsS 127.0.0.1:9108/metrics 2>/dev/null || true)
-    planned=$(awk '$1 == "pmrt_capture_connections" {print int($2)}' <<<"$metrics")
-    open=$(awk '$1 == "pmrt_capture_connections_open" {print int($2)}' <<<"$metrics")
-    [[ ${planned:-0} -gt 0 && ${open:-0} -eq ${planned:-0} ]] && break
-    sleep 5
+  local metrics port planned open
+  for port in "${ports[@]}"; do
+    planned=0 open=0
+    for _ in $(seq 60); do
+      metrics=$(curl -fsS "127.0.0.1:$port/metrics" 2>/dev/null || true)
+      planned=$(awk '$1 == "pmrt_capture_connections" {print int($2)}' <<<"$metrics")
+      open=$(awk '$1 == "pmrt_capture_connections_open" {print int($2)}' <<<"$metrics")
+      [[ ${planned:-0} -gt 0 && ${open:-0} -eq ${planned:-0} ]] && break
+      sleep 5
+    done
+    echo "Capture on :$port: ${open:-0} of ${planned:-0} connections open."
+    if [[ ${planned:-0} -eq 0 || ${open:-0} -ne ${planned:-0} ]]; then
+      echo "Not streaming yet. Look at: docker compose -f $DIR/compose.yaml ${profiles[*]} logs"
+      exit 1
+    fi
   done
-  echo "Capture: ${open:-0} of ${planned:-0} connections open."
-  if [[ ${planned:-0} -eq 0 || ${open:-0} -ne ${planned:-0} ]]; then
-    echo "Not streaming yet. Look at: docker compose -f $DIR/compose.yaml logs capture"
-    exit 1
-  fi
 
   step "Done"
   df -h / | awk 'NR == 2 {print "Disk: " $4 " free of " $2}'

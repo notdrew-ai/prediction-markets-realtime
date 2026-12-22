@@ -1974,7 +1974,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "The Python services from their own metrics; the host from node exporter",
+      "description": "The Python services from their own metrics, capture and the normalizer per lane (each is one process: one core at most); the host from node exporter",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2024,9 +2024,18 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "pmrt:process_cpu:cores",
-          "legendFormat": "{{job}}",
+          "expr": "pmrt:process_cpu:cores{job=~\"capture|normalizer\"}",
+          "legendFormat": "{{job}} lane {{lane}}",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "pmrt:process_cpu:cores{job=\"sink\"}",
+          "legendFormat": "sink",
+          "refId": "B"
         },
         {
           "datasource": {
@@ -2035,7 +2044,7 @@
           },
           "expr": "sum(rate(node_cpu_seconds_total{mode!=\"idle\"}[1m]))",
           "legendFormat": "host (all)",
-          "refId": "B"
+          "refId": "C"
         }
       ],
       "title": "CPU cores used",

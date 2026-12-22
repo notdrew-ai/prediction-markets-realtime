@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import time
 
+import orjson
+
 from pmrt.capture import universe_cache
 from pmrt.capture.service import CaptureService
 from pmrt.capture.sinks import MemorySink
@@ -123,3 +125,29 @@ def test_a_saved_plan_that_no_longer_fits_is_dealt_again():
     _, service, _, _ = run_resumed([["a", "b", "c", "d"]], max_tokens=3)
     assert not service.resumed_plan
     assert all(len(c.tokens) <= 3 for c in service.connections)
+
+
+def test_a_saved_listing_is_only_used_by_the_lane_it_was_saved_for(tmp_path):
+    path = tmp_path / "universe.json"
+    listing = universe({"m1": ["a", "b"]})
+    universe_cache.save(path, listing, 1000.0, lanes=2, lane=1)
+    assert universe_cache.load(path, 1000.0, max_age_s=60, lanes=2, lane=1) is not None
+    assert universe_cache.load(path, 1000.0, max_age_s=60, lanes=2, lane=0) is None  # another lane
+    assert universe_cache.load(path, 1000.0, max_age_s=60) is None  # saved with two lanes, read with one
+
+
+def test_a_listing_saved_before_lanes_counts_as_lane_0_of_1(tmp_path):
+    path = tmp_path / "universe.json"
+    path.write_bytes(
+        orjson.dumps(
+            {
+                "version": universe_cache.FILE_VERSION,
+                "saved_unix": time.time(),
+                "volume_min": 1000.0,
+                "tokens": ["a"],
+                "token_market": {"a": "m1"},
+            }
+        )
+    )
+    assert universe_cache.load(path, 1000.0, max_age_s=60) is not None
+    assert universe_cache.load(path, 1000.0, max_age_s=60, lanes=2, lane=0) is None

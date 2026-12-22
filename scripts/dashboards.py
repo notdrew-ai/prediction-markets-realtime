@@ -316,10 +316,12 @@ OVERVIEW = [
             Panel(
                 "CPU cores used",
                 [
-                    Q("pmrt:process_cpu:cores", "{{job}}"),
+                    Q('pmrt:process_cpu:cores{job=~"capture|normalizer"}', "{{job}} lane {{lane}}"),
+                    Q('pmrt:process_cpu:cores{job="sink"}', "sink"),
                     Q('sum(rate(node_cpu_seconds_total{mode!="idle"}[1m]))', "host (all)"),
                 ],
-                "The Python services from their own metrics; the host from node exporter",
+                "The Python services from their own metrics, capture and the normalizer per lane (each "
+                "is one process: one core at most); the host from node exporter",
             ),
             Panel(
                 "Memory",

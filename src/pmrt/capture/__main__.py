@@ -7,6 +7,9 @@ only from the environment: ``KAFKA_SASL_USERNAME`` and ``KAFKA_SASL_PASSWORD``.
 ``--minutes`` stops that long after every connection is open (smoke tests); without it, capture runs until
 SIGTERM or SIGINT, then flushes the sink. ``--summary-out`` writes per-session record
 counts at exit, which ``pmrt.verify_raw`` compares with what reached the broker.
+
+``--lanes N --lane I`` (or ``LANES`` and ``LANE``) captures only the markets in lane I of N,
+into that lane's raw topic (see ``pmrt.lanes``). One lane, the default, is every market.
 """
 
 from __future__ import annotations
@@ -24,10 +27,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from pmrt import measure
+from pmrt import lanes, measure
 from pmrt.capture import universe_cache
 from pmrt.capture.connection import WS_URL
-from pmrt.capture.frames import RAW_TOPIC
 from pmrt.capture.listing import ListingRecorder
 from pmrt.capture.metrics import Metrics
 from pmrt.capture.service import CaptureService
@@ -44,7 +46,9 @@ def env(name: str, default: str | None = None) -> str | None:
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--brokers", default=env("KAFKA_BROKERS"), help="host:port list; none = dry run")
-    parser.add_argument("--topic", default=env("RAW_TOPIC", RAW_TOPIC))
+    parser.add_argument("--lanes", type=int, default=int(env("LANES", "1") or 1), help="how many lanes")
+    parser.add_argument("--lane", type=int, default=int(env("LANE", "0") or 0), help="this capture's lane")
+    parser.add_argument("--topic", default=env("RAW_TOPIC"), help="default: the lane's raw topic")
     parser.add_argument("--volume-min", type=float, default=float(env("VOLUME_MIN", "1000") or 1000))
     parser.add_argument("--max-markets", type=int, default=None, help="cap the universe (tests)")
     parser.add_argument(
@@ -70,7 +74,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ws-url", default=env("WS_URL", WS_URL))
     parser.add_argument("--flush-timeout-s", type=float, default=60.0)
     parser.add_argument("--log-level", default=env("LOG_LEVEL", "INFO"))
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    try:
+        args.topic = args.topic or lanes.raw_topic(args.lanes, args.lane)
+    except ValueError as exc:
+        parser.error(str(exc))
+    return args
 
 
 def run_loop(main: Any) -> Any:
@@ -143,9 +152,20 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
             loop.add_signal_handler(sig, stop.set)
 
     def fetch() -> measure.Universe:
-        universe = measure.fetch_universe(args.volume_min, max_markets=args.max_markets)
+        listed = measure.fetch_universe(args.volume_min, max_markets=args.max_markets)
+        universe = lanes.keep(listed, args.lanes, args.lane)
         metrics.universe_refresh.set(time.time())
-        log.info("universe: %d markets, %d tokens", universe.markets_used, len(universe.tokens))
+        if args.lanes == 1:
+            log.info("universe: %d markets, %d tokens", universe.markets_used, len(universe.tokens))
+        else:
+            log.info(
+                "universe: %d of %d markets in lane %d of %d, %d tokens",
+                universe.markets_used,
+                listed.markets_used,
+                args.lane,
+                args.lanes,
+                len(universe.tokens),
+            )
         return universe
 
     listing = ListingRecorder(sink)
@@ -158,13 +178,21 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
             log.info("named %d new or changed markets in the raw topic", named)
         if args.universe_cache and universe.tokens:
             try:
-                universe_cache.save(args.universe_cache, universe, args.volume_min, plan)
+                universe_cache.save(
+                    args.universe_cache, universe, args.volume_min, plan, lanes=args.lanes, lane=args.lane
+                )
             except OSError:
                 log.exception("couldn't save the universe to %s", args.universe_cache)
 
     cached = cached_plan = None
     if args.universe_cache:
-        saved = universe_cache.load(args.universe_cache, args.volume_min, args.universe_cache_max_age_s)
+        saved = universe_cache.load(
+            args.universe_cache,
+            args.volume_min,
+            args.universe_cache_max_age_s,
+            lanes=args.lanes,
+            lane=args.lane,
+        )
         if saved is not None:
             cached, saved_unix, cached_plan = saved
             metrics.universe_refresh.set(saved_unix)
@@ -196,11 +224,13 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
         cached=cached,
         cached_plan=cached_plan,
         on_planned=on_planned,
+        name_prefix=lanes.connection_prefix(args.lanes, args.lane),
     )
     started = time.time()
     await service.run(stop)
     pending = await asyncio.to_thread(sink.flush, args.flush_timeout_s)
-    summary = summarize(service, sink, pending, started, listing)
+    summary = {"lanes": args.lanes, "lane": args.lane, "topic": args.topic}
+    summary |= summarize(service, sink, pending, started, listing)
     log.info("stopped: %s", json.dumps({k: v for k, v in summary.items() if k != "sessions"}))
     return summary
 

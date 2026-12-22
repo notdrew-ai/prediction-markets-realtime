@@ -6,12 +6,38 @@
 #   docker compose logs -f capture normalizer sink
 #   curl -s localhost:9108/metrics | grep pmrt_    # capture; 9109 normalizer, 9110 sink
 #
+# Lanes split the markets so capture and the normalizer each use more than one core
+# (src/pmrt/lanes.py, ADR 0017). With LANES=2 in .env, the profile "lanes" adds lane 1's
+# capture and normalizer; lane 0 is the "capture" and "normalizer" services:
+#   docker compose --profile monitoring --profile lanes up -d --wait
+#
 # Monitoring (Prometheus, Alertmanager, the alert log, Grafana, node exporter) is a profile:
 #   docker compose --profile monitoring up -d --wait
 #   then Grafana on 127.0.0.1:3000 (the platform, and the markets from ClickHouse),
 #   Prometheus on :9090, Alertmanager on :9093 (on the VM, through an SSH tunnel:
 #   ssh -L 3000:127.0.0.1:3000 ...)
 name: pmrt
+
+# What every lane's capture and normalizer share; each service adds its LANE
+x-capture-env: &capture-env
+  KAFKA_BROKERS: redpanda:9092
+  KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:?set it in .env}
+  KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:?set it in .env}
+  VOLUME_MIN: ${VOLUME_MIN:-1000}
+  TOKENS_PER_CONNECTION: ${TOKENS_PER_CONNECTION:-494}
+  UNIVERSE_REFRESH_S: ${UNIVERSE_REFRESH_S:-300}
+  UNIVERSE_CACHE: /var/lib/pmrt/universe.json # a restart reconnects from the last listing
+  METRICS_PORT: "9108"
+  LANES: ${LANES:-1}
+
+x-normalizer-env: &normalizer-env
+  KAFKA_BROKERS: redpanda:9092
+  KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:?set it in .env}
+  KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:?set it in .env}
+  METRICS_PORT: "9109"
+  CHECKPOINT_PATH: /var/lib/pmrt/normalizer.ckpt.json.gz
+  CHECKPOINT_EVERY_S: ${CHECKPOINT_EVERY_S:-300}
+  LANES: ${LANES:-1}
 
 services:
   redpanda:
@@ -33,6 +59,7 @@ services:
       KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:?set it in .env}
       RAW_RETENTION_MS: ${RAW_RETENTION_MS:-21600000}
       RAW_RETENTION_BYTES: ${RAW_RETENTION_BYTES:-42949672960}
+      LANES: ${LANES:-1} # one raw topic per lane
     volumes:
       - redpanda-data:/var/lib/redpanda/data
       - ./docker/redpanda/start.sh:/opt/pmrt/start.sh:ro
@@ -46,7 +73,7 @@ services:
       retries: 90
     restart: unless-stopped
 
-  capture:
+  capture: &capture # lane 0, and the only lane with LANES=1
     image: pmrt-app:local
     build:
       context: .
@@ -56,14 +83,8 @@ services:
       redpanda:
         condition: service_healthy
     environment:
-      KAFKA_BROKERS: redpanda:9092
-      KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:?set it in .env}
-      KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:?set it in .env}
-      VOLUME_MIN: ${VOLUME_MIN:-1000}
-      TOKENS_PER_CONNECTION: ${TOKENS_PER_CONNECTION:-494}
-      UNIVERSE_REFRESH_S: ${UNIVERSE_REFRESH_S:-300}
-      UNIVERSE_CACHE: /var/lib/pmrt/universe.json # a restart reconnects from the last listing
-      METRICS_PORT: "9108"
+      <<: *capture-env
+      LANE: "0"
     volumes:
       - capture-state:/var/lib/pmrt
     ports:
@@ -71,7 +92,7 @@ services:
     stop_grace_period: 90s # time to flush what's in flight
     restart: unless-stopped
 
-  normalizer:
+  normalizer: &normalizer # lane 0
     image: pmrt-app:local
     build:
       context: .
@@ -81,18 +102,36 @@ services:
       redpanda:
         condition: service_healthy
     environment:
-      KAFKA_BROKERS: redpanda:9092
-      KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:?set it in .env}
-      KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:?set it in .env}
-      METRICS_PORT: "9109"
-      CHECKPOINT_PATH: /var/lib/pmrt/normalizer.ckpt.json.gz
-      CHECKPOINT_EVERY_S: ${CHECKPOINT_EVERY_S:-300}
+      <<: *normalizer-env
+      LANE: "0"
     volumes:
       - normalizer-state:/var/lib/pmrt # the checkpoint, so a restart doesn't replay 6 hours
     ports:
       - "127.0.0.1:9109:9109"
     stop_grace_period: 90s
     restart: unless-stopped
+
+  capture-lane1: # lane 1 of 2: LANES=2 and the "lanes" profile
+    <<: *capture
+    profiles: [lanes]
+    environment:
+      <<: *capture-env
+      LANE: "1"
+    volumes:
+      - capture-lane1-state:/var/lib/pmrt
+    ports:
+      - "127.0.0.1:9118:9108"
+
+  normalizer-lane1:
+    <<: *normalizer
+    profiles: [lanes]
+    environment:
+      <<: *normalizer-env
+      LANE: "1"
+    volumes:
+      - normalizer-lane1-state:/var/lib/pmrt
+    ports:
+      - "127.0.0.1:9119:9109"
 
   sink:
     image: pmrt-app:local
@@ -152,6 +191,7 @@ services:
       - --storage.tsdb.retention.size=2GB
     volumes:
       - ./docker/monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./docker/monitoring/prometheus/lanes/${LANES:-1}:/etc/prometheus/lanes:ro # each lane's targets
       - ./docker/monitoring/prometheus/rules:/etc/prometheus/rules:ro
       - prometheus-data:/prometheus
     ports:
@@ -251,6 +291,8 @@ volumes:
   clickhouse-data:
   normalizer-state:
   capture-state:
+  normalizer-lane1-state:
+  capture-lane1-state:
   prometheus-data:
   alertmanager-data:
   alertlog-data:

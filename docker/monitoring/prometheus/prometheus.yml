@@ -16,14 +16,13 @@ alerting:
     - static_configs:
         - targets: [alertmanager:9093]
 
+# Capture and the normalizer, one target per lane (lanes/<LANES>/, mounted by compose.yaml)
+scrape_config_files:
+  - /etc/prometheus/lanes/*.yml
+
 scrape_configs:
-  # The platform's own services (prometheus_client on each)
-  - job_name: capture
-    static_configs:
-      - targets: [capture:9108]
-  - job_name: normalizer
-    static_configs:
-      - targets: [normalizer:9109]
+  # The platform's own services (prometheus_client on each); capture and the normalizer
+  # are in the lane files above
   - job_name: sink
     static_configs:
       - targets: [sink:9110]

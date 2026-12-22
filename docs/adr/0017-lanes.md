@@ -1,0 +1,69 @@
+# 0017. Lanes: the markets split so each stage uses more than one core
+
+- **Status:** accepted
+- **Date:** 2026-12-22
+
+## Context
+Capture and the normalizer each run in one Python process, so each can use one core at
+most. On the VPS (ADR 0016) that was the limit within minutes: at 7,409 frames a second,
+both used a whole core and the normalizer ran 12.9 s behind the newest record (p99 receive
+to processed 29.5 s). The feed averaged 11,040 messages a second on a Friday and peaks near
+18,000 (ADR 0008). The host had cores to spare: its counters showed ~1.6 cores idle.
+
+ADR 0007 named the way out: lanes, "a partition per group of markets, chosen by capture,
+so a market never changes partition".
+
+## Decision
+- **A lane is the whole pipeline for a slice of the markets:** its own capture, its own
+  raw topic and its own normalizer. All of them write the same derived topics, and the
+  one sink stores them.
+- **A market's lane is `crc32(market id) mod LANES`.** It never changes while the lane
+  count stays the same. Each capture lists the markets and keeps only its lane's.
+- **Inside a lane, ADR 0007 holds unchanged:** one raw topic with one partition
+  (`pm.raw.v1.lane0`, `pm.raw.v1.lane1`, ...), read in the order that lane's capture
+  received every frame. Every reader still refuses more than one partition.
+- **Each lane's pieces have names of their own:** consumer group `pmrt-normalizer-laneN`,
+  checkpoint file, saved listing, and connection names `lNc000`, ... Connection names are
+  part of a session gap's row id, so two lanes must not share them.
+- **With one lane, the default, nothing changes:** `pm.raw.v1`, `pmrt-normalizer`,
+  `c000`.
+- **Compose:** lane 0 is the `capture` and `normalizer` services. Lane 1 is
+  `capture-lane1` and `normalizer-lane1`, in the profile `lanes`. `LANES` in `.env`
+  picks one or two lanes; the setup and deploy scripts turn the profile on to match.
+- **Prometheus:** `lanes/<LANES>/` holds one file of targets per lane count, and every
+  target carries a `lane` label.
+  - CaptureNotStreaming and NormalizerStalled now judge each lane on its own, so a healthy
+    lane can't hide a silent one.
+  - The overview shows CPU per lane.
+- **Checks:**
+  - `verify_raw` runs once per lane.
+  - `verify_store` replays every lane's raw topic, each through a processor of its own, as
+    each lane's normalizer did.
+  - The smoke test runs twice on every pull request: with one lane and with two.
+
+## Alternatives
+- **One normalizer reading several partitions:** still one process, so still one core.
+  It also reorders a token's updates across a capture restart; ADR 0007's first chaos run
+  failed that way.
+- **One raw topic with a partition per lane:** the same idea. Separate topics leave every
+  reader's one-partition rule as it was, and keep the lanes independent of each other.
+- **Threads inside one process:** Python's global interpreter lock lets only one thread
+  run Python code at a time.
+- **Several processes inside one container:** this hides the lanes from monitoring and
+  from Docker's restarts.
+- **A faster host:** Contabo's Performance line costs about twice as much. It stays the
+  fallback (ADR 0016).
+- **Fewer markets:** the $10,000+ markets are 45% of updates. Dropping the rest would
+  drop the thin markets that the thin-books question is about.
+
+## Consequences
+- Each lane lists the Gamma API itself: with two lanes, two listings every 5 minutes.
+- The raw topic's size cap (40 GiB) is split evenly across the lanes.
+- Lanes remove the one-core ceiling, not the CPU cost. At the evening peaks, the host's
+  total CPU can still be the limit.
+- Changing the lane count moves about half the markets to another lane. Their books
+  rebuild from fresh snapshots, so change it rarely, and stop the lane-1 services by hand
+  when going back to one lane.
+- The chaos test still runs one lane. Every lane runs the same code with the same failure
+  handling, but two lanes failing together isn't tested yet: a two-lane chaos run is a
+  follow-up.

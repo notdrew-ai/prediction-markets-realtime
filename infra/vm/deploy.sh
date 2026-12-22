@@ -28,8 +28,17 @@ main() {
     tr -d '=' | xargs)
   [[ -z $missing ]] || echo "Note: .env doesn't set $missing (see .env.example)."
 
-  docker compose --profile monitoring up -d --build --wait --wait-timeout 900 --remove-orphans
-  docker compose --profile monitoring ps --format 'table {{.Service}}\t{{.Status}}'
+  # Lane 1's services are a profile (LANES=2 in .env); see compose.yaml
+  local lanes
+  lanes=$(sed -n 's/^LANES=\([0-9]*\)$/\1/p' .env | tail -n 1)
+  local -a profiles=(--profile monitoring)
+  case ${lanes:-1} in
+    1) ;;
+    2) profiles+=(--profile lanes) ;;
+    *) echo "LANES in .env must be 1 or 2, not ${lanes}"; exit 1 ;;
+  esac
+  docker compose "${profiles[@]}" up -d --build --wait --wait-timeout 900 --remove-orphans
+  docker compose "${profiles[@]}" ps --format 'table {{.Service}}\t{{.Status}}'
 }
 
 # This file lives in the checkout it updates, and bash reads a script as it runs:

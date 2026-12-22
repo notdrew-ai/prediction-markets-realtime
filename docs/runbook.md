@@ -26,6 +26,14 @@ only key), put `NTFY_TOPIC=<name>` in `.env`, then
 to the topic from https://ntfy.sh/ in a browser. The alert log's own log says at start
 whether it sends to ntfy (never the topic), and logs every message it couldn't send.
 
+**Lanes** ([ADR 0017](adr/0017-lanes.md)): with `LANES=2` in `.env`, lane 0 is the
+`capture` and `normalizer` services and lane 1 is `capture-lane1` and `normalizer-lane1`
+(metrics on 9118 and 9119), so add `--profile lanes` to the commands above. Alerts about
+capture and the normalizer carry a `lane` label: look at that lane's services. To go back
+to one lane, set `LANES=1`, stop lane 1 (`docker compose --profile lanes stop
+capture-lane1 normalizer-lane1`), then deploy; about half the markets move lane either
+way, and their books rebuild from fresh snapshots.
+
 ## TargetDown
 
 Prometheus couldn't scrape a service for a minute: it's stopped, restarting in a loop, or
@@ -41,7 +49,8 @@ unreachable.
 
 ## CaptureNotStreaming
 
-Capture is up but has received no frames for 5 minutes.
+A lane's capture is up but has received no frames for 5 minutes (the `lane` label says
+which; another lane streaming doesn't hide it).
 
 - `docker compose logs --tail 100 capture`: is it stuck listing markets (Polymarket's
   Gamma API down or slow), or are connections opening and closing?
@@ -92,15 +101,17 @@ aren't being subscribed. Usually Polymarket's Gamma API is failing.
 The newest record the normalizer has processed was received by capture more than 2 minutes
 ago (warning) or 15 minutes ago (critical), while capture is streaming.
 
-- CPU: the normalizer is one process on one core; `pmrt:process_cpu:cores` near 1.0 means
-  it's at its limit (the feed peaks near 18k records a second; on two shared cores it keeps
-  up to about 15-16k).
+- CPU: each lane's normalizer is one process on one core; `pmrt:process_cpu:cores` near
+  1.0 for a lane means it's at its limit (the feed peaks near 18k records a second; on two
+  shared cores it keeps up to about 15-16k, on the VPS's slower cores about 7k). More lanes
+  (ADR 0017) spread the work, if the host has cores to spare.
 - Right after a restart it's expected for a few minutes: it resumes from its checkpoint.
 - Raw records are kept 6 hours: behind for longer than that would lose data.
 
 ## NormalizerStalled
 
-The normalizer processed nothing for 3 minutes while capture streams.
+A lane's normalizer processed nothing for 3 minutes while that lane's capture streams (the
+`lane` label says which).
 
 - `docker compose logs --tail 100 normalizer`: a stuck consumer or a crash loop.
 - `docker compose restart normalizer`; it resumes from its checkpoint.

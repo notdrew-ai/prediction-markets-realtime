@@ -1,0 +1,12 @@
+# Capture and the normalizer with one lane (LANES=1, the default). compose.yaml mounts
+# lanes/<LANES>/ as /etc/prometheus/lanes; prometheus.yml reads every file in it. Each
+# target carries its lane, so the per-lane alerts and panels work the same with any count.
+scrape_configs:
+  - job_name: capture
+    static_configs:
+      - targets: [capture:9108]
+        labels: { lane: "0" }
+  - job_name: normalizer
+    static_configs:
+      - targets: [normalizer:9109]
+        labels: { lane: "0" }
