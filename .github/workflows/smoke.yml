@@ -212,6 +212,35 @@ jobs:
             echo "out/time-sink.txt: $(grep -E 'Percent of CPU|Maximum resident' out/time-sink.txt 2>/dev/null | tr -s ' \t' ' ' | paste -sd ';')"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Compose with two lanes, as the server runs them
+        # The steps above ran the services from the checkout; this starts them from
+        # compose.yaml with LANES=2 and the "lanes" profile, as setup.sh and deploy.sh do,
+        # and waits until both captures stream and both normalizers process records.
+        if: matrix.lanes == 2
+        run: |
+          set -a; source ./.env; set +a
+          docker compose --profile lanes config --quiet
+          docker compose build capture
+          lanes=(capture normalizer capture-lane1 normalizer-lane1 sink)
+          docker compose --profile lanes up -d --wait --wait-timeout 300 "${lanes[@]}"
+          deadline=$((SECONDS + 420))
+          for check in "9108 pmrt_capture_bytes_total" "9118 pmrt_capture_bytes_total" \
+            "9109 pmrt_normalizer_records_total" "9119 pmrt_normalizer_records_total"; do
+            read -r port metric <<<"$check"
+            until awk -v m="$metric" '$1 == m && $2 > 0 {found = 1} END {exit !found}' \
+              <<<"$(curl -fs "127.0.0.1:$port/metrics" || true)"; do
+              if ((SECONDS > deadline)); then
+                echo "::error::nothing counted in $metric on :$port"
+                docker compose --profile lanes logs --no-color --tail 40 "${lanes[@]}"
+                exit 1
+              fi
+              sleep 5
+            done
+            echo "$metric on :$port is counting"
+          done
+          docker compose --profile lanes ps --format 'table {{.Service}}\t{{.Status}}'
+          docker compose --profile lanes stop "${lanes[@]}"
+
       - name: Keep the summaries
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
