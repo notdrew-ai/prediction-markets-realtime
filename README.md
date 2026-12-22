@@ -65,6 +65,22 @@ flowchart LR
 - **The chaos test** (`scripts/chaos.sh`) runs everything from compose on live data and breaks each part in turn. Then both checks above must pass, and the alerts must behave: the outages must raise their alerts and deliver them, all the way to a phone channel (a throwaway ntfy topic, read back after), and no alert that means lost data may fire.
 - **Every pull request** that touches the pipeline runs a 5-minute live smoke test, integration tests against a real Redpanda and ClickHouse, and the alert rules' unit tests. The smoke test also checks that every token stored has a name, and runs every query of the Markets dashboard through Grafana, which must return rows.
 
+## How I built this
+
+My first project, a [daily Polymarket pipeline](https://github.com/notdrew-ai/prediction-markets-pipeline), left a question it couldn't answer: did thin order books make soccer markets priced near 47% a week out win only 18–35% of the time? A once-a-day snapshot can't see order books. So this platform captures all of them live without losing any, and it proves that with measurements instead of claims.
+
+I built it with Claude (Anthropic's AI), which wrote most of the code, tests and docs. I owned the what and the why: the goal, the rules, the big calls, and the sign-off on every change. The design decisions and their reasoning are in [docs/adr](docs/adr).
+
+- **Rules:** every number here comes from a linked run; public data only, within its terms, for analysis and never trading; no secrets in Git.
+- **Calls:** a tested MVP before a read API; a public repo; alerts to my phone.
+- **Gate:** I merged every pull request myself, and every pipeline change ran live on Polymarket's feed before it merged.
+
+What went wrong, and what changed:
+
+- The first capture got every update twice: dealing tokens out one at a time split markets across connections. Keeping each market on one connection cut the same test from 570 to 235 messages a second ([ADR 0001](docs/adr/0001-source-universe-and-sharding.md)).
+- The first chaos test failed: after capture restarted, replays applied some updates out of order. The raw topic now has one partition, so it keeps capture's order ([ADR 0007](docs/adr/0007-raw-topic.md)), and the chaos test passes on `main` ([50522167745](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50522167745)).
+- The first dashboard picture showed the normalizer a flat 11.6 s behind while it was keeping up. The rule compared two different clocks; it now measures at scrape time ([bc4af10](https://github.com/notdrew-ai/prediction-markets-realtime/commit/bc4af10baf5866c1b5e2e8c326b8e5732762ab14)), and the picture above shows 61 ms.
+
 ## Run it
 
 ```bash
