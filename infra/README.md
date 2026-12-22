@@ -1,0 +1,59 @@
+# Infrastructure
+
+The platform runs on one Contabo Cloud VPS 6 in US Central (6 vCPUs, 12 GB of memory, a
+200 GB SSD, Ubuntu 24.04) with Docker Compose, for $11.95 a month, month to month
+([ADR 0016](../docs/adr/0016-paid-vps.md)). Every service port is bound to 127.0.0.1,
+the firewall lets in SSH only, and SSH takes keys only.
+
+## 1. Order it
+
+Contabo, Cloud VPS 6: region United States (Central), 200 GB SSD, Ubuntu 24.04, a
+1-month term, no Auto Backup. The order asks for a root password: generate one and keep
+it in a password manager. Contabo emails the server's IP address.
+
+## 2. Put your SSH key on it
+
+Once, with the root password, which SSH asks for one last time. In PowerShell on Windows:
+
+```powershell
+ssh-keygen -t ed25519 -f $HOME\.ssh\pmrt_vps -C pmrt-vps   # only if you have no key yet
+type $HOME\.ssh\pmrt_vps.pub | ssh root@<server-ip> "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+```
+
+On macOS or Linux: `ssh-copy-id -i ~/.ssh/pmrt_vps.pub root@<server-ip>`.
+
+## 3. Set it up and start it (`vm/setup.sh`)
+
+```bash
+ssh -t -i ~/.ssh/pmrt_vps root@<server-ip> \
+  'bash <(curl -fsSL https://raw.githubusercontent.com/notdrew-ai/prediction-markets-realtime/main/infra/vm/setup.sh)'
+```
+
+It turns off password logins (only once root has a key), turns on the firewall (SSH
+only), installs Docker from Docker's repository and chrony for the clock, adds 2 GB of
+swap, clones the code to `/opt/pmrt`, writes `/opt/pmrt/.env` with new random passwords
+(root only, never printed), asks for your ntfy topic without showing it, starts the
+stack with monitoring and checks that capture is streaming. It's safe to run again.
+
+## 4. Deploy changes (`vm/deploy.sh`)
+
+```bash
+ssh -i ~/.ssh/pmrt_vps root@<server-ip> bash /opt/pmrt/infra/vm/deploy.sh
+```
+
+It moves `/opt/pmrt` to the latest `main` and restarts what changed. Capture reconnects
+from its saved market list and the normalizer resumes from its checkpoint, so a deploy
+costs seconds of data, recorded as gaps.
+
+## Dashboards
+
+Grafana, Prometheus and Alertmanager listen on 127.0.0.1 only. Reach Grafana through an
+SSH tunnel: `ssh -i ~/.ssh/pmrt_vps -L 3000:127.0.0.1:3000 root@<server-ip>`, then open
+http://localhost:3000 (user `admin`; the password is `GRAFANA_ADMIN_PASSWORD` in
+`/opt/pmrt/.env`).
+
+## Firewall
+
+`ufw` allows SSH and nothing else. Docker publishes nothing outside 127.0.0.1, so its own
+iptables rules open nothing either. Docker adds them after ufw's when it starts; don't run
+`iptables-restore` while Docker runs, because it removes them (restart Docker if you do).
