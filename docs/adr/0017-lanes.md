@@ -56,6 +56,25 @@ so a market never changes partition".
 - **Fewer markets:** the $10,000+ markets are 45% of updates. Dropping the rest would
   drop the thin markets that the thin-books question is about.
 
+## Measured on the host
+Two lanes, deployed 2026-12-22, about 5 minutes after the start (17:29 UTC, from the
+host's Prometheus), against one lane that morning (ADR 0016) at a similar load:
+
+| | One lane (15:08 UTC) | Two lanes (17:29 UTC) |
+| --- | --- | --- |
+| Frames a second | 7,409 | 7,226 (3,489 and 3,737) |
+| Capture's CPU, per process | ~1 core | 0.67 and 0.69 cores |
+| Normalizer's CPU, per process | ~1 core | 0.46 and 0.49 cores |
+| Normalizer behind the newest record | 12.9 s | 0.13 s and 0.20 s |
+| p99 receive to processed | 29.5 s | 1.75 s and 1.69 s (window still holds the start) |
+| p99 receive to broker | 2.44 s | 0.29 s and 0.35 s |
+| Host CPU in use (all modes but idle) | 2.3 cores | 2.8 cores |
+
+Splitting cost CPU: capture used ~190 µs a frame per lane, against ~135 µs when one
+process did all of it, and the host's busy time rose by about half a core. Each process
+now has room, but not twice the room: at about 5,000 frames a second per lane, capture
+would fill a core again, so the feed's peaks can still push it to its limit.
+
 ## Consequences
 - Each lane lists the Gamma API itself: with two lanes, two listings every 5 minutes.
 - The raw topic's size cap (40 GiB) is split evenly across the lanes.
