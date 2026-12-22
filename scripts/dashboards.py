@@ -396,16 +396,20 @@ ITS_OUTCOMES = f"""(
 BY_OUTCOME = "${__field.labels.outcome}"  # one series per outcome, named after it
 SHOW_MARKET = "/d/pmrt-markets/markets?${__url_time_range}&var-market=${__data.fields.Id}"
 
+# Only markets whose top of book changed in the range: the price and spread charts come from
+# those changes, so a market traded once with a still book would open on empty charts (a
+# five-minute smoke test picked one).
 MARKET_VARIABLE = query_variable(
     "market",
     "Market",
-    "The 50 markets with the most USDC traded in the time range",
+    "The 50 markets with the most USDC traded in the time range, among those whose best price "
+    "or size changed in it",
     f"""
 SELECT market, ifNull(question, market) AS label
 FROM (
     SELECT market, sum(price * size) AS traded
     FROM pm.trades
-    WHERE {IN_RANGE}
+    WHERE {IN_RANGE} AND market IN (SELECT market FROM pm.tob WHERE {IN_RANGE} GROUP BY market)
     GROUP BY market
     ORDER BY traded DESC
     LIMIT 50
