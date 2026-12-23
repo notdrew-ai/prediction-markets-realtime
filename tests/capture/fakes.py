@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from websockets.asyncio.server import ServerConnection, serve
 
 
 class FakeMarketChannel:
-    """Speaks just enough of the market channel for capture's tests.
+    """Speaks just enough of the market channel for capture's tests, through a WebSocket
+    library other than capture's own.
 
     On a ``type: market`` subscribe it sends one snapshot frame (a JSON list of books)
     and ``updates`` price changes, answers ``PING`` with ``PONG`` (unless ``pong`` is
@@ -19,8 +20,16 @@ class FakeMarketChannel:
     session with 1001 right after its updates, like the real server's restarts.
     """
 
-    def __init__(self, *, updates: int = 3, close_first: bool = False, pong: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        updates: int = 3,
+        close_first: bool = False,
+        pong: bool = True,
+        script: Callable[[ServerConnection], Awaitable[None]] | None = None,
+    ) -> None:
         self.updates = updates
+        self.script = script  # what to do on a subscribe instead of the above
         self.close_first = close_first
         self.pong = pong
         self.sessions = 0
@@ -62,7 +71,10 @@ class FakeMarketChannel:
                     await ws.send("PONG")
                 continue
             message = json.loads(text)
-            if message.get("type") == "market":
+            if message.get("type") == "market" and self.script is not None:
+                self.subscribed.set()
+                await self.script(ws)
+            elif message.get("type") == "market":
                 assets = message["assets_ids"]
                 books = [{"event_type": "book", "asset_id": a, "bids": [], "asks": []} for a in assets]
                 await ws.send(json.dumps(books))
@@ -72,6 +84,17 @@ class FakeMarketChannel:
                 if self.close_first and session == 1:
                     await ws.close(1001, "server shutting down")
                     return
+
+
+class FakeMessage:
+    def __init__(self, sent: dict[str, Any]) -> None:
+        self.sent = sent
+
+    def key(self) -> bytes:
+        return self.sent["key"]
+
+    def headers(self) -> list[tuple[str, bytes]]:
+        return self.sent["headers"]
 
 
 class FakeProducer:
@@ -96,7 +119,7 @@ class FakeProducer:
             self.fail_next = False
             if err is None:
                 self.delivered.append(msg)
-            msg["on_delivery"](err, None)
+            msg["on_delivery"](err, FakeMessage(msg))
             served += 1
         return served
 

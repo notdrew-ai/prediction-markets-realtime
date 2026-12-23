@@ -5,7 +5,8 @@
 A web server posing as ntfy and as the check outside the server. As ntfy it takes and lists
 messages. As the check it answers /ping/right, and its "... is DOWN" and "... is UP" appear
 on the topic as soon as the stand-in docker is told to stop and start (except on a topic
-called "quiet", for a phone that never hears).
+called "quiet", for a phone that never hears). It also has a capture's /metrics page: 1,000
+frames and 0.05 CPU seconds more each time it's read.
 
     python3 stand_in.py type <answer>... -- <command>...
 
@@ -15,6 +16,7 @@ the terminal showed.
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import pty
@@ -26,6 +28,7 @@ from pathlib import Path
 
 def serve(port: int, calls: Path) -> None:
     published: list[dict[str, object]] = []
+    read = itertools.count(1)
 
     def from_the_check() -> list[dict[str, object]]:
         messages = []
@@ -51,6 +54,10 @@ def serve(port: int, calls: Path) -> None:
             if path.endswith("/json"):
                 messages = published + ([] if path.startswith("/quiet/") else from_the_check())
                 self.answer(200, "".join(json.dumps(m) + "\n" for m in messages))
+            elif path == "/metrics":
+                n = next(read)
+                frames = f'pmrt_capture_frames_total{{conn="l1c000"}} {1000 * n}'
+                self.answer(200, f"# TYPE x counter\nprocess_cpu_seconds_total {0.05 * n}\n{frames}\n")
             else:
                 self.answer(*((200, "OK") if path == "/ping/right" else (404, "not found")))
 

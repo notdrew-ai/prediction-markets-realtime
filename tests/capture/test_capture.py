@@ -123,8 +123,8 @@ def test_add_and_remove_tokens_on_an_open_connection():
             stop = asyncio.Event()
             task = asyncio.create_task(conn.run(stop))
             await asyncio.wait_for(server.subscribed.wait(), 5)
-            assert await conn.add(["t1", "t2", "t3"]) == ["t2", "t3"]
-            assert await conn.remove(["t1", "t9"]) == ["t1"]
+            assert conn.add(["t1", "t2", "t3"]) == ["t2", "t3"]
+            assert conn.remove(["t1", "t9"]) == ["t1"]
             await asyncio.sleep(0.2)
             stop.set()
             await asyncio.wait_for(task, 5)
@@ -142,6 +142,87 @@ def test_add_and_remove_tokens_on_an_open_connection():
     controls = [json.loads(r.payload) for r in sink.records if r.kind == CONTROL]
     assert controls[1] == {"event": "subscribed", "tokens": 1, "assets": ["t1"]}
     assert controls[3] == {"event": "unsubscribe", "tokens": 1, "total": 2, "assets": ["t1"]}
+
+
+def session_reason(script, **kwargs):
+    """Why the first session ended, and the data it delivered, with the server doing ``script``."""
+
+    async def scenario():
+        sink = MemorySink()
+        async with FakeMarketChannel(script=script) as server:
+            conn = Connection("c000", ["t1"], sink, url=server.url, **{**FAST, **kwargs})
+            await run_until(conn, asyncio.Event(), lambda: conn.finished_sessions)
+            return sink, conn
+
+    sink, conn = asyncio.run(scenario())
+    first = conn.finished_sessions[0]
+    data = [r.payload for r in sink.records if r.kind == DATA and r.session == first["session"]]
+    assert first["last_seq"] == len([r for r in sink.records if r.session == first["session"]])
+    return first["reason"], data
+
+
+def test_a_message_split_over_frames_is_one_record_and_a_big_one_arrives_whole():
+    big = "x" * 1_000_000  # a snapshot of a whole connection has reached 905 KB
+
+    async def script(ws):
+        async def parts():
+            for part in ('{"a":', "1", "}"):
+                yield part
+
+        await ws.send(parts())
+        await ws.ping()  # answered by the library, and not a record
+        await ws.send(big)
+        await ws.close(1000)
+
+    reason, data = session_reason(script)
+    assert reason == "1000"
+    assert data == [b'{"a":1}', big.encode()]
+
+
+def test_why_a_session_ended():
+    async def custom_code(ws):
+        await ws.close(4321, "come back later")
+
+    async def dropped(ws):
+        ws.transport.abort()
+
+    async def too_big(ws):
+        await ws.send("y" * 2_000)
+        await ws.wait_closed()
+
+    assert session_reason(custom_code) == ("4321 come back later", [])
+    assert session_reason(dropped) == ("1006", [])
+    assert session_reason(too_big, max_size=1_000)[0].startswith("1009 ")
+
+
+def test_a_refused_connection_says_why_and_keeps_trying():
+    async def scenario():
+        async with FakeMarketChannel() as server:
+            url = server.url
+        conn = Connection("c000", ["t1"], MemorySink(), url=url, **FAST)  # nobody listens there now
+        await run_until(conn, asyncio.Event(), lambda: sum(conn.closes.values()) >= 2)
+        return conn
+
+    conn = asyncio.run(scenario())
+    assert set(conn.closes) == {"ConnectionRefusedError"} and conn.sessions == 0
+
+
+def test_an_http_error_instead_of_a_websocket():
+    async def scenario():
+        async def refuse(reader, writer):
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n")
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(refuse, "127.0.0.1", 0)
+        url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        conn = Connection("c000", ["t1"], MemorySink(), url=url, **FAST)
+        async with server:
+            await run_until(conn, asyncio.Event(), lambda: conn.closes)
+        return conn
+
+    assert "http 503" in asyncio.run(scenario()).closes
 
 
 def test_no_pong_closes_and_reconnects():
@@ -171,7 +252,7 @@ def test_no_pong_closes_and_reconnects():
 def test_kafka_sink_overflows_instead_of_blocking_and_keeps_order():
     producer = FakeProducer(capacity=2)
     acked = []
-    sink = KafkaSink(producer, "pm.raw.v1", on_delivery=lambda r, ok: acked.append((r.seq, ok)))
+    sink = KafkaSink(producer, "pm.raw.v1", on_delivery=lambda r: acked.append(r.seq), on_delivery_every=2)
     session = Session("c000")
     for i in range(5):
         sink.send(session.data(b"x" * 10, recv_ns=i))
@@ -190,11 +271,11 @@ def test_kafka_sink_overflows_instead_of_blocking_and_keeps_order():
         "overflow_bytes": 0,
         "max_overflow_bytes_seen": 30,
     }
-    assert acked == [(1, True), (2, True), (3, True), (4, True), (5, True)]
+    assert acked == [1, 3, 5]  # a sample: every second one
     assert producer.delivered[0]["key"] == b"c000"
 
 
-def test_kafka_sink_drops_past_its_limit_and_counts_failures():
+def test_kafka_sink_drops_past_its_limit_and_counts_failures(caplog):
     producer = FakeProducer(capacity=1)
     sink = KafkaSink(producer, "pm.raw.v1", max_overflow_bytes=15)
     session = Session("c000")
@@ -205,6 +286,7 @@ def test_kafka_sink_drops_past_its_limit_and_counts_failures():
     producer.fail_next = True
     sink.flush(1.0)
     assert sink.stats()["failed"] == 1 and sink.stats()["delivered"] == 1
+    assert "delivery failed for c000 seq 1: broker down" in caplog.text
 
 
 # --- the service ---------------------------------------------------------------------
