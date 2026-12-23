@@ -1,0 +1,237 @@
+"""What the platform did on its host over some hours, in numbers: read from its Prometheus.
+
+    python -m pmrt.hostreport --start 2026-12-23T00:00Z --hours 5
+
+How many frames came in and when most of them did, how much CPU each process used, how far
+the normalizers ran behind, and what went wrong: gaps, closed connections, alerts. The
+Server workflow asks the host for it (``measure`` in infra/vm/remote.sh), so a number in the
+README or an ADR comes with a run anyone can open. Rates, times and counts, no market data.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+PROMETHEUS = "http://prometheus:9090"  # its name on compose's network
+STEP_S = 60
+BUSIEST = 15  # minutes
+LAG = "pmrt_normalizer_receive_to_processed_seconds"
+
+Get = Callable[[str, dict[str, Any]], Any]  # an API path and its parameters -> the answer
+Series = dict[str, dict[int, float]]  # a label -> unix time -> value
+
+
+def http_get(base: str) -> Get:
+    def get(path: str, params: dict[str, Any]) -> Any:
+        url = f"{base}/api/v1/{path}?{urllib.parse.urlencode(params)}"
+        with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 (our own Prometheus)
+            return json.load(response)["data"]["result"]
+
+    return get
+
+
+class Window:
+    """Queries over one stretch of time. Series are keyed by the one label asked for."""
+
+    def __init__(self, get: Get, start: int, end: int) -> None:
+        self.get, self.start, self.end = get, start, end
+        self.span = f"{end - start}s"
+
+    def series(self, expr: str, label: str = "") -> Series:
+        params = {"query": expr, "start": self.start, "end": self.end, "step": STEP_S}
+        return {
+            _name(s["metric"], label): {int(t): float(v) for t, v in s["values"] if v != "NaN"}
+            for s in self.get("query_range", params)
+        }
+
+    def total(self, expr: str, label: str = "") -> dict[str, float]:
+        """One value per series for the whole window: ``$`` in the expression is its length."""
+        found = self.get("query", {"query": expr.replace("$", self.span), "time": self.end})
+        return {_name(s["metric"], label): float(s["value"][1]) for s in found if s["value"][1] != "NaN"}
+
+
+def _name(metric: dict[str, str], label: str) -> str:
+    return " ".join(metric[part] for part in label.split() if metric.get(part)) or "all"
+
+
+def utc(at: float) -> str:
+    return datetime.fromtimestamp(at, UTC).strftime("%Y-%m-%dT%H:%MZ")
+
+
+def spread(values: dict[int, float], digits: int = 0) -> dict[str, Any]:
+    """The mean, the usual (median) and busy (p95) minute, and the most, with when it was."""
+    if not values:
+        return {}
+    ordered = sorted(values.values())
+    at = max(values, key=lambda t: values[t])
+
+    def rounded(value: float) -> float:
+        return round(value, digits) if digits else round(value)
+
+    return {
+        "mean": rounded(sum(ordered) / len(ordered)),
+        "p50": rounded(ordered[len(ordered) // 2]),
+        "p95": rounded(ordered[min(len(ordered) - 1, int(len(ordered) * 0.95))]),
+        "max": rounded(values[at]),
+        "max_at": utc(at),
+    }
+
+
+def summed(series: Series) -> dict[int, float]:
+    """All series together, at the times every one of them has a value."""
+    if not series:
+        return {}
+    times = set.intersection(*(set(values) for values in series.values()))
+    return {t: sum(values[t] for values in series.values()) for t in sorted(times)}
+
+
+def busiest(values: dict[int, float], minutes: int = BUSIEST) -> tuple[int, int] | None:
+    """The stretch of so many minutes with the most frames, as (first, last) time."""
+    times = sorted(values)
+    if len(times) < minutes:
+        return None
+    first = max(range(len(times) - minutes + 1), key=lambda i: sum(values[t] for t in times[i : i + minutes]))
+    return times[first], times[first + minutes - 1]
+
+
+def report(get: Get, start: int, end: int) -> dict[str, Any]:
+    window = Window(get, start, end)
+    frames = window.series("sum by (lane) (rate(pmrt_capture_frames_total[1m]))", "lane")
+    everything = summed(frames)
+    cores = window.series("pmrt:process_cpu:cores", "job lane")
+    busy = window.series('sum(rate(node_cpu_seconds_total{mode!="idle"}[1m]))')
+    given = window.series("sum(rate(node_cpu_seconds_total[1m]))")
+    disk = window.series(
+        "sum(node_filesystem_size_bytes{mountpoint='/'} - node_filesystem_avail_bytes{mountpoint='/'})"
+    )
+    used = list(disk.get("all", {}).values())
+    out: dict[str, Any] = {
+        "from": utc(start),
+        "to": utc(end),
+        "frames_a_second": {"all": spread(everything)}
+        | {f"lane {lane}": spread(values) for lane, values in sorted(frames.items())},
+        "streaming_share_of_minutes": {
+            f"lane {lane}": round(sum(v > 0 for v in values.values()) / ((end - start) // STEP_S + 1), 5)
+            for lane, values in sorted(frames.items())
+        },
+        "cores": {name: spread(values, 2) for name, values in sorted(cores.items())}
+        | {
+            "host, busy": spread(busy.get("all", {}), 2),
+            "host, all the CPU time it was given": spread(given.get("all", {}), 2),
+        },
+        "normalizer_lag_seconds": _lag(window),
+        "gaps": {
+            "recorded": _whole(window.total('sum(increase(pmrt_normalizer_rows_total{kind="gap"}[$]))')),
+            "updates_missed": _whole(
+                window.total("sum(increase(pmrt_normalizer_seq_missing_updates_total[$]))")
+            ),
+            "connections_closed": {
+                reason: round(n)
+                for reason, n in sorted(
+                    window.total("sum by (reason) (increase(pmrt_capture_closes_total[$]))", "reason").items()
+                )
+                if round(n)
+            },
+        },
+        "capture_buffer": {
+            "most_bytes_waiting": _whole(
+                window.total('max(max_over_time(pmrt_capture_sink{stat="overflow_bytes"}[$]))')
+            ),
+            "frames_dropped": _whole(window.total('sum(increase(pmrt_capture_sink{stat="dropped"}[$]))')),
+        },
+        "minutes_alerts_fired": {
+            name: len(values)
+            for name, values in sorted(
+                window.series(
+                    'max by (alertname) (ALERTS{alertstate="firing", severity!="none"})', "alertname"
+                ).items()
+            )
+        },
+        "disk_used_gb": {"at_the_start": round(used[0] / 1e9, 1), "at_the_end": round(used[-1] / 1e9, 1)}
+        if used
+        else {},
+    }
+    if (peak := busiest(everything)) is not None:
+        out[f"busiest_{BUSIEST}_minutes"] = _peak(frames, cores, busy, peak)
+    return out
+
+
+def _peak(frames: Series, cores: Series, busy: Series, peak: tuple[int, int]) -> dict[str, Any]:
+    first, last = peak
+
+    def mean(values: dict[int, float]) -> float:
+        inside = [v for t, v in values.items() if first <= t <= last]
+        return sum(inside) / len(inside) if inside else 0.0
+
+    rates = {lane: mean(values) for lane, values in frames.items()}
+    return {
+        "from": utc(first),
+        "frames_a_second": {"all": round(sum(rates.values()))}
+        | {f"lane {lane}": round(rate) for lane, rate in sorted(rates.items())},
+        "cores": {name: round(mean(values), 2) for name, values in sorted(cores.items())}
+        | {"host, busy": round(mean(busy.get("all", {})), 2)},
+        "cpu_us_a_frame": {
+            name: round(mean(values) / rates[lane] * 1e6)
+            for name, values in sorted(cores.items())
+            for lane in name.split()[1:]
+            if rates.get(lane)
+        },
+    }
+
+
+def _lag(window: Window) -> dict[str, Any]:
+    """Capture receiving a frame to the normalizer having processed it, per lane."""
+
+    def quantile(q: float, over: str) -> str:
+        return f"histogram_quantile({q}, sum by (lane, le) (rate({LAG}_bucket[{over}])))"
+
+    p50, p99 = window.total(quantile(0.5, "$"), "lane"), window.total(quantile(0.99, "$"), "lane")
+    in_time = f'sum by (lane) (increase({LAG}_bucket{{le=~"5|5.0"}}[$]))'
+    late = window.total(f"1 - {in_time} / sum by (lane) (increase({LAG}_count[$]))", "lane")
+    worst = window.series(quantile(0.99, "5m"), "lane")
+    return {
+        f"lane {lane}": {
+            "p50": round(p50[lane], 2),
+            "p99": round(p99[lane], 2),
+            "share_over_5": round(late.get(lane, 0.0), 5),
+            "p99_of_the_worst_5_minutes": spread(worst.get(lane, {}), 2).get("max"),
+            "worst_at": spread(worst.get(lane, {}), 2).get("max_at"),
+        }
+        for lane in sorted(p99)
+        if lane in p50
+    }
+
+
+def _whole(values: dict[str, float]) -> int:
+    return round(sum(values.values()))
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="python -m pmrt.hostreport", description=__doc__)
+    parser.add_argument("--start", required=True, help="UTC, as in 2026-12-23T00:00Z")
+    parser.add_argument("--hours", type=float, required=True)
+    parser.add_argument("--prometheus", default=PROMETHEUS)
+    args = parser.parse_args(argv)
+    args.start = int(datetime.strptime(args.start, "%Y-%m-%dT%H:%MZ").replace(tzinfo=UTC).timestamp())
+    args.end = min(int(args.start + args.hours * 3600), int(time.time()))
+    if args.end - args.start < BUSIEST * 60:
+        parser.error(f"that's less than {BUSIEST} minutes of the past")
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    print(json.dumps(report(http_get(args.prometheus), args.start, args.end), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
