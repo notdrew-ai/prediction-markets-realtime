@@ -10,13 +10,14 @@ class LagHistogram:
 
     BOUNDS = (5, 10, 25, 50, 100, 250, 500, 1_000, 2_000, 5_000, 10_000, 30_000, 60_000)
 
-    def __init__(self) -> None:
-        self.counts = [0] * (len(self.BOUNDS) + 1)
+    def __init__(self, bounds: tuple[int, ...] = BOUNDS) -> None:
+        self.bounds = bounds
+        self.counts = [0] * (len(bounds) + 1)
         self.total = 0
         self.sum_ms = 0.0
 
     def add(self, ms: float, count: int = 1) -> None:
-        self.counts[bisect.bisect_left(self.BOUNDS, ms)] += count
+        self.counts[bisect.bisect_left(self.bounds, ms)] += count
         self.total += count
         self.sum_ms += ms * count
 
@@ -25,7 +26,7 @@ class LagHistogram:
         if not self.total:
             return None
         seen = 0
-        for bound, count in zip((*self.BOUNDS, float("inf")), self.counts, strict=True):
+        for bound, count in zip((*self.bounds, float("inf")), self.counts, strict=True):
             seen += count
             if seen >= q * self.total:
                 return bound
