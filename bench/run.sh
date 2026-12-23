@@ -19,7 +19,7 @@ capture() { # label, code, frames a second, pause in ms
 }
 normalizer() { # label, code, records a second
   rm -f /tmp/bench/broker
-  "$2/.venv/bin/python" "$here/feeder.py" "$3" >/dev/null 2>&1 &
+  "$2/.venv/bin/python" "$here/feeder.py" "$3" "$2/src" >/dev/null 2>&1 &
   local feeder=$!
   sleep 5
   echo "normalizer $1  $("$2/.venv/bin/python" "$here/normalizer.py" "$2/src" 20 2>&1 | tail -n 1 | sed 's/lag ms.*//')"
@@ -30,8 +30,9 @@ normalizer() { # label, code, records a second
 for round in 1 2 3; do
   echo "== round $round"
   for rate in 4500 9000; do
-    capture before "$before" "$rate" 0
+    capture before "$before" "$rate" 10
     capture "after " "$after" "$rate" 10
-    capture "after " "$after" "$rate" 20
+    normalizer before "$before" "$rate"
+    normalizer "after " "$after" "$rate"
   done
 done

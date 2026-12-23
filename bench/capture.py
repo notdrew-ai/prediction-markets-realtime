@@ -19,7 +19,9 @@ async def main():
     metrics = Metrics()
     from confluent_kafka import Producer
     conf = {"test.mock.num.brokers": 1, "bootstrap.servers": "x", "acks": "all", "enable.idempotence": True, "compression.type": "zstd", "linger.ms": 50, "batch.size": 1 << 20, "message.max.bytes": 4 << 20, "queue.buffering.max.kbytes": 256 << 10, "queue.buffering.max.messages": 1_000_000, "log_level": 0}
-    sink = KafkaSink(Producer(conf), "pm.raw.v1", on_delivery=metrics.delivered, on_delivery_every=16)
+    import inspect
+    every = {"on_delivery_every": 16} if "on_delivery_every" in inspect.signature(KafkaSink).parameters else {}
+    sink = KafkaSink(Producer(conf), "pm.raw.v1", on_delivery=metrics.delivered, **every)
     ctx = ssl.create_default_context(cafile="/tmp/bench/cert.pem")
     kw = {}
     if hasattr(c, "_tls"): c._tls = lambda: ctx; kw["pause_s"] = PAUSE / 1000
