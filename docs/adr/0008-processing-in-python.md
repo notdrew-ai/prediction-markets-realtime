@@ -23,6 +23,12 @@ off in the service (on in the check tool). Capture doesn't parse at all.
   So a token's book and its bookkeeping are one object now, looked up once per change; the
   usual case of each step is written in place; and `best_bid_ask` frames, one in six, which
   only a diagnostic reads, are counted without being parsed.
+- The rows due when a minute, a quarter hour or an hour ends used to be written in one go,
+  while the stream waited: with one server lane's 15,800 tokens that was 0.12, 0.24 and 0.36 s
+  on a GitHub runner, and several times that on the server's slower cores. They're spread over
+  the next 20 seconds of the stream now, and the longest pause is 4 ms
+  ([51215770051](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51215770051)).
+  A token whose book changes before its turn gets its rows first, so they say the same.
 - Compiling the hot path with mypyc measured only 1.33×.
 - Flink or Spark would be a JVM cluster on a 2-core box.
 

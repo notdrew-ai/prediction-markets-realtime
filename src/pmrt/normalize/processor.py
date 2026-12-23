@@ -18,7 +18,8 @@ message; depth at the end of each minute in which a token changed; every book ev
 every minute; gaps; and market lifecycle events. Minute, quarter-hour and hourly rows are exact:
 a token's row is written just before its first change in a later period (so the book
 is still as it was when the period ended), and a sweep driven by the newest event time
-writes the rest once ``lateness_ms`` has passed. A late change re-writes its row under
+writes the rest once ``lateness_ms`` has passed, over ``SWEEP_MS``, so that thousands of
+rows at once don't hold the stream up. A late change re-writes its row under
 the same id, so the stored row ends up complete.
 
 A snapshot's own ``timestamp`` is when that book last changed, which can be hours ago
@@ -47,6 +48,8 @@ STATE_VERSION = 2  # of Processor.state(); restore() also reads 1 (levels as [pr
 MINUTE_NS = derived.MINUTE_MS * 1_000_000
 QUIET_MS = 60_000  # a connection that delivered nothing for this long before a boundary may be dead
 RECENT_TRADES = 20_000  # recent trades kept for the identical-trade metric
+SWEEP_MS = 20_000  # of event time, over which a sweep writes the rows still open
+SWEEP_AT_ONCE = 100  # tokens it starts with: so few hold nothing up
 MINUTES_KEPT = 7 * 24 * 60  # per-minute activity counts kept for the summary
 BEST_BID_ASK = b'"event_type":"best_bid_ask"}'  # how such a frame ends
 UNREAD: Any = object()  # a size at the top that no change has touched
@@ -125,7 +128,10 @@ class Processor:
         self.clock: int | None = None  # newest event time seen, ms
         self.swept_minute: int | None = None
         self.swept_quarter: int | None = None
-        self.next_sweep_ms = 0  # event time before which there's nothing to sweep
+        self.next_sweep_ms = 0  # event time before which there's nothing new to sweep
+        self.sweep: list[Track] = []  # the tokens of a sweep that's under way ...
+        self.sweep_done = 0  # ... how many of them have had their turn
+        self.sweep_from = 0  # ... and the event time it began
         self.minute_end_ns = 0  # the minute frames are being received in ends here ...
         self.minute_frames = 0  # ... and began at this count of frames
         self.first_ms: int | None = None
@@ -170,6 +176,7 @@ class Processor:
             "clock": self.clock,
             "swept_minute": self.swept_minute,
             "swept_quarter": self.swept_quarter,
+            "sweep_from": self.sweep_from if self.sweep else None,
             "new_markets": list(self.new_markets),
             "resolved_markets": list(self.resolved_markets),
         }
@@ -208,6 +215,9 @@ class Processor:
             state["swept_minute"],
             state["swept_quarter"],
         )
+        self.sweep, self.sweep_done, self.sweep_from = [], 0, state.get("sweep_from") or 0
+        if self.sweep_from:  # from the start again: who had a turn has nothing left to write
+            self.sweep = list(self.tracks.values())
         self.new_markets = dict.fromkeys(state["new_markets"])
         self.resolved_markets = dict.fromkeys(state["resolved_markets"])
 
@@ -259,6 +269,7 @@ class Processor:
         (a change writes it first), so its book now is its book at that boundary. And the
         minute being received, which is written again, complete, if more frames follow."""
         self._write_coverage()
+        self.sweep = []
         quarter = self.clock // derived.QUARTER_MS if self.clock is not None else None
         for track in self.tracks.values():
             self._write_depth(track)
@@ -296,10 +307,12 @@ class Processor:
                 {"reason": "capture stopped abruptly"},
             )
         if event == "closed":
+            mine = [asset for asset, owner in self.asset_conn.items() if owner == conn]
+            if self.sweep:
+                for asset in mine:
+                    self._write_due(self.tracks[asset])  # rows from while it was still open
             self.closed_at[conn] = (recv_ns, control.get("reason"))
-            for asset, owner in self.asset_conn.items():
-                if owner == conn:
-                    self.unsynced.add(asset)
+            self.unsynced.update(mine)
         elif event == "subscribed":
             if conn in self.closed_at:
                 closed_ns, reason = self.closed_at.pop(conn)
@@ -673,8 +686,11 @@ class Processor:
             self._write_books_until(track, quarter)
 
     def _enter_minute(self, track: Track, minute: int) -> None:
-        """A token's book changed in ``minute``, and its last change was in another one."""
-        track.minute = minute
+        """A token's book changed in ``minute``, and its last change was in another one. If that
+        one is later, this change came late: it counts in the later one, whose row is still to
+        be written or is written again, and not in its own, which has been over for a while."""
+        if track.minute is None or minute > track.minute:
+            track.minute = minute
         if track.quarter is None:
             track.quarter = minute * derived.MINUTE_MS // derived.QUARTER_MS
         if self.swept_minute is None or minute >= self.swept_minute:
@@ -729,27 +745,43 @@ class Processor:
         return self.last_recv_ns.get(conn, 0) >= (at_ms - QUIET_MS) * 1_000_000
 
     def _advance(self, ts: int) -> None:
-        """Move the clock on; past a boundary plus the lateness, write every row still open."""
+        """Move the clock on. Past a boundary plus the lateness, sweep: write every row still
+        open, each token's before its book changes again (``_roll``) or when its turn comes."""
         self.clock = ts
+        if self.sweep:
+            self._sweep_on(ts)
         if ts < self.next_sweep_ms:
             return
         settled = ts - self.lateness_ms
         minute, quarter = settled // derived.MINUTE_MS, settled // derived.QUARTER_MS
         self.next_sweep_ms = (minute + 1) * derived.MINUTE_MS + self.lateness_ms
-        if self.swept_minute is None:
-            self.swept_minute, self.swept_quarter = minute, quarter
+        before = self.swept_minute
+        if before is not None and minute <= before:
+            return  # just restored, in a minute that was swept already
+        self.swept_minute, self.swept_quarter = minute, quarter
+        if before is None:
             return
-        if minute > self.swept_minute:
-            for track in self.tracks.values():
-                if track.minute is not None and track.minute < minute:
-                    self._write_depth(track)
-            for done in sorted(m for m in self.active_by_minute if m < minute):
-                self.active_counts.append(len(self.active_by_minute.pop(done)))
-            self.swept_minute = minute
-        if self.swept_quarter is not None and quarter > self.swept_quarter:
-            for track in self.tracks.values():
-                self._write_books_until(track, quarter)
-            self.swept_quarter = quarter
+        for done in sorted(m for m in self.active_by_minute if m < minute):
+            self.active_counts.append(len(self.active_by_minute.pop(done)))
+        self.sweep, self.sweep_done, self.sweep_from = list(self.tracks.values()), 0, ts
+        self._sweep_on(ts)
+
+    def _sweep_on(self, ts: int) -> None:
+        """Give every token its turn whose turn has come by ``ts``: the first few at once, the
+        rest evenly over ``SWEEP_MS``. If the next sweep begins before the last turn (the feed
+        was silent for most of a minute), it writes what this one didn't get to."""
+        due = SWEEP_AT_ONCE + len(self.sweep) * (ts - self.sweep_from) // SWEEP_MS
+        for track in self.sweep[self.sweep_done : due]:
+            self._write_due(track)
+        self.sweep_done = due
+        if due >= len(self.sweep):
+            self.sweep = []
+
+    def _write_due(self, track: Track) -> None:
+        """A token's rows for the periods that the sweep under way closes."""
+        if track.minute is not None and track.minute < self.swept_minute:
+            self._write_depth(track)
+        self._write_books_until(track, self.swept_quarter)
 
     def _emit(self, kind: str, row: dict[str, Any]) -> None:
         self.emitted[kind] += 1
