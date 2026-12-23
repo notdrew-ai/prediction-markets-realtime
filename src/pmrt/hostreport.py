@@ -12,6 +12,7 @@ README or an ADR comes with a run anyone can open. Rates, times and counts, no m
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import sys
 import time
@@ -24,6 +25,8 @@ from typing import Any
 
 PROMETHEUS = "http://prometheus:9090"  # its name on compose's network
 STEP_S = 60
+LOOK_S = 15  # how often Prometheus looks at the host
+MOST_POINTS = 10_000  # in one answer; Prometheus gives at most 11,000
 BUSIEST = 15  # minutes
 BAND = 1000  # frames a second: minutes this close in load are looked at together ...
 FEWEST = 5  # ... if there are at least this many of them
@@ -52,8 +55,8 @@ class Window:
         self.get, self.start, self.end = get, start, end
         self.span = f"{end - start}s"
 
-    def series(self, expr: str, label: str = "") -> Series:
-        params = {"query": expr, "start": self.start, "end": self.end, "step": STEP_S}
+    def series(self, expr: str, label: str = "", step: int = STEP_S) -> Series:
+        params = {"query": expr, "start": self.start, "end": self.end, "step": step}
         return {
             _name(s["metric"], label): {int(t): float(v) for t, v in s["values"] if v != "NaN"}
             for s in self.get("query_range", params)
@@ -149,7 +152,9 @@ def report(get: Get, start: int, end: int) -> dict[str, Any]:
                 )
                 if round(n)
             },
+            "minutes_most_closed": _closes(window),
         },
+        "longest_seconds_the_host_stood_still": _standstills(window),
         "capture_buffer": {
             "most_bytes_waiting": _whole(
                 window.total('max(max_over_time(pmrt_capture_sink{stat="overflow_bytes"}[$]))')
@@ -174,6 +179,30 @@ def report(get: Get, start: int, end: int) -> dict[str, Any]:
         "host": bands(everything, {"cores busy": busy.get("all", {})})
     }
     return out
+
+
+def _closes(window: Window) -> list[dict[str, Any]]:
+    """The minutes in which the most connections closed: all of them at once is the network,
+    the source or the host, not one stalled connection."""
+    by_reason = window.series("sum by (reason) (increase(pmrt_capture_closes_total[1m]))", "reason")
+    minutes: dict[int, dict[str, int]] = {}
+    for reason, values in by_reason.items():
+        for t, n in values.items():
+            if round(n):
+                minutes.setdefault(t, {})[reason] = round(n)
+    most = sorted(minutes, key=lambda t: -sum(minutes[t].values()))[:5]
+    return [{"at": utc(t), **minutes[t]} for t in sorted(most)]
+
+
+def _standstills(window: Window) -> list[dict[str, Any]]:
+    """The longest times between two of Prometheus's looks at its own host, over twice what
+    they should be. Nothing on the server ran then: its provider paused it, or it was off."""
+    step = max(LOOK_S, -(-(window.end - window.start) // MOST_POINTS))
+    series = window.series("timestamp(node_load1)", step=step).values()
+    looks = sorted({at for values in series for at in values.values()})
+    waits = [(after - before, after) for before, after in itertools.pairwise(looks)]
+    longest = sorted((w for w in waits if w[0] > 2 * step), reverse=True)[:5]
+    return [{"until": utc(at), "seconds": round(wait)} for wait, at in sorted(longest, key=lambda w: w[1])]
 
 
 def _by_load(window: Window, frames: Series, cores: Series) -> dict[str, Any]:

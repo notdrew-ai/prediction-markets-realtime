@@ -84,10 +84,20 @@ frame in capture ([ADR 0021](0021-reading-in-rounds.md)) and the normalizer
 capture, 0.60 and 0.58 in the normalizers, and 2.6 of the 4.35 cores the host was given.
 
 That isn't the most the feed does. The five hours measured on Thursday 2026-12-17 averaged 16,790
-([measured](../../measurements/2026-12-17-evening-300min.json)). If the cost of a frame stays what
-it was on Tuesday, that would take each normalizer about a whole core, and the host about all it's
-given. So the next step waits for a measurement of an evening like that one. `pmrt.hostreport`
-now lists CPU and delay by load, which shows where the limit is.
+([measured](../../measurements/2026-12-17-evening-300min.json)). But CPU grows much more slowly than
+the load. In the usual minute of the night and morning after
+([51373874049](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51373874049),
+[saved](../../measurements/2026-12-23-host-night.json)):
+
+| Frames a second, lane 0 | Capture | Normalizer | Its p99 delay |
+| --- | --- | --- | --- |
+| 3,000 to 4,000 | 0.50 cores | 0.50 cores | 0.9 s |
+| 4,000 to 5,000 | 0.52 | 0.58 | 1.0 s |
+| 5,000 to 6,000 | 0.56 | 0.64 | 1.4 s |
+
+A straight line through these minutes puts an evening like that Thursday at 0.7 to 0.8 of a core
+for each normalizer, 0.6 for each capture, and 3 of the 4.35 cores the host is given. That's a
+forecast from half the load: such an evening still has to be measured.
 
 ## Consequences
 - Each lane lists the Gamma API itself: with two lanes, two listings every 5 minutes.
