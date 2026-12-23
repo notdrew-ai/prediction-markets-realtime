@@ -218,11 +218,27 @@ def test_a_server_with_fewer_rows_than_the_backup_never_replaces_it(backups):
 
 
 def test_what_a_crash_left_is_deleted_before_the_next_one(backups):
-    store, clickhouse = FakeStore(stray=("in-the-bucket",)), FakeClickHouse(live=1)
+    in_the_bucket, on_the_disk = "2026-12-19T094500Z-full", "2026-12-20T094500Z"
+    store, clickhouse = FakeStore(stray=(in_the_bucket,)), FakeClickHouse(live=1)
     service = backups(clickhouse, store)
-    (clickhouse.local / "on-the-disk").mkdir(parents=True)
+    for name in (on_the_disk, "somebody-elses"):
+        (clickhouse.local / name).mkdir(parents=True)
     backup = service.take(full=True, now=AT)
-    assert set(store.removed) == {"in-the-bucket", "on-the-disk"} and on_disk(clickhouse) == {backup.name}
+    assert set(store.removed) == {in_the_bucket, on_the_disk}
+    assert on_disk(clickhouse) == {backup.name, "somebody-elses"}
+
+
+def test_nothing_else_in_the_bucket_is_read_or_deleted(monkeypatch):
+    store = b.Store("https://s3.example.com/the-bucket/pmrt", "us-test-005", "key", "secret")
+    assert (store.bucket, store.folder) == ("the-bucket", "pmrt/")
+    done, cut_off = full(0, tables=same(1)), "2026-12-20T094500Z"
+    keys = [f"{done.name}.json", f"{done.name}/.backup", f"{cut_off}/.backup", "photos/cat.jpg", "notes.json"]
+    monkeypatch.setattr(store, "_keys", lambda start="": iter([(key, 1) for key in keys]))
+    body = type("Body", (), {"read": lambda self: done.to_json()})()
+    asked = []
+    monkeypatch.setattr(store.s3, "get_object", lambda **what: asked.append(what["Key"]) or {"Body": body})
+    assert store.backups() == [done] and asked == [f"pmrt/{done.name}.json"]
+    assert store.unfinished([done]) == {cut_off}
 
 
 def test_a_stop_cancels_the_backup_in_clickhouse(backups):

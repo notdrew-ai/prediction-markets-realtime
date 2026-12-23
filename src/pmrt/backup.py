@@ -69,6 +69,7 @@ DAILY_AT = 9 * 3600 + 45 * 60  # seconds after midnight UTC
 FULL_EVERY = 6.5 * DAY  # so the seventh day's is a full one, even if it starts a little early
 KEEP_DAILY = 2  # each one holds everything since the full one, so older ones add nothing
 LOCAL = "/var/lib/clickhouse/backups"  # where ClickHouse writes File('...') (docker/clickhouse/backups.xml)
+NAME = re.compile(r"\d{4}-\d\d-\d\dT\d{6}Z(-full)?")  # only what's called this is ever read or deleted
 RETRY_S = (1800, 4 * 3600)  # after a failure: half an hour, then twice as long each time, up to this
 LONGEST_S = 3 * 3600  # a BACKUP or RESTORE that takes longer is stuck
 
@@ -187,7 +188,7 @@ class Store:
         """The complete ones, oldest first."""
         found = []
         for key, _ in self._keys():
-            if key.endswith(".json") and "/" not in key:
+            if key.endswith(".json") and NAME.fullmatch(key.removesuffix(".json")):
                 body = self.s3.get_object(Bucket=self.bucket, Key=self.folder + key)["Body"].read()
                 found.append(Backup.from_json(body))
         return sorted(found, key=lambda b: b.taken)
@@ -195,7 +196,7 @@ class Store:
     def unfinished(self, complete: list[Backup]) -> set[str]:
         """Folders without a JSON file: backups that failed, or were cut off."""
         folders = {key.split("/", 1)[0] for key, _ in self._keys() if "/" in key}
-        return folders - {b.name for b in complete}
+        return {name for name in folders if NAME.fullmatch(name)} - {b.name for b in complete}
 
     def size(self) -> int:
         return sum(size for _, size in self._keys())
@@ -258,7 +259,7 @@ class Backups:
 
     def take(self, full: bool, now: float | None = None) -> Backup:
         earlier = self.store.backups()
-        on_disk = {path.name for path in self.local.glob("*")}
+        on_disk = {path.name for path in self.local.glob("*") if NAME.fullmatch(path.name)}
         for left_behind in (self.store.unfinished(earlier) | on_disk) - {b.name for b in earlier}:
             self._remove(left_behind)
         fulls = [b.name for b in earlier if b.base is None]
