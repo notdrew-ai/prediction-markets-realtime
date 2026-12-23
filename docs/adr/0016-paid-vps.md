@@ -47,3 +47,19 @@ firewall lets in SSH only, and every service port stays bound to 127.0.0.1
   to ~3.9 of its 6 cores, with steal reported as 0, so part of each second never reaches
   the VM. One process per core is the limit, and the feed's evening peaks are about twice
   this rate: the fix is ADR 0007's scale-out path, lanes, or a faster host.
+- **The CPU it gets has a rhythm** (first night, 12 hours,
+  [51415685676](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51415685676),
+  [saved](../../measurements/2026-12-23-host-night.json)). In the usual minute the server is given
+  4.3 cores' worth of time. For half a minute after every fifth minute on the clock it's less, while
+  the feed and the server's own use stay flat:
+
+  | Seconds after a fifth minute | 0–15 | 15–30 | Any other 15 seconds |
+  | --- | --- | --- | --- |
+  | CPU time given, cores | 3.91 | 3.28 | 4.25 |
+  | CPU time used, cores | 2.30 | 2.47 | 2.52 |
+  | Lane 0's normalizer behind, p99 | 4.59 s | 4.69 s | 0.95 s |
+
+  Scheduled jobs like to start then, so other customers on the same machine are the likely reason.
+  Contabo doesn't say. Nothing is lost: what comes in waits in the broker, and the normalizers catch
+  up within the minute. The broker and the disk aren't part of it: the broker answered 99% of its
+  requests within 18 ms.

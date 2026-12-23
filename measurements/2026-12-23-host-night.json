@@ -1,9 +1,9 @@
 {
-  "what": "The server's first night and morning after the leaner capture and normalizer (ADR 0021, 0008), 2026-12-22 21:00 to 2026-12-23 09:00 Central: load, CPU and delay, and how they grow with the load",
+  "what": "The server's first night and morning after the leaner capture and normalizer (ADR 0021, 0008), 2026-12-22 21:00 to 2026-12-23 09:00 Central: load, CPU and delay, how they grow with the load, how fast the broker and the disk answered, and what comes back every five minutes",
   "how": "python -m pmrt.hostreport on the server, from its Prometheus",
   "host": "Contabo Cloud VPS 6: 6 shared vCPUs, 12 GB, LANES=2",
   "code": "ca538cd, and c82fb18 from 14:40 UTC",
-  "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51373874049",
+  "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51415685676",
   "from": "2026-12-23T03:00Z",
   "to": "2026-12-23T15:00Z",
   "frames_a_second": {
@@ -118,6 +118,351 @@
       }
     }
   },
+  "least_cpu_time_the_host_was_given": {
+    "p5": 3.27,
+    "min": 1.91,
+    "min_at": "2026-12-23T14:42Z"
+  },
+  "the_broker": {
+    "requests_a_second": {
+      "mean": 120,
+      "p50": 121,
+      "p95": 138,
+      "max": 172,
+      "max_at": "2026-12-23T13:01Z"
+    },
+    "seconds_to_answer": {
+      "p50": 0.0,
+      "p90": 0.001,
+      "p99": 0.018,
+      "p99_of_the_worst_5_minutes": 0.1,
+      "worst_at": "2026-12-23T06:48Z"
+    }
+  },
+  "the_disk": {
+    "flushes_a_second": {
+      "mean": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 35,
+      "max_at": "2026-12-23T14:40Z"
+    },
+    "ms_a_flush": {
+      "mean": 3.2,
+      "p50": 1.1,
+      "p95": 13.0,
+      "max": 65.3,
+      "max_at": "2026-12-23T08:52Z"
+    },
+    "mb_written_a_second": {
+      "mean": 3.2,
+      "p50": 3.1,
+      "p95": 4.3,
+      "max": 21.2,
+      "max_at": "2026-12-23T14:40Z"
+    },
+    "share_of_the_time_something_waited_for_it": {
+      "mean": 0.01,
+      "p50": 0.0,
+      "p95": 0.03,
+      "max": 0.19,
+      "max_at": "2026-12-23T14:40Z"
+    }
+  },
+  "the_usual_minute_after_a_quarter_hour": {
+    "frames a second": [
+      8338.92,
+      8304.53,
+      8461.91,
+      8365.57,
+      8510.55,
+      8366.31,
+      8513.81,
+      8268.25,
+      8582.4,
+      8493.62,
+      8258.6,
+      8196.89,
+      8817.42,
+      8747.42,
+      8247.39
+    ],
+    "host, cores given": [
+      3.89,
+      4.45,
+      4.25,
+      4.39,
+      4.33,
+      3.95,
+      4.28,
+      4.23,
+      4.38,
+      4.27,
+      3.94,
+      4.54,
+      4.49,
+      4.47,
+      4.56
+    ],
+    "host, cores busy": [
+      2.49,
+      2.53,
+      2.57,
+      2.52,
+      2.51,
+      2.56,
+      2.56,
+      2.49,
+      2.61,
+      2.59,
+      2.46,
+      2.59,
+      2.57,
+      2.6,
+      2.57
+    ],
+    "host, share of the time something waited for a CPU": [
+      0.4,
+      0.29,
+      0.32,
+      0.31,
+      0.31,
+      0.39,
+      0.31,
+      0.32,
+      0.3,
+      0.33,
+      0.36,
+      0.28,
+      0.29,
+      0.29,
+      0.28
+    ],
+    "lane 0, seconds behind, p99": [
+      4.83,
+      0.94,
+      1.09,
+      0.95,
+      0.96,
+      2.82,
+      0.99,
+      1.0,
+      0.94,
+      0.98,
+      1.92,
+      0.87,
+      1.01,
+      0.91,
+      0.92
+    ],
+    "lane 1, seconds behind, p99": [
+      4.87,
+      1.64,
+      1.88,
+      1.74,
+      1.5,
+      4.04,
+      1.89,
+      1.86,
+      1.69,
+      1.83,
+      4.41,
+      1.53,
+      1.89,
+      1.49,
+      1.56
+    ],
+    "broker, seconds to answer, p99": [
+      0.03,
+      0.01,
+      0.02,
+      0.02,
+      0.02,
+      0.02,
+      0.02,
+      0.02,
+      0.01,
+      0.02,
+      0.02,
+      0.01,
+      0.02,
+      0.01,
+      0.01
+    ],
+    "connections closed, all of them": [
+      41.36,
+      13.33,
+      24.08,
+      5.33,
+      4.0,
+      12.0,
+      5.34,
+      10.67,
+      20.02,
+      13.34,
+      4.0,
+      52.01,
+      100.07,
+      68.0,
+      13.34
+    ]
+  },
+  "the_usual_five_minutes_by_15_seconds": {
+    "frames a second": [
+      7667.45,
+      8267.75,
+      8513.09,
+      8225.4,
+      8180.98,
+      8461.9,
+      8356.52,
+      8273.78,
+      8037.0,
+      8416.34,
+      8542.03,
+      8433.71,
+      8271.0,
+      8654.34,
+      8551.67,
+      8490.7,
+      8258.77,
+      8530.82,
+      8389.54,
+      8245.68
+    ],
+    "host, cores given": [
+      3.91,
+      3.28,
+      4.18,
+      4.23,
+      3.98,
+      4.17,
+      4.57,
+      4.61,
+      3.99,
+      3.82,
+      4.43,
+      4.57,
+      4.12,
+      4.27,
+      4.56,
+      4.51,
+      4.04,
+      4.09,
+      4.47,
+      4.48
+    ],
+    "host, cores busy": [
+      2.3,
+      2.47,
+      2.59,
+      2.46,
+      2.43,
+      2.65,
+      2.54,
+      2.49,
+      2.38,
+      2.55,
+      2.55,
+      2.5,
+      2.43,
+      2.65,
+      2.58,
+      2.51,
+      2.45,
+      2.64,
+      2.56,
+      2.46
+    ],
+    "host, share of the time something waited for a CPU": [
+      0.38,
+      0.49,
+      0.34,
+      0.31,
+      0.36,
+      0.34,
+      0.27,
+      0.26,
+      0.36,
+      0.39,
+      0.29,
+      0.27,
+      0.33,
+      0.33,
+      0.28,
+      0.28,
+      0.35,
+      0.36,
+      0.29,
+      0.28
+    ],
+    "lane 0, seconds behind, p99": [
+      4.59,
+      4.69,
+      0.96,
+      0.93,
+      1.92,
+      0.96,
+      0.55,
+      0.77,
+      1.95,
+      1.57,
+      0.83,
+      0.72,
+      1.88,
+      0.96,
+      0.84,
+      0.89,
+      1.9,
+      0.97,
+      0.85,
+      0.87
+    ],
+    "lane 1, seconds behind, p99": [
+      1.42,
+      4.88,
+      0.99,
+      0.92,
+      0.97,
+      1.91,
+      0.8,
+      0.5,
+      0.98,
+      1.96,
+      0.89,
+      0.65,
+      0.96,
+      1.86,
+      0.85,
+      0.8,
+      0.98,
+      1.88,
+      0.86,
+      0.77
+    ],
+    "broker, seconds to answer, p99": [
+      0.03,
+      0.03,
+      0.02,
+      0.02,
+      0.02,
+      0.02,
+      0.01,
+      0.01,
+      0.02,
+      0.02,
+      0.01,
+      0.01,
+      0.02,
+      0.02,
+      0.01,
+      0.01,
+      0.02,
+      0.02,
+      0.01,
+      0.01
+    ]
+  },
   "gaps": {
     "recorded": 470,
     "updates_missed": 0,
@@ -126,8 +471,37 @@
       "1006": 311,
       "1013 snapshot unavailable": 1,
       "4000 no PONG": 63
-    }
+    },
+    "minutes_most_closed": [
+      {
+        "at": "2026-12-23T07:42Z",
+        "1006": 21
+      },
+      {
+        "at": "2026-12-23T08:13Z",
+        "1006": 16,
+        "4000 no PONG": 3
+      },
+      {
+        "at": "2026-12-23T09:31Z",
+        "1006": 17
+      },
+      {
+        "at": "2026-12-23T12:13Z",
+        "1006": 24
+      },
+      {
+        "at": "2026-12-23T12:44Z",
+        "1006": 32
+      }
+    ]
   },
+  "longest_seconds_the_host_stood_still": [
+    {
+      "until": "2026-12-23T14:41Z",
+      "seconds": 45
+    }
+  ],
   "capture_buffer": {
     "most_bytes_waiting": 0,
     "frames_dropped": 0
