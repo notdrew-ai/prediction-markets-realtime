@@ -31,7 +31,7 @@ def validators():
 def every_kind_of_row():
     rows = []
     p = Processor(lambda kind, row: rows.append((kind, row)))
-    m = derived.QUARTER_MS
+    m = derived.QUARTERS_AN_HOUR * derived.QUARTER_MS  # on the hour, so there are hourly rows too
 
     def msg(ts, *changes):
         body = {

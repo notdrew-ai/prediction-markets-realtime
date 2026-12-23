@@ -14,7 +14,8 @@ the new total size; 0 removes the level). Two independent checks run on each one
 
 Derived events (``derived``) go to ``emit``: trades; top-of-book changes, once per
 message; depth at the end of each minute in which a token changed; every book every
-15 minutes; gaps; and market lifecycle events. Minute and quarter-hour rows are exact:
+15 minutes, and every token's liquidity and last trade on the hour; gaps; and market
+lifecycle events. Minute, quarter-hour and hourly rows are exact:
 a token's row is written just before its first change in a later period (so the book
 is still as it was when the period ended), and a sweep driven by the newest event time
 writes the rest once ``lateness_ms`` has passed. A late change re-writes its row under
@@ -43,6 +44,7 @@ from pmrt.normalize.histogram import LagHistogram
 Emit = Callable[[str, dict[str, Any]], None]
 RECENT_MARKETS = 50_000  # lifecycle events are de-duplicated against this many recent markets
 STATE_VERSION = 2  # of Processor.state(); restore() also reads 1 (levels as [price, size] lists)
+QUIET_MS = 60_000  # a connection that delivered nothing for this long before a boundary may be dead
 RECENT_TRADES = 20_000  # recent trades kept for the identical-trade metric
 MINUTES_KEPT = 7 * 24 * 60  # per-minute activity counts kept for the summary
 ASK_EMPTY = {None, 0, 1_000_000}  # how an empty ask side is written: absent, "0" or "1"
@@ -57,6 +59,11 @@ class Track:
     minute: int | None = None  # the minute of the last change applied
     depth_written: bool = True  # a depth row exists for that minute
     quarter: int | None = None  # the quarter-hour the book was last known in
+    last_trade: int | None = None  # the price its market last traded at, in this token's terms ...
+    last_trade_ts: int | None = None  # ... and when; None while that's still the listing's price
+    trades: int = 0  # this token's since the last hourly row, with their shares and dollars
+    shares: float = 0.0
+    usd: float = 0.0
 
 
 class Processor:
@@ -96,6 +103,9 @@ class Processor:
         self.resolved_markets: dict[str, None] = {}
         self.recent_trades: dict[str, tuple[str, int, int, bytes]] = {}  # content -> first copy (metric)
         self.pending_bba: dict[str, tuple[Any, Any]] = {}  # asset -> best_bid_ask waiting for its change
+        # From capture's listing: a token's market's other token, and the price the market last
+        # traded at when it was listed, in this token's terms
+        self.listed: dict[str, tuple[str, int | None]] = {}
         # Tokens whose books were dropped, recent ones only: changes the server sent before
         # it saw the unsubscribe arrive after it, and are counted apart.
         self.evicted: dict[str, None] = {}
@@ -128,6 +138,16 @@ class Processor:
             "tracks": [
                 [asset, t.market, t.minute, t.depth_written, t.quarter] for asset, t in self.tracks.items()
             ],
+            # Apart from the tracks, so the version before this one can still load the state (a
+            # rollback), and this one a state saved without them
+            "trades": [
+                [asset, t.last_trade, t.last_trade_ts, t.trades, t.shares, t.usd]
+                for asset, t in self.tracks.items()
+                if t.last_trade is not None
+            ],
+            "listed": [  # one entry a market
+                [asset, other, price] for asset, (other, price) in self.listed.items() if asset < other
+            ],
             "asset_conn": self.asset_conn,
             "unsynced": sorted(self.unsynced),
             "closed_at": {conn: [ns, reason] for conn, (ns, reason) in self.closed_at.items()},
@@ -156,6 +176,13 @@ class Processor:
             asset: Track(market, minute, written, quarter)
             for asset, market, minute, written, quarter in state["tracks"]
         }
+        for asset, last_trade, last_trade_ts, trades, shares, usd in state.get("trades", ()):
+            track = self.tracks[asset]
+            track.last_trade, track.last_trade_ts = last_trade, last_trade_ts
+            track.trades, track.shares, track.usd = trades, shares, usd
+        self.listed = {}
+        for asset, other, price in state.get("listed", ()):
+            self._pair(asset, other, price)
         self.asset_conn = dict(state["asset_conn"])
         self.unsynced = set(state["unsynced"])
         self.closed_at = {conn: (ns, reason) for conn, (ns, reason) in state["closed_at"].items()}
@@ -250,7 +277,8 @@ class Processor:
 
     def _markets(self, markets: Any, listed_ms: int) -> None:
         """Capture's listing (see ``pmrt.capture.listing``): one row per outcome token,
-        with what its market is called."""
+        with what its market is called; and which two tokens make a market, with the price
+        it last traded at, for the trades (``_traded``)."""
         for market in markets if isinstance(markets, list) else ():
             tokens = market.get("tokens") if isinstance(market, dict) else None
             if not isinstance(tokens, list):
@@ -260,6 +288,19 @@ class Processor:
             names = names if isinstance(names, list) and len(names) == len(tokens) else [None] * len(tokens)
             for index, (asset, name) in enumerate(zip(tokens, names, strict=True)):
                 self._emit("outcome", derived.outcome(str(asset), index, name, market, listed_ms))
+            if len(tokens) == 2:
+                price = to_units(market.get("last_trade_price"))
+                self._pair(str(tokens[0]), str(tokens[1]), price if price and price < derived.SCALE else None)
+
+    def _pair(self, first: str, second: str, price: int | None) -> None:
+        """Two tokens are one market, which last traded at ``price`` in the first one's terms
+        (what one of them costs, the other one doesn't)."""
+        mirrored = None if price is None else derived.SCALE - price
+        for asset, other, own in ((first, second, price), (second, first, mirrored)):
+            self.listed[asset] = (other, own)
+            track = self.tracks.get(asset)
+            if track is not None and track.last_trade_ts is None:
+                track.last_trade = own
 
     def _evict(self, asset: str) -> None:
         """Drop the book of a token capture no longer subscribes (its market closed). Its
@@ -275,6 +316,7 @@ class Processor:
         self.asset_conn.pop(asset, None)
         self.unsynced.discard(asset)
         self.pending_bba.pop(asset, None)
+        self.listed.pop(asset, None)
         self.evicted[asset] = None
         if len(self.evicted) > RECENT_MARKETS:
             del self.evicted[next(iter(self.evicted))]
@@ -320,6 +362,7 @@ class Processor:
             )
             where = f"{position}/{index}" if position else None
             self._emit("trade", derived.trade(event, price, size, ts, where))
+            self._traded(str(event.get("asset_id")), price, size, ts)
         elif kind == "new_market":
             market = str(event.get("id") or event.get("market"))
             if _first_time(self.new_markets, market):  # sent to every connection; keep one
@@ -334,6 +377,30 @@ class Processor:
             self._emit("lifecycle", derived.lifecycle("tick_size_change", event, ts))
         if ts is not None:
             self._advance(ts)
+
+    def _traded(self, asset: str, price: int | None, size: float | None, ts: int | None) -> None:
+        """Count a trade towards its token's next hourly row, and take its price as the last
+        one of both the market's tokens: 40 cents for one outcome is 60 for the other. A trade
+        that arrives after its hour's row was written counts in the next one; ``pm.trades`` has
+        every trade's own time.
+
+        A snapshot has a last_trade_price too, but it's one number for both tokens, in the
+        terms of either (measured, ADR 0020), so it isn't used."""
+        if price is None:
+            return
+        other = self.listed.get(asset, ("", None))[0]
+        for token, own in ((asset, price), (other, derived.SCALE - price)):
+            track = self.tracks.get(token)
+            if track is None:
+                continue
+            if ts is not None and track.quarter is not None and ts // derived.QUARTER_MS > track.quarter:
+                self._write_books_until(token, track, ts // derived.QUARTER_MS)  # the hour it has left first
+            track.last_trade, track.last_trade_ts = own, ts
+            if token == asset:
+                track.trades += 1
+                if size is not None:
+                    track.shares += size
+                    track.usd += price * size / derived.SCALE
 
     def _identical_trades(self, conn: str, event: dict[str, Any], content: str, recv_ms: int | None) -> None:
         """Counts trades with the same token, price, size and time as a recent one, and
@@ -373,7 +440,7 @@ class Processor:
         book = self.books.get(asset)
         if book is None:
             book = self.books[asset] = Book(asset)
-            self.tracks[asset] = Track(market)
+            self.tracks[asset] = Track(market, last_trade=self.listed.get(asset, ("", None))[1])
             self.evicted.pop(asset, None)  # subscribed again
         else:
             self._roll(asset, ts)
@@ -544,14 +611,40 @@ class Processor:
             track.depth_written = True
 
     def _write_books_until(self, asset: str, track: Track, quarter: int) -> None:
-        """A book row at every quarter-hour boundary the book has crossed, up to ``quarter``."""
+        """A book row at every quarter-hour boundary the book has crossed, up to ``quarter``,
+        and a liquidity row at those on the hour."""
         if track.quarter is None:
             return
+        book = self.books[asset]
         for boundary in range(track.quarter + 1, quarter + 1):
-            self._emit(
-                "book_15m", derived.book_15m(track.market, self.books[asset], boundary * derived.QUARTER_MS)
-            )
+            at = boundary * derived.QUARTER_MS
+            self._emit("book_15m", derived.book_15m(track.market, book, at))
+            if boundary % derived.QUARTERS_AN_HOUR == 0:
+                self._emit(
+                    "liquidity_1h",
+                    derived.liquidity_1h(
+                        track.market,
+                        book,
+                        at,
+                        synced=self._live_at(asset, at),
+                        last_trade=track.last_trade,
+                        last_trade_ts=track.last_trade_ts,
+                        trades=track.trades,
+                        shares=track.shares,
+                        usd=track.usd,
+                    ),
+                )
+                track.trades, track.shares, track.usd = 0, 0.0, 0.0
         track.quarter = max(track.quarter, quarter)
+
+    def _live_at(self, asset: str, at_ms: int) -> bool:
+        """Whether the token's connection was delivering at ``at_ms``. A connection that died
+        without a "closed" record only shows as one that went quiet."""
+        conn = self.asset_conn.get(asset, "")
+        if asset in self.unsynced:  # closed, or open again without this token's snapshot yet
+            closed = self.closed_at.get(conn)
+            return closed is not None and closed[0] >= at_ms * 1_000_000
+        return self.last_recv_ns.get(conn, 0) >= (at_ms - QUIET_MS) * 1_000_000
 
     def _advance(self, ts: int) -> None:
         """Move the clock; past a boundary plus the lateness, write every row still open."""

@@ -63,6 +63,8 @@ class Normalizer:
         self.processor = Processor(self._publish, lateness_ms=lateness_ms, on_bad=self._dead_letter)
         self.records = 0
         self.published = 0
+        self.undelivered = 0  # rows the broker refused for good
+        self.delivery_error: str | None = None
         self.dead_letters = 0
         self.json_bytes: dict[str, int] = {}  # published bytes per kind, to size the derived data
         self.last_record_at: float | None = None  # monotonic time of the newest raw record
@@ -157,8 +159,9 @@ class Normalizer:
         from pmrt.sink.clickhouse import commit
 
         remaining = self.producer.flush(60)
-        if remaining:
-            raise RuntimeError(f"{remaining} derived rows not delivered; not committing")
+        if remaining or self.undelivered:
+            lost, why = remaining + self.undelivered, self.delivery_error or "timed out"
+            raise RuntimeError(f"{lost} derived rows not delivered; not committing: {why}")
         commit(self.consumer, [TopicPartition(self.raw_topic, p, o) for p, o in self.processed.items()])
         due = time.monotonic() - self.last_saved >= self.checkpoint_every_s
         if self.checkpoint_path is not None and self.processed and (save or due):
@@ -218,11 +221,19 @@ class Normalizer:
         self.json_bytes[kind] = self.json_bytes.get(kind, 0) + len(value)
         while True:
             try:
-                self.producer.produce(topic, key=key, value=value)
+                self.producer.produce(topic, key=key, value=value, on_delivery=self._delivered)
                 break
             except BufferError:  # the producer's queue is full: let it deliver, then retry
                 self.producer.poll(0.1)
         self.published += 1
+
+    def _delivered(self, error: Any, _: Any) -> None:
+        """Called from flush() and poll(). A row that fails for good (its topic doesn't exist,
+        say) leaves the producer's queue like a delivered one, so without this the offsets
+        behind it would be committed and the row lost."""
+        if error is not None:
+            self.undelivered += 1
+            self.delivery_error = str(error)
 
     def _dead_letter(self, conn: str, payload: bytes, reason: str) -> None:
         partition, offset = self._current
@@ -235,5 +246,6 @@ class Normalizer:
                 ("conn", conn.encode()),
                 ("raw", f"{self.raw_topic}/{partition}/{offset}".encode()),
             ],
+            on_delivery=self._delivered,
         )
         self.dead_letters += 1

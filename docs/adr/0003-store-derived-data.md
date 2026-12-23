@@ -1,6 +1,6 @@
 # 0003. Store derived data; keep raw messages only in a 6-hour buffer
 
-- **Status:** accepted
+- **Status:** accepted; its retention replaced by [ADR 0020](0020-kept-for-analysis.md)
 - **Date:** 2026-12-17
 
 ## Context

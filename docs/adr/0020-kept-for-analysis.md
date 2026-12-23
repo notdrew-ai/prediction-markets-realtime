@@ -1,0 +1,74 @@
+# 0020. Hourly liquidity and the books before a market ends are kept for good
+
+- **Status:** accepted (replaces the retention in [ADR 0003](0003-store-derived-data.md))
+- **Date:** 2026-12-22
+
+## Context
+The thin-books analysis compares each soccer "Will X win?" market's book from about a week
+before kickoff with the result, once there's a month of data. By then most of what it needs
+would have expired: top of book was kept 21 days, 15-minute books 14, per-minute depth 60.
+
+Keeping those longer doesn't fit either. At the rates of the host's first 8 hours
+([measured](../../measurements/2026-12-22-host-storage.json)), the retention we had was
+heading for 87% of the disk, past the critical alert at 85%.
+
+## Decision
+**Three things that never expire:**
+- **`pm.liquidity_1h`:** every token's book on the hour, changed or not: best prices, mid,
+  spread, size within 1, 5 and 10 cents, dollars within 5, the price its market last traded
+  at (see below), and the token's trades and volume since the row before. `synced` is false
+  if its connection was down then. The normalizer writes it with the quarter-hour books, so
+  a replay checks it like every other table.
+- **`pm.books_before_end`:** the full 15-minute book from 7, 6 and 3 days and 24 hours
+  before each market's scheduled end. ClickHouse copies them out of `pm.books_15m` every
+  hour (a refreshable materialized view), looking 14 days back, so a missed run or a match
+  that was moved is made up for by the next one.
+- **`pm.resolved_markets`:** the one query. For every resolved market, both outcomes at the
+  four times: the hourly numbers, the full book, the price Polymarket showed (the midpoint,
+  or the last trade when the spread is over 10 cents or a side is empty), and who won. It
+  reads only tables that never expire.
+
+**The last trade price comes from the trades.** A snapshot has one too, but it's one number for
+both outcomes, in the terms of either: after a trade at 40 cents both might say 0.40, or both
+0.60 ([measured](../../measurements/2026-12-22-last-trade-price.json): 40 and 37 of 78
+markets). So the normalizer follows each market's trades and gives both outcomes that price in
+their own terms, with its time. Until it has seen a trade it uses the price in the market
+listing, which was always in the first outcome's terms, and absent for markets that never
+traded. `last_trade_ts` is empty for those.
+
+**And less of the rest,** so it fits:
+
+| | Before | Now | Then uses, busy evenings included |
+| --- | --- | --- | --- |
+| Top of book | 21 days | 21 days | 38 GB |
+| Per-minute depth | 60 days | 30 days | 18 GB |
+| 15-minute books | 14 days | 14 days | 4 GB |
+| Raw topic | 6 hours, 40 GiB at most | the same | 35 GB |
+| Derived topics | 24 hours | 12 hours | 21 GB |
+| ClickHouse's logs about itself | 30 days, 0.6 GB a day | off | 0 |
+| System, images, Prometheus | | | 17 GB |
+| **Total of 206.9 GB** | **180 GB, 87%** | | **133 GB, 64%** |
+
+The totals are estimates: the first 8 hours' rates, times 1.25 for busier evenings (2 for
+the raw topic, 1.7 for the derived ones, which hold only the last hours). The disk alerts are
+at 70% and 85%.
+
+## Alternatives
+- **An hourly rollup inside ClickHouse,** from the 15-minute books: they stop at 50 levels a
+  side, and a market priced in tenths of a cent can have 100 within 10 cents, so its depth
+  would come out short. They also don't carry the last trade price.
+- **The normalizer picks the books before the end:** when a match is moved it couldn't go
+  back for the book of the new time. A query over the last 14 days can.
+- **Longer retention everywhere:** two months of 15-minute books alone would be 17 GB, for
+  four rows per market that matter.
+
+## Consequences
+- The kept tables grow by under 3 GB a month.
+- Half of soccer's match markets are listed less than 6.8 days before kickoff
+  ([ADR 0019](0019-soccer-from-listing.md)), so for them the 7-day columns are empty and the
+  6-day ones are the earliest.
+- The hourly rows start when this is deployed. Hours before that can be rebuilt from
+  `pm.books_15m` until those books expire.
+- `BooksNotKept` warns when ClickHouse hasn't copied for 6 hours; there are 14 days to fix it.
+- A sink outage of more than 12 hours would now lose derived rows (24 before). The phone
+  rings after 10 minutes of one.

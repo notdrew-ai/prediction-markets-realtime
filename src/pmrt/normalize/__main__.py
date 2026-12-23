@@ -25,8 +25,9 @@ from pathlib import Path
 from prometheus_client import CollectorRegistry
 
 from pmrt import lanes
-from pmrt.kafka import client_config
+from pmrt.kafka import client_config, ensure_topics
 from pmrt.metrics import serve
+from pmrt.normalize.derived import TOPICS
 from pmrt.normalize.metrics import NormalizerCollector
 from pmrt.normalize.service import Normalizer
 
@@ -79,6 +80,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 
+    if changed := ensure_topics(args.brokers, TOPICS.values()):
+        log.info("created, or changed the retention of, %s", ", ".join(changed))
     consumer = Consumer(
         client_config(
             args.brokers,
@@ -101,6 +104,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "linger.ms": 50,
                 "message.max.bytes": 4 << 20,
                 "queue.buffering.max.messages": 1_000_000,
+                "delivery.report.only.error": True,  # the service only needs to hear of failures
             },
         )
     )

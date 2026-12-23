@@ -1,0 +1,73 @@
+{
+  "what": "Storage on the host in its first hours, before ADR 0020",
+  "how": "Read through Grafana on the host: ClickHouse's system.tables, and Prometheus",
+  "taken_utc": "2026-12-22T22:53:11Z",
+  "host": "Contabo Cloud VPS 6 (6 vCPU, 12 GB, 206.9 GB disk), LANES=2",
+  "stored_from_utc": "2026-12-22T14:57:00Z",
+  "hours_stored": 7.92,
+  "frames_a_second_last_4h": {
+    "lane 0": 4604,
+    "lane 1": 4073
+  },
+  "clickhouse": {
+    "pm.tob": {
+      "rows": 86044956,
+      "bytes": 478284408,
+      "bytes_a_row": 5.6,
+      "gb_a_day_at_this_rate": 1.45
+    },
+    "pm.depth_1m": {
+      "rows": 10197412,
+      "bytes": 159894273,
+      "bytes_a_row": 15.7,
+      "gb_a_day_at_this_rate": 0.485
+    },
+    "pm.books_15m": {
+      "rows": 1012174,
+      "bytes": 73953155,
+      "bytes_a_row": 73.1,
+      "gb_a_day_at_this_rate": 0.224
+    },
+    "pm.trades": {
+      "rows": 359485,
+      "bytes": 15603004,
+      "bytes_a_row": 43.4,
+      "gb_a_day_at_this_rate": 0.047
+    },
+    "pm.lifecycle": {
+      "rows": 12111,
+      "bytes": 1862496,
+      "bytes_a_row": 153.8,
+      "gb_a_day_at_this_rate": 0.006
+    },
+    "pm.gaps": {
+      "rows": 81,
+      "bytes": 12094,
+      "bytes_a_row": 149.3,
+      "gb_a_day_at_this_rate": 0.0
+    },
+    "pm.outcomes": {
+      "rows": 64746,
+      "bytes": 15965716,
+      "bytes_a_row": 246.6,
+      "gb_a_day_at_this_rate": 0.048
+    }
+  },
+  "clickhouse_system_logs": {
+    "bytes": 204539000,
+    "gb_a_day_at_this_rate": 0.62
+  },
+  "topics_bytes_a_second_last_4h": {
+    "pm.raw.v1.lane0": 418135,
+    "pm.raw.v1.lane1": 386086,
+    "pm.tob.v1": 218137,
+    "pm.depth_1m.v1": 55252,
+    "pm.books_15m.v1": 10103,
+    "pm.trades.v1": 2116,
+    "pm.lifecycle.v1": 216,
+    "pm.outcomes.v1": 14,
+    "pm.gaps.v1": 0
+  },
+  "disk_used_gb": 36.4,
+  "disk_size_gb": 206.9
+}

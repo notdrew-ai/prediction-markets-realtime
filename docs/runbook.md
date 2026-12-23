@@ -188,7 +188,7 @@ Nothing was stored for 10 minutes while the normalizer publishes.
 ## SinkBehind
 
 The sink has more than 2 million derived rows still to store (about 6 minutes at the
-measured rate). Derived topics are kept 24 hours.
+measured rate). Derived topics are kept 12 hours.
 
 - ClickHouse slow (inserts, merges, memory)? The sink's insert time in Grafana.
 
@@ -201,11 +201,23 @@ or disk.
 - `SELECT table, partition, count() FROM system.parts WHERE active GROUP BY table, partition ORDER BY 3 DESC LIMIT 5`.
 - Bigger sink batches, or less load on the host, let merges catch up.
 
+## BooksNotKept
+
+ClickHouse copies each market's book from 7 days and 24 hours before its scheduled end into
+`pm.books_before_end` every hour, and hasn't managed to for 6 hours. Nothing is lost yet:
+the books stay in `pm.books_15m` for 14 days, and the next run copies all it missed.
+
+- `SELECT status, exception, last_success_time, next_refresh_time FROM system.view_refreshes`.
+- Run it now: `SYSTEM REFRESH VIEW pm.keep_books_before_end`, then `SYSTEM WAIT VIEW
+  pm.keep_books_before_end`, which reports the error if it fails.
+
 ## DiskSpace
 
 The host's disk is more than 70% full (warning) or 85% (critical), or Redpanda reports
-its disk low. Retention is set to fit 200 GB: ClickHouse TTLs (top of book 21 days, depth
-60, 15-minute books 14), the raw topic 6 hours or 40 GiB, derived topics 24 hours.
+its disk low. Retention is set to fit 200 GB (ADR 0020): ClickHouse TTLs (top of book 21
+days, depth 30, 15-minute books 14), the raw topic 6 hours or 40 GiB, derived topics 12
+hours. The tables kept for good (hourly liquidity, trades, books before markets end) grow
+slowly.
 
 - `docker system df`, `du -sh /var/lib/docker/volumes/*`.
 - Shorten a TTL (`ALTER TABLE ... MODIFY TTL`) or the raw topic's retention.

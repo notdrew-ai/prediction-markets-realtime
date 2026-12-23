@@ -9,7 +9,10 @@ row per outcome token (``pm.outcomes.v1``), so a replay of the raw topic rebuild
 names along with everything else, and the store check covers them.
 
 Volume isn't written, so a market is written again only when its name, outcomes or end
-date change. A new capture process writes every market once, with its first listing.
+date change, or when it comes back after leaving the listing. A new capture process writes
+every market once, with its first listing. The price it last traded at, in the first
+outcome's terms, goes with it as it is at that moment: the normalizer starts from it, and
+follows the trades from there.
 """
 
 from __future__ import annotations
@@ -44,9 +47,12 @@ class ListingRecorder:
             if self.written.get(market_id) != info
         ]
         for start in range(0, len(changed), BATCH):
-            batch = [{"id": market_id, **info} for market_id, info in changed[start : start + BATCH]]
+            batch = [
+                {"id": market_id, **info, "last_trade_price": universe.last_price.get(market_id)}
+                for market_id, info in changed[start : start + BATCH]
+            ]
             self.sink.send(self.session.control("markets", markets=batch))
-        self.written.update(changed)
+        self.written = dict(universe.market_info)
         self.markets_written += len(changed)
         return len(changed)
 
