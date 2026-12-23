@@ -102,7 +102,8 @@ sleep "$STEP_S"; log "capture's network cut for 60 s in lane 0 (Polymarket and t
 before=$(counted "${capture_ports[last]}" pmrt_capture_bytes_total)
 # Reconnected with its service name, as before the cut: without --alias, "capture" stops
 # resolving on the network and Prometheus can't scrape it (the first monitored run found it).
-docker network disconnect pmrt_default pmrt-capture-1; sleep 60
+docker network disconnect pmrt_default pmrt-capture-1
+cut_from=$(date +%s%3N); sleep 60; cut_to=$(date +%s%3N)
 during=$(counted "${capture_ports[last]}" pmrt_capture_bytes_total)
 docker network connect --alias capture pmrt_default pmrt-capture-1
 log "capture's network back"
@@ -129,7 +130,8 @@ log "check the monitoring while everything runs (targets, metrics, recording rul
 uv run python -m pmrt.monitoring metrics --out "$OUT/monitoring-metrics.json" >/dev/null ||
   log "monitoring check failed (see monitoring-metrics.json)"
 ended=$(date +%s)
-printf '{"start": %s, "end": %s}\n' "$started" "$ended" >"$OUT/chaos-times.json"
+printf '{"start": %s, "end": %s, "cut_ms": [%s, %s]}\n' "$started" "$ended" "$cut_from" "$cut_to" \
+  >"$OUT/chaos-times.json"
 "${COMPOSE[@]}" logs --no-color --no-log-prefix check >"$OUT/heartbeats.txt" # what the outside check heard
 
 log "stop capture (graceful), then drain"

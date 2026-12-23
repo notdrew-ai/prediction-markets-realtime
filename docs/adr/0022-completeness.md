@@ -18,6 +18,12 @@ short of rows. Prometheus knows more, but it forgets after 15 days and isn't nex
   of date, and the rows stored in each table. It runs on one thread, since it goes over two
   days of rows on a host that's short of CPU. Both tables are kept for good; together they
   grow by about 3,000 small rows a day.
+- **A gap starts with the last thing the connection received,** a frame or the answer to a
+  `PING`, which capture's `closed` record says. Capture gives up on a silent connection only
+  after half a minute, and gaps used to start there: the chaos test's network cut of 60 s was
+  in the table as 34 gaps of 40 s on average
+  ([51231681069](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51231681069)).
+  Now that test checks that each connection's gap covers the whole cut.
 - **On the overview dashboard,** the last two weeks of it. And in public, when it's needed: an
   approved `data` run of the Server workflow prints the last week, next to the same gaps
   counted again from `pm.gaps` ([ADR 0018](0018-approved-deploys.md)).
@@ -32,6 +38,8 @@ short of rows. Prometheus knows more, but it forgets after 15 days and isn't nex
 
 ## Consequences
 - A gap counts on the day it began, even if it ended the next one.
+- The books of a connection that went silent count as out of date only from when capture gives
+  up on it, up to 40 s later. The gap itself has the right start.
 - "Rows stored" counts rows as they are, so rows delivered twice after a crash count twice
   until ClickHouse merges them. The replay check is what proves there are no duplicates.
 - To leave incomplete hours out of an analysis, join on `pm.coverage_1m` (the lane) or on

@@ -33,6 +33,15 @@ LEFT JOIN
 ) AS g ON g.day = c.day AND g.lane = c.lane
 ORDER BY day, lane"
 
+ask "Why connections closed over those days, and for how long each one was out: from the last thing
+it received until it was subscribed again" "
+SELECT
+    reason, count() AS gaps, round(quantileExact(0.5)(seconds), 1) AS usual_seconds,
+    round(max(seconds), 1) AS longest_seconds, round(sum(seconds)) AS all_seconds
+FROM pm.gaps FINAL
+WHERE kind = 'session' AND toDate(fromUnixTimestamp64Nano(assumeNotNull(from_ns), 'UTC')) >= toDate(now('UTC')) - 7
+GROUP BY reason ORDER BY gaps DESC"
+
 ask "Every token's book on the hour (pm.liquidity_1h, kept for good)" "
 SELECT count() AS rows, uniqExact(at) AS hours, uniqExact(asset_id) AS tokens,
     min(fromUnixTimestamp64Milli(at, 'UTC')) AS first, max(fromUnixTimestamp64Milli(at, 'UTC')) AS last,

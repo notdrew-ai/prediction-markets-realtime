@@ -102,6 +102,20 @@ jobs:
           done
           uv run python -m pmrt.verify_store --brokers 127.0.0.1:19092 "${topics[@]}" --out out/store.json > /dev/null
 
+      - name: Check the gaps say when the data stopped (the network cut, all of it, on every connection)
+        if: ${{ !cancelled() }}
+        run: |
+          set -a; source ./.env; set +a
+          # Capture gives up on a dead connection after half a minute, but its gap has to start
+          # with the last thing it received. A connection added since the cut has no gap there.
+          read -r from to < <(jq -r '.cut_ms | @tsv' out/chaos-times.json)
+          cut=$(curl -fsS -u "$CLICKHOUSE_USER:$CLICKHOUSE_PASSWORD" http://127.0.0.1:8123/ --data-binary \
+            "SELECT uniqExact(conn) FROM pm.gaps FINAL
+             WHERE kind = 'session' AND from_ns <= $from * 1000000 AND to_ns >= $to * 1000000")
+          connections=$(jq .connections out/capture-0.json)
+          echo "$cut of lane 0's $connections connections have a gap over the whole $(((to - from) / 1000)) s"
+          ((connections > 0 && cut * 10 >= connections * 9))
+
       - name: Check nothing went to the dead-letter topic
         if: ${{ !cancelled() }}
         run: |

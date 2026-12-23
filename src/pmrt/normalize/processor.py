@@ -98,7 +98,7 @@ class Processor:
         self.tracks: dict[str, Track] = {}
         self.asset_conn: dict[str, str] = {}
         self.unsynced: set[str] = set()  # assets whose connection closed since their last snapshot
-        self.closed_at: dict[str, tuple[int, str | None]] = {}  # conn -> (closed recv_ns, reason)
+        self.closed_at: dict[str, tuple[int, str | None]] = {}  # conn -> (its last recv_ns, reason)
         self.last_recv_ns: dict[str, int] = {}  # conn -> newest record's receive time
         self.counts: Counter[str] = Counter()
         self.events: Counter[Any] = Counter()  # by event_type; merged into counts in the summary
@@ -311,12 +311,15 @@ class Processor:
             if self.sweep:
                 for asset in mine:
                     self._write_due(self.tracks[asset])  # rows from while it was still open
-            self.closed_at[conn] = (recv_ns, control.get("reason"))
+            # The gap runs from the last thing the connection received, which for one that died
+            # is half a minute before capture gave up on it. Older records don't say when.
+            since = min(recv_ns, control.get("last_recv_ns") or recv_ns)
+            self.closed_at[conn] = (since, control.get("reason"))
             self.unsynced.update(mine)
         elif event == "subscribed":
             if conn in self.closed_at:
-                closed_ns, reason = self.closed_at.pop(conn)
-                self._emit("gap", derived.session_gap(conn, closed_ns, recv_ns, reason))
+                since, reason = self.closed_at.pop(conn)
+                self._emit("gap", derived.session_gap(conn, since, recv_ns, reason))
             assets = control.get("assets")  # the connection's whole set (older records: counts only)
             if isinstance(assets, list):
                 now = set(assets)

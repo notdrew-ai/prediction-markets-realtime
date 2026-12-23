@@ -129,7 +129,7 @@ class Connection:
         self.ws: WSTransport | None = None
         self.session: Session | None = None
         self.sessions = 0
-        self.last_pong = 0.0
+        self.last_pong, self.last_pong_ns = 0.0, 0
         # Plain numbers, which the service turns into metrics once a second: a Prometheus
         # counter takes a lock, too much for every frame
         self.frames = 0
@@ -190,7 +190,7 @@ class Connection:
         def on_message(payload: bytes) -> None:  # every frame comes through here
             now = clock_ns()
             if payload == PONG:
-                self.last_pong = time.monotonic()
+                self.last_pong, self.last_pong_ns = time.monotonic(), now
                 return
             self.frames += 1
             self.bytes += len(payload)
@@ -224,7 +224,7 @@ class Connection:
         # The whole set: the normalizer drops the books of tokens this connection held
         # before and doesn't any more (removed while it was down, or moved).
         self.sink.send(session.control("subscribed", tokens=len(self.tokens), assets=list(self.tokens)))
-        self.last_pong = time.monotonic()
+        self.last_pong, self.last_pong_ns = time.monotonic(), clock_ns()
         helpers = [
             asyncio.create_task(self._heartbeat(ws, ending)),
             asyncio.create_task(self._close_on(stop, ws)),
@@ -244,7 +244,12 @@ class Connection:
             reason = "stopped"
         else:
             reason = ending[0] if ending else f"{reader.close_code} {reader.close_text}".strip()
-        self.sink.send(session.control("closed", reason=reason, data_records=session.data_records))
+        # When the last frame or PONG arrived is when the gap began: a connection that dies
+        # goes quiet, and it takes capture half a minute to give up on it
+        last_ns = max(self.last_frame_ns, self.last_pong_ns)
+        self.sink.send(
+            session.control("closed", reason=reason, data_records=session.data_records, last_recv_ns=last_ns)
+        )
         if self.on_close:
             self.on_close(self.name, reason)
         self.finished_sessions.append(

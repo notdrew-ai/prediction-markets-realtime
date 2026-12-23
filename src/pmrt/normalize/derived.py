@@ -258,15 +258,16 @@ def seq_gap(market: str, asset: str, epoch: str, first: int, last: int, ts: int 
     }
 
 
-def session_gap(conn: str, closed_ns: int, reopened_ns: int, reason: str | None) -> dict[str, Any]:
+def session_gap(conn: str, last_ns: int, reopened_ns: int, reason: str | None) -> dict[str, Any]:
+    """From the last thing a connection received until it was subscribed again."""
     return {
-        "id": event_id("gap", "session", conn, closed_ns),
+        "id": event_id("gap", "session", conn, last_ns),
         "kind": "session",
         "market": None,
         "conn": conn,
-        "from_ns": closed_ns,
+        "from_ns": last_ns,
         "to_ns": reopened_ns,
-        "seconds": round((reopened_ns - closed_ns) / 1e9, 3),
+        "seconds": round((reopened_ns - last_ns) / 1e9, 3),
         "reason": reason,
     }
 

@@ -348,6 +348,26 @@ def test_trade_ids_follow_the_raw_record_not_the_content():
     assert trades[0]["id"] == derived.trade(orjson.loads(fill)[0], 500_000, 5.0, 1000, "s1:7/0")["id"]
 
 
+def test_a_gap_runs_from_the_last_thing_the_connection_received():
+    rows, emit = collect()
+    p = Processor(emit)
+    p.record("c0", DATA, snap("a", 1 * S), 1_000_000_000)
+    # It went quiet at 10 s, and capture gave up on it at 41
+    dead = {"event": "closed", "reason": "4000 no PONG", "last_recv_ns": 10_000_000_000}
+    p.record("c0", CONTROL, orjson.dumps(dead), 41_000_000_000)
+    p.record("c0", CONTROL, orjson.dumps({"event": "connected"}), 42_000_000_000)
+    p.record("c0", CONTROL, orjson.dumps({"event": "subscribed"}), 42_500_000_000)
+    # A clock set back between the two doesn't make a gap that starts after it was noticed
+    odd = {"event": "closed", "reason": "1006", "last_recv_ns": 60_000_000_000}
+    p.record("c0", CONTROL, orjson.dumps(odd), 50_000_000_000)
+    p.record("c0", CONTROL, orjson.dumps({"event": "connected"}), 51_000_000_000)
+    p.record("c0", CONTROL, orjson.dumps({"event": "subscribed"}), 51_250_000_000)
+    assert [(g["from_ns"], g["seconds"]) for g in of(rows, "gap")] == [
+        (10_000_000_000, 32.5),
+        (50_000_000_000, 1.25),
+    ]
+
+
 def test_a_session_that_ends_without_a_close_is_a_gap_from_its_last_record():
     rows, emit = collect()
     p = Processor(emit)
