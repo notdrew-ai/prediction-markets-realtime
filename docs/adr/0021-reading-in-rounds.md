@@ -43,6 +43,17 @@ CPU per frame, before and after, on the same machine
 The Python thread, which is the part one core has to hold, fell from 40.9 to 15.6 µs and
 from 33.7 to 12.7 µs.
 
+On the server, the evening it was deployed, at the same load before
+([51250516803](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51250516803)) and after
+([51250535681](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51250535681),
+[both](../../measurements/2026-12-22-host-evening.json)):
+
+| Capture | Before, 3 hours | After, 2 hours |
+| --- | --- | --- |
+| Frames a second, both lanes | 9,848 | 9,832 |
+| Cores, lane 0 and lane 1 | 0.74 and 0.72 | 0.54 and 0.50 |
+| CPU a frame | 144 and 153 µs | 102 and 110 µs |
+
 ## Alternatives
 - **A third lane:** more processes doing the same wasteful thing, on a host whose total CPU is
   the limit.

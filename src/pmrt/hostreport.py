@@ -3,7 +3,8 @@
     python -m pmrt.hostreport --start 2026-12-23T00:00Z --hours 5
 
 How many frames came in and when most of them did, how much CPU each process used, how far
-the normalizers ran behind, and what went wrong: gaps, closed connections, alerts. The
+the normalizers ran behind, how both grow with the load, and what went wrong: gaps, closed
+connections, alerts. The
 Server workflow asks the host for it (``measure`` in infra/vm/remote.sh), so a number in the
 README or an ADR comes with a run anyone can open. Rates, times and counts, no market data.
 """
@@ -18,11 +19,14 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from datetime import UTC, datetime
+from statistics import median
 from typing import Any
 
 PROMETHEUS = "http://prometheus:9090"  # its name on compose's network
 STEP_S = 60
 BUSIEST = 15  # minutes
+BAND = 1000  # frames a second: minutes this close in load are looked at together ...
+FEWEST = 5  # ... if there are at least this many of them
 STAGES = {  # how long after capture received a frame: histograms
     "acknowledged_by_the_broker": "pmrt_capture_delivery_seconds",
     "processed_by_the_normalizer": "pmrt_normalizer_receive_to_processed_seconds",
@@ -166,6 +170,39 @@ def report(get: Get, start: int, end: int) -> dict[str, Any]:
     }
     if (peak := busiest(everything)) is not None:
         out[f"busiest_{BUSIEST}_minutes"] = _peak(frames, cores, busy, peak)
+    out["the_usual_minute_by_load"] = _by_load(window, frames, cores) | {
+        "host": bands(everything, {"cores busy": busy.get("all", {})})
+    }
+    return out
+
+
+def _by_load(window: Window, frames: Series, cores: Series) -> dict[str, Any]:
+    """For each lane: its processes' CPU, and how far behind its normalizer ran (p99), at each
+    load it had. Where these lines go is how much more a lane can take."""
+    behind = window.series(_quantile(0.99, STAGES["processed_by_the_normalizer"], "1m"), "lane")
+    return {
+        f"lane {lane}": bands(
+            rates,
+            {f"{job}, cores": cores.get(f"{job} {lane}".strip(), {}) for job in ("capture", "normalizer")}
+            | {"seconds behind, p99": behind.get(lane, {})},
+        )
+        for lane, rates in sorted(frames.items())
+    }
+
+
+def bands(load: dict[int, float], measured: dict[str, dict[int, float]]) -> dict[str, dict[str, float]]:
+    """The minutes sorted into bands of load, and in each the median of what's measured: a
+    restart in one minute doesn't move it."""
+    minutes: dict[int, list[int]] = {}
+    for t, frames in load.items():
+        minutes.setdefault(int(frames // BAND * BAND), []).append(t)
+    out: dict[str, dict[str, float]] = {}
+    for band, times in sorted(minutes.items()):
+        if len(times) >= FEWEST:
+            found = {name: [values[t] for t in times if t in values] for name, values in measured.items()}
+            out[f"{band}-{band + BAND} a second"] = {"minutes": len(times)} | {
+                name: round(median(values), 2) for name, values in found.items() if values
+            }
     return out
 
 
@@ -192,16 +229,18 @@ def _peak(frames: Series, cores: Series, busy: Series, peak: tuple[int, int]) ->
     }
 
 
+def _quantile(q: float, metric: str, over: str) -> str:
+    return f"histogram_quantile({q}, sum by (lane, le) (rate({metric}_bucket[{over}])))"
+
+
 def _delay(window: Window, metric: str) -> dict[str, Any]:
     """The usual and the slow ends of one stage's delay, per lane."""
 
-    def quantile(q: float, over: str) -> str:
-        return f"histogram_quantile({q}, sum by (lane, le) (rate({metric}_bucket[{over}])))"
-
-    p50, p99 = window.total(quantile(0.5, "$"), "lane"), window.total(quantile(0.99, "$"), "lane")
+    p50 = window.total(_quantile(0.5, metric, "$"), "lane")
+    p99 = window.total(_quantile(0.99, metric, "$"), "lane")
     in_time = f'sum by (lane) (increase({metric}_bucket{{le=~"5|5.0"}}[$]))'
     late = window.total(f"1 - {in_time} / sum by (lane) (increase({metric}_count[$]))", "lane")
-    worst = window.series(quantile(0.99, "5m"), "lane")
+    worst = window.series(_quantile(0.99, metric, "5m"), "lane")
     return {
         f"lane {lane}": {
             "p50": round(p50[lane], 2),

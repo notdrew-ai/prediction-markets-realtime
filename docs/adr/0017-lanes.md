@@ -75,6 +75,20 @@ process did all of it, and the host's busy time rose by about half a core. Each 
 now has room, but not twice the room: at about 5,000 frames a second per lane, capture
 would fill a core again, so the feed's peaks can still push it to its limit.
 
+**The first evening** (Tuesday 2026-12-22,
+[both windows](../../measurements/2026-12-22-host-evening.json)) reached 13,019 frames a second
+in its busiest minute. No frame waited in capture's buffer, none was dropped, no update was
+missed, and the normalizers' p99 delay stayed under 5 s. In the last two hours, with less work per
+frame in capture ([ADR 0021](0021-reading-in-rounds.md)) and the normalizer
+([ADR 0008](0008-processing-in-python.md)), 9,832 frames a second took 0.54 and 0.50 cores in
+capture, 0.60 and 0.58 in the normalizers, and 2.6 of the 4.35 cores the host was given.
+
+That isn't the most the feed does. The five hours measured on Thursday 2026-12-17 averaged 16,790
+([measured](../../measurements/2026-12-17-evening-300min.json)). If the cost of a frame stays what
+it was on Tuesday, that would take each normalizer about a whole core, and the host about all it's
+given. So the next step waits for a measurement of an evening like that one. `pmrt.hostreport`
+now lists CPU and delay by load, which shows where the limit is.
+
 ## Consequences
 - Each lane lists the Gamma API itself: with two lanes, two listings every 5 minutes.
 - The raw topic's size cap (40 GiB) is split evenly across the lanes.
