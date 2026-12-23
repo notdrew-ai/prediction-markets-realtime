@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/notdrew-ai/prediction-markets-realtime/contracts/pm.coverage_1m.v1.json",
+  "title": "pm.coverage_1m.v1",
+  "description": "What one lane's capture received in a minute, by receive time. A minute with no row had no frames. books_unsynced counts books whose connection had closed and not sent a new snapshot yet, at the end of the minute.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "lane",
+    "minute",
+    "frames",
+    "books",
+    "books_unsynced"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "lane": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 255
+    },
+    "minute": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Its start, ms since the Unix epoch"
+    },
+    "frames": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "books": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "books_unsynced": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

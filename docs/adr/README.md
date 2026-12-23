@@ -26,3 +26,4 @@ costs, and the measurement behind it. Numbers link to the run they come from.
 | [0019](0019-soccer-from-listing.md) | Soccer's match-winner markets are captured from the day they're listed, whatever their volume |
 | [0020](0020-kept-for-analysis.md) | Hourly liquidity and the books from before markets end are kept for good, the rest for less, to fit the disk |
 | [0021](0021-reading-in-rounds.md) | Capture reads its connections together, every 10 ms, with a WebSocket reader written in C |
+| [0022](0022-completeness.md) | How complete each day is, per lane, counted from the data and kept next to it |

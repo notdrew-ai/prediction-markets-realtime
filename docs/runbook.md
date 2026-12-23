@@ -201,15 +201,23 @@ or disk.
 - `SELECT table, partition, count() FROM system.parts WHERE active GROUP BY table, partition ORDER BY 3 DESC LIMIT 5`.
 - Bigger sink batches, or less load on the host, let merges catch up.
 
-## BooksNotKept
+## HourlyViewsFailing
 
-ClickHouse copies each market's book from 7 days and 24 hours before its scheduled end into
-`pm.books_before_end` every hour, and hasn't managed to for 6 hours. Nothing is lost yet:
-the books stay in `pm.books_15m` for 14 days, and the next run copies all it missed.
+ClickHouse refreshes two views of its own every hour, and one of them, or both, has been
+failing for more than three:
 
-- `SELECT status, exception, last_success_time, next_refresh_time FROM system.view_refreshes`.
-- Run it now: `SYSTEM REFRESH VIEW pm.keep_books_before_end`, then `SYSTEM WAIT VIEW
-  pm.keep_books_before_end`, which reports the error if it fails.
+- `pm.keep_books_before_end` copies each market's book from 7, 6 and 3 days and 24 hours before
+  its scheduled end into `pm.books_before_end`. Nothing is lost yet: the books stay in
+  `pm.books_15m` for 14 days, and the next run copies all it missed.
+- `pm.count_coverage` counts how complete today and yesterday are, into `pm.coverage_daily`. A
+  day that wasn't counted by the end of the next one stays missing there.
+
+To see which, and why:
+
+- `SELECT view, status, exception, last_success_time, next_refresh_time FROM
+  system.view_refreshes`.
+- Run it now: `SYSTEM REFRESH VIEW pm.count_coverage`, then `SYSTEM WAIT VIEW
+  pm.count_coverage`, which reports the error if it fails.
 
 ## DiskSpace
 

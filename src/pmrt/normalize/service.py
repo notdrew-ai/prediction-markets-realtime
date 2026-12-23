@@ -35,13 +35,6 @@ from pmrt.sink.clickhouse import DLQ_TOPIC
 log = logging.getLogger(__name__)
 
 
-def _recv_ns(msg: Any) -> int:
-    for key, value in msg.headers() or []:
-        if key == "recv_ns" and value:
-            return int(value)
-    return 0
-
-
 class Normalizer:
     def __init__(
         self,
@@ -49,6 +42,7 @@ class Normalizer:
         producer: Any,
         *,
         raw_topic: str = RAW_TOPIC,
+        lane: int = 0,
         commit_every_s: float = 1.0,
         lateness_ms: int = 5_000,
         on_progress: Callable[[Normalizer], None] | None = None,
@@ -60,7 +54,9 @@ class Normalizer:
         self.raw_topic = raw_topic
         self.commit_every_s = commit_every_s
         self.on_progress = on_progress
-        self.processor = Processor(self._publish, lateness_ms=lateness_ms, on_bad=self._dead_letter)
+        self.processor = Processor(
+            self._publish, lane=lane, lateness_ms=lateness_ms, on_bad=self._dead_letter
+        )
         self.records = 0
         self.published = 0
         self.undelivered = 0  # rows the broker refused for good
@@ -142,12 +138,11 @@ class Normalizer:
         return offset
 
     def handle(self, msg: Any) -> None:
-        self._current = (msg.partition(), msg.offset())
-        received = _recv_ns(msg)
+        partition, offset = self._current = msg.partition(), msg.offset()
+        received = feed(self.processor, msg)
         if received:
             self.lag_ms.add((time.time_ns() - received) / 1e6)
-        feed(self.processor, msg)
-        self.processed[msg.partition()] = msg.offset() + 1
+        self.processed[partition] = offset + 1
         self.records += 1
         self.last_record_at = time.monotonic()
 
@@ -216,7 +211,7 @@ class Normalizer:
 
     def _publish(self, kind: str, row: dict[str, Any]) -> None:
         topic = TOPICS[kind]
-        key = (row.get("market") or row.get("conn") or "").encode()
+        key = str(row.get("market") or row.get("conn") or row.get("lane", "")).encode()
         value = orjson.dumps(row)
         self.json_bytes[kind] = self.json_bytes.get(kind, 0) + len(value)
         while True:

@@ -1,0 +1,57 @@
+{
+  "what": "CPU per record of the whole normalizer service, before and after its second round of tuning (ADR 0008), on the same machine",
+  "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51205257590",
+  "code": {
+    "before": "b0a43cf",
+    "after": "2bb2f2c",
+    "benchmark": "9d01dc7"
+  },
+  "how": "made-up records shaped like the live feed (7,900 markets, about 300,000 records) from librdkafka's built-in mock broker at a steady rate; three rounds of 20 seconds each",
+  "machine": "a GitHub-hosted runner, Intel Xeon Platinum 8370C, 4 CPUs",
+  "microseconds_a_record": [
+    {
+      "code": "before",
+      "records_a_second": 4500,
+      "whole_process": 31.6,
+      "python_thread": 27.6,
+      "rounds": [
+        31.6,
+        31.8,
+        31.5
+      ]
+    },
+    {
+      "code": "after",
+      "records_a_second": 4500,
+      "whole_process": 25.6,
+      "python_thread": 21.6,
+      "rounds": [
+        25.8,
+        25.6,
+        25.5
+      ]
+    },
+    {
+      "code": "before",
+      "records_a_second": 9000,
+      "whole_process": 29.7,
+      "python_thread": 26.6,
+      "rounds": [
+        30.1,
+        29.6,
+        29.3
+      ]
+    },
+    {
+      "code": "after",
+      "records_a_second": 9000,
+      "whole_process": 24.1,
+      "python_thread": 21.0,
+      "rounds": [
+        24.4,
+        23.9,
+        24.1
+      ]
+    }
+  ]
+}

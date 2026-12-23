@@ -66,6 +66,20 @@ def test_sweep_writes_quiet_tokens_once_the_minute_has_settled():
     assert all(row["minute"] == 0 for row in depth)
 
 
+def test_a_late_change_counts_in_the_minute_its_book_is_in_already():
+    rows, emit = collect()
+    p = Processor(emit, lateness_ms=5 * S)
+    p.record("c0", DATA, snap("a", 1 * S))
+    p.record("c0", DATA, message(61 * S, change("a", 11, "BUY", "0.41", "7", "0.41", "0.42")))
+    p.record("c0", DATA, message(59 * S, change("a", 12, "BUY", "0.41", "9", "0.41", "0.42")))
+    p.record("c0", DATA, trade("b", 126 * S, "0.5", "1"))  # minute 1 has settled
+    assert [(r["minute"], r["bid_size"]) for r in of(rows, "depth_1m")] == [(0, 100.0), (60 * S, 9.0)]
+    # Later still: the row is written again, with the change in it
+    p.record("c0", DATA, message(58 * S, change("a", 13, "BUY", "0.41", "5", "0.41", "0.42")))
+    p.finish()
+    assert [(r["minute"], r["bid_size"]) for r in of(rows, "depth_1m")][2:] == [(60 * S, 5.0)]
+
+
 def test_quarter_hour_books_for_active_and_quiet_tokens():
     rows, emit = collect()
     p = Processor(emit, lateness_ms=5 * S)
@@ -328,7 +342,7 @@ def test_trade_ids_follow_the_raw_record_not_the_content():
         ]
         * 2
     )
-    p.record("c0", DATA, fill, position="s1:7")
+    p.record("c0", DATA, fill, position=(b"s1", b"7"))  # as the raw topic's headers have it, or as text
     trades = of(rows, "trade")
     assert len({t["id"] for t in trades}) == 2  # same content, two places in the frame
     assert trades[0]["id"] == derived.trade(orjson.loads(fill)[0], 500_000, 5.0, 1000, "s1:7/0")["id"]

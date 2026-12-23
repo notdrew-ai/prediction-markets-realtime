@@ -46,6 +46,7 @@ IDENTITY_SQL = {
     "pm.depth_1m": "concat(asset_id, '|', toString(minute))",
     "pm.books_15m": "concat(asset_id, '|', toString(at))",
     "pm.liquidity_1h": "concat(asset_id, '|', toString(at))",
+    "pm.coverage_1m": "concat(toString(lane), '|', toString(minute))",
     "pm.trades": "toString(id)",
     "pm.gaps": "toString(id)",
     "pm.lifecycle": "toString(id)",
@@ -62,6 +63,7 @@ IDENTITY: dict[str, Callable[[dict[str, Any]], str]] = {
     "pm.depth_1m": lambda r: f"{r['asset_id']}|{r['minute']}",
     "pm.books_15m": lambda r: f"{r['asset_id']}|{r['at']}",
     "pm.liquidity_1h": lambda r: f"{r['asset_id']}|{r['at']}",
+    "pm.coverage_1m": lambda r: f"{r['lane']}|{r['minute']}",
     "pm.trades": lambda r: r["id"],
     "pm.gaps": lambda r: r["id"],
     "pm.lifecycle": lambda r: r["id"],
@@ -123,10 +125,11 @@ def replay_all(
     timeout_s: float,
     replayer: Callable[[str, str, Processor, float], int] = replay,
 ) -> dict[str, int]:
-    """Replay each raw topic through its own processor into ``expected``; records per topic."""
+    """Replay each raw topic (lane 0's, lane 1's, ...) through its own processor into
+    ``expected``; records per topic."""
     replayed = {}
-    for topic in topics:
-        processor = Processor(expected)
+    for lane, topic in enumerate(topics):
+        processor = Processor(expected, lane=lane)
         replayed[topic] = replayer(brokers, topic, processor, timeout_s)
         processor.finish()
     return replayed

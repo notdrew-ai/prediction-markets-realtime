@@ -272,16 +272,19 @@ groups:
         annotations:
           summary: "The host's disk is more than 85% full"
           runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#diskspace
-      # The hourly copy of the books analysis needs (pm.keep_books_before_end). They stay in
-      # books_15m for 14 days, so there's time to fix it.
-      - alert: BooksNotKept
-        expr: increase(ClickHouseProfileEvents_RefreshableViewRefreshSuccess[3h]) < 1
+      # The views ClickHouse refreshes every hour: the books analysis needs, copied before they
+      # expire (pm.keep_books_before_end), and the daily completeness (pm.count_coverage). The
+      # books stay in books_15m for 14 days, so there's time to fix it.
+      - alert: HourlyViewsFailing
+        expr: |
+          increase(ClickHouseProfileEvents_RefreshableViewRefreshFailed[3h]) > 0
+            or increase(ClickHouseProfileEvents_RefreshableViewRefreshSuccess[3h]) < 1
         for: 3h
         labels:
           severity: warning
         annotations:
-          summary: "ClickHouse hasn't copied the books from before markets end for hours"
-          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#booksnotkept
+          summary: "ClickHouse's hourly views have been failing for hours"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#hourlyviewsfailing
       - alert: RedpandaDiskSpace
         expr: redpanda_storage_disk_free_space_alert > 0
         for: 1m

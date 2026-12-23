@@ -13,8 +13,16 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 SCALE = 1_000_000  # price units per 1.0
+INFINITY = float("inf")
 PRICE_UNITS: dict[str, int] = {}  # price text -> units: prices sit on a tick grid, so few distinct texts
 PRICE_UNITS_MAX = 100_000
+_SHARED: dict[int, int] = {}  # units -> the one int object for them (see shared())
+
+
+def shared(units: int) -> int:
+    """The same int object for the same price, so a million price levels hold a few hundred
+    objects between them, and finding a level rarely has to read its key from memory."""
+    return _SHARED.setdefault(units, units) if len(_SHARED) < PRICE_UNITS_MAX else units
 
 
 def to_units(price: Any) -> int | None:
@@ -27,19 +35,21 @@ def to_units(price: Any) -> int | None:
         return None
     try:
         units = round(float(price) * SCALE)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # Overflow: "inf", or "1e999"
         return None
     if type(price) is str and len(PRICE_UNITS) < PRICE_UNITS_MAX:
-        PRICE_UNITS[price] = units
+        PRICE_UNITS[price] = units = shared(units)
     return units
 
 
 def to_size(size: Any) -> float | None:
+    """A size as a number, or None if it isn't one: also not for infinity, which JSON can't
+    write, so a book holding it couldn't be read back from a checkpoint."""
     try:
         value = float(size)
     except (TypeError, ValueError):
         return None
-    return value if value >= 0 else None
+    return value if 0 <= value < INFINITY else None
 
 
 class Book:

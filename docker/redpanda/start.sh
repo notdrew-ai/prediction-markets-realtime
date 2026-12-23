@@ -54,8 +54,8 @@ done
 # that covers a sink outage overnight. The dead-letter topic is kept a week. Every lane's
 # normalizer writes to the same ones.
 # (The normalizer and the sink check them when they start: src/pmrt/kafka.py.)
-for topic in pm.trades.v1 pm.tob.v1 pm.depth_1m.v1 pm.books_15m.v1 pm.liquidity_1h.v1 pm.gaps.v1 \
-  pm.lifecycle.v1 pm.outcomes.v1; do
+for topic in pm.trades.v1 pm.tob.v1 pm.depth_1m.v1 pm.books_15m.v1 pm.liquidity_1h.v1 \
+  pm.coverage_1m.v1 pm.gaps.v1 pm.lifecycle.v1 pm.outcomes.v1; do
   grep -qx "$topic" <<<"$existing" || rpk topic create "$topic" "${auth[@]}" -p 4 -r 1 \
     -c retention.ms="${DERIVED_RETENTION_MS:-43200000}" -c max.message.bytes=4194304 \
     -c compression.type=producer >/dev/null

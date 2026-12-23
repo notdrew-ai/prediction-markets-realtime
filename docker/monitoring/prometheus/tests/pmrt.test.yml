@@ -383,25 +383,49 @@ tests:
               summary: The host's disk is more than 85% full
               runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#diskspace
 
-  - name: no hourly copy of the kept books for 6 hours warns; one an hour doesn't
+  - name: no hourly view refreshed for 6 hours warns; two an hour doesn't
     interval: 5m
     input_series:
       - series: 'ClickHouseProfileEvents_RefreshableViewRefreshSuccess{job="clickhouse", instance="clickhouse:9363"}'
-        values: "0x11 1x11 2x11 3x90" # one an hour, then none
+        values: "0x11 2x11 4x11 6x90" # two an hour, then none
+      - series: 'ClickHouseProfileEvents_RefreshableViewRefreshFailed{job="clickhouse", instance="clickhouse:9363"}'
+        values: "0x130"
     alert_rule_test:
       - eval_time: 5h
-        alertname: BooksNotKept
+        alertname: HourlyViewsFailing
         exp_alerts: []
       - eval_time: 9h30m
-        alertname: BooksNotKept
+        alertname: HourlyViewsFailing
         exp_alerts:
           - exp_labels:
               severity: warning
               job: clickhouse
               instance: clickhouse:9363
             exp_annotations:
-              summary: "ClickHouse hasn't copied the books from before markets end for hours"
-              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#booksnotkept
+              summary: "ClickHouse's hourly views have been failing for hours"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#hourlyviewsfailing
+
+  - name: one view failing every hour warns, though the other one works
+    interval: 5m
+    input_series:
+      - series: 'ClickHouseProfileEvents_RefreshableViewRefreshSuccess{job="clickhouse", instance="clickhouse:9363"}'
+        values: "0+1x130"
+      - series: 'ClickHouseProfileEvents_RefreshableViewRefreshFailed{job="clickhouse", instance="clickhouse:9363"}'
+        values: "0x11 1x11 2x11 3x11 4x11 5x11 6x60"
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: HourlyViewsFailing
+        exp_alerts: []
+      - eval_time: 5h
+        alertname: HourlyViewsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: clickhouse
+              instance: clickhouse:9363
+            exp_annotations:
+              summary: "ClickHouse's hourly views have been failing for hours"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#hourlyviewsfailing
 
   - name: the watchdog always fires
     interval: 15s
