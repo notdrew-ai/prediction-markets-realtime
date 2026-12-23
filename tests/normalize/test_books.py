@@ -145,6 +145,28 @@ def test_empty_sides_and_bad_input_are_counted_not_fatal():
     assert s["seq"]["before_snapshot"] == 1
 
 
+def test_an_infinite_price_or_size_is_refused():
+    """JSON can't write one, so a book holding it couldn't be read back from a checkpoint."""
+    assert to_units("inf") is None and to_units("1e999") is None
+    p = Processor()
+    p.record("c000", DATA, orjson.dumps([snapshot("a", bids=(("0.40", "inf"), ("0.39", "50")))]))
+    p.record("c000", DATA, frame(change("a", 11, "BUY", "0.41", "1e999", "0.41", "0.42")))
+    p.record("c000", DATA, frame(change("a", 12, "SELL", "inf", "5", "0.41", "0.42")))
+    assert p.books["a"].bids == {390_000: 50.0} and p.books["a"].asks == {420_000: 80.0}
+    assert (p.counts["bad_levels"], p.counts["bad_changes"]) == (1, 2)
+
+
+def test_a_best_bid_ask_frame_is_counted_without_parsing_it():
+    """As the feed writes them, the type comes last (measured, run 51195738932)."""
+    p = Processor()
+    event = {"asset_id": "a", "best_bid": "0.41", "timestamp": "5", "event_type": "best_bid_ask"}
+    p.record("c000", DATA, orjson.dumps(event))
+    assert p.clock is None  # it was never read, so it didn't move the clock
+    p.record("c000", DATA, orjson.dumps([event]))  # any other way of writing it is parsed as before
+    assert p.clock == 5
+    assert p.summary()["counts"]["events.best_bid_ask"] == 2
+
+
 def test_message_level_check_uses_the_state_after_every_entry():
     p = Processor(check_entries=True, check_bba=True)
     p.record("c000", DATA, orjson.dumps([snapshot("a")]))

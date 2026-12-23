@@ -36,6 +36,7 @@ inhibit_rules:
     target_matchers: ['alertname=~"SinkInsertsFailing|SinkStalled|SinkBehind"']
   - source_matchers: ['alertname="TargetDown"', 'job="capture"']
     target_matchers: ['alertname=~"CaptureConnectionsDown|NormalizerStalled|SourceGaps"']
+    equal: [lane] # one lane's capture being down explains nothing in another
   - source_matchers: ['alertname="TargetDown"', 'job="redpanda"']
     target_matchers: ['alertname=~"CaptureOverflowing|CaptureDeliverySlow|NormalizerStalled|SinkStalled"']
   # The critical version of an alert holds back its warning (DiskSpace, NormalizerBehind)

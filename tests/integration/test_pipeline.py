@@ -4,14 +4,15 @@ Skipped unless KAFKA_BROKERS and CLICKHOUSE_URL are set (CI starts both with com
 The test writes raw records the way capture does into a fresh topic, runs the
 normalizer and the sink in-process, and checks that every distinct derived row is
 stored once, that a full redelivery changes nothing, and that an unreadable frame
-lands on the dead-letter topic. Its events cross a quarter-hour boundary, so every
-table gets rows. Its markets and tokens are random, so reruns against the same
+lands on the dead-letter topic. Its events cross an hour, so every table gets rows. Its
+markets and tokens are random, so reruns against the same
 database don't see each other.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import time
 import uuid
 from typing import Any
@@ -19,8 +20,11 @@ from typing import Any
 import orjson
 import pytest
 
+from pmrt import lanes
 from pmrt.capture.frames import Session
-from pmrt.kafka import client_config
+from pmrt.kafka import DERIVED_CONFIG, client_config, ensure_topics
+from pmrt.normalize import derived
+from pmrt.normalize.book import Book
 from pmrt.normalize.derived import TOPICS
 from pmrt.normalize.service import Normalizer
 from pmrt.sink.clickhouse import DLQ_TOPIC, TABLE_FOR_TOPIC, ClickHouseHttp, Loader, apply_schema, run
@@ -33,13 +37,15 @@ CLICKHOUSE = os.environ.get("CLICKHOUSE_URL")
 pytestmark = pytest.mark.skipif(
     not (BROKERS and CLICKHOUSE), reason="needs a broker and ClickHouse: set KAFKA_BROKERS and CLICKHOUSE_URL"
 )
+TEST_LANE = 7  # the pipeline test's coverage rows, apart from the other tests'
 MIN = 60_000
-QUARTER = 15 * MIN
+HOUR = 60 * MIN
 # What makes a row the same row in each table (its sorting key; the id is made of it).
 IDENTITY = {
     "pm.tob": lambda r: (r["asset_id"], r["ts"], r["epoch"] or "", r["seq"] or 0),
     "pm.depth_1m": lambda r: (r["asset_id"], r["minute"]),
     "pm.books_15m": lambda r: (r["asset_id"], r["at"]),
+    "pm.liquidity_1h": lambda r: (r["asset_id"], r["at"]),
 }
 
 
@@ -126,17 +132,7 @@ def write_raw(topic: str, t0: int, ids: dict[str, str]) -> int:
             change(m2, b1, t0 + 130_000, 4, "0.12", "9", "0.12", "0.20"),
         ],
     }
-    count = 0
-    for conn, payloads in frames.items():
-        session = Session(conn)
-        records = [session.control("connected"), session.control("subscribed", tokens=2)]
-        records += [
-            session.data(p, recv_ns=(t0 + 2_000 + i * 30_000) * 1_000_000) for i, p in enumerate(payloads)
-        ]
-        for record in records:
-            producer.produce(topic, key=conn.encode(), value=record.payload, headers=record.headers())
-            count += 1
-    # Capture's listing names m1's two tokens (see pmrt.capture.listing).
+    # Capture's listing names m1's two tokens and says what it last traded at (pmrt.capture.listing).
     market = {
         "id": "1",
         "condition_id": m1,
@@ -148,10 +144,20 @@ def write_raw(topic: str, t0: int, ids: dict[str, str]) -> int:
         "tokens": [a1, a2],
         "outcomes": ["Yes", "No"],
         "end": "2026-12-31T00:00:00Z",
+        "last_trade_price": 0.4,
     }
     record = Session("listing").control("markets", markets=[market])
     producer.produce(topic, key=b"listing", value=record.payload, headers=record.headers())
-    count += 1
+    count = 1
+    for conn, payloads in frames.items():
+        session = Session(conn)
+        records = [session.control("connected"), session.control("subscribed", tokens=2)]
+        records += [
+            session.data(p, recv_ns=(t0 + 2_000 + i * 30_000) * 1_000_000) for i, p in enumerate(payloads)
+        ]
+        for record in records:
+            producer.produce(topic, key=conn.encode(), value=record.payload, headers=record.headers())
+            count += 1
     assert producer.flush(30) == 0
     return count
 
@@ -177,7 +183,7 @@ def normalize(topic: str, expected: int) -> Recording:
     group = f"test-normalizer-{uuid.uuid4().hex[:8]}"
     consumer = Consumer(client_config(BROKERS, **{"group.id": group, "enable.auto.commit": False}))
     producer = Producer(client_config(BROKERS, **{"acks": "all", "enable.idempotence": True}))
-    normalizer = Recording(consumer, producer, raw_topic=topic)
+    normalizer = Recording(consumer, producer, raw_topic=topic, lane=TEST_LANE)
     deadline = time.monotonic() + 60
     normalizer.run(lambda: normalizer.records >= expected or time.monotonic() > deadline)
     consumer.close()
@@ -219,6 +225,8 @@ def stored(ch: ClickHouseHttp, table: str, ids: dict[str, str]) -> tuple[int, in
     """(rows, rows after FINAL) of this test's markets or tokens."""
     if table in ("pm.lifecycle", "pm.gaps"):
         where = f"market IN ('{ids['m1']}', '{ids['m2']}')"
+    elif table == "pm.coverage_1m":
+        where = f"lane = {TEST_LANE}"
     else:
         where = f"asset_id IN ('{ids['a1']}', '{ids['a2']}', '{ids['b1']}')"
     raw = int(ch.query(f"SELECT count() FROM {table} WHERE {where}"))  # noqa: S608 (test ids)
@@ -228,12 +236,12 @@ def stored(ch: ClickHouseHttp, table: str, ids: dict[str, str]) -> tuple[int, in
 
 def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
     ch = clickhouse()
-    assert apply_schema(ch) == 8
+    assert apply_schema(ch) == 16
     apply_schema(ch)  # idempotent
 
     tag = uuid.uuid4().hex[:8]
     ids = {k: f"{k}-{tag}" for k in ("m1", "m2", "a1", "a2", "b1")}
-    boundary = (int(time.time() * 1000) // QUARTER - 1) * QUARTER  # the quarter-hour before the last one
+    boundary = (int(time.time() * 1000) // HOUR - 1) * HOUR  # the hour before the last one
     t0 = boundary - MIN  # so the events cross it
     expected = write_raw(raw_topic, t0, ids)
 
@@ -244,6 +252,8 @@ def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
         published
     )
     assert len(published["pm.books_15m"]) == 3  # every token's book at the boundary
+    assert len(published["pm.liquidity_1h"]) == 3  # and its liquidity, as it's on the hour
+    assert len(published["pm.coverage_1m"]) == 3  # frames came in over three minutes
 
     load(ch)
     for table, rows in published.items():
@@ -267,10 +277,18 @@ def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
     ).strip()
     assert a1_book == "[(410000,7),(400000,100)]\t[(420000,80)]"  # the book at the boundary
 
+    a1_hour = ch.query(
+        "SELECT synced, mid, spread, bid_depth_5c, last_trade, last_trade_ts, trades, volume "  # noqa: S608
+        f"FROM pm.liquidity_1h FINAL WHERE asset_id = '{ids['a1']}' AND at = {boundary} FORMAT TSV"
+    ).split()
+    # Its one trade came after the hour, so the last price is the listing's
+    assert a1_hour == ["true", "415000", "10000", "107", "400000", "\\N", "0", "0"]
+
     # The store check's fingerprints agree with ClickHouse's own (MD5 on both sides).
     tokens = f"asset_id IN ('{ids['a1']}', '{ids['a2']}', '{ids['b1']}')"
     markets = f"market IN ('{ids['m1']}', '{ids['m2']}')"
     where = {table: markets if table in ("pm.lifecycle", "pm.gaps") else tokens for table in IDENTITY_SQL}
+    where["pm.coverage_1m"] = f"lane = {TEST_LANE}"
     result = compare(normalizer.expected.tables(), stored_fingerprints(ch, where))
     assert result["ok"], result
     lifecycle = ch.query(
@@ -286,6 +304,149 @@ def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
     )
 
     assert dead_lettered(raw_topic) == [b"{this frame is cut off"]
+
+
+def test_topics_are_created_and_changed_on_a_running_broker():
+    """A deploy that adds a derived topic, or changes how long they're kept, doesn't restart
+    the broker."""
+    from confluent_kafka.admin import ConfigResource, NewTopic, ResourceType
+
+    new, old = (f"test.derived.{uuid.uuid4().hex[:8]}" for _ in range(2))
+    client = admin()
+    day = NewTopic(old, num_partitions=4, replication_factor=1, config={"retention.ms": "86400000"})
+    client.create_topics([day])[old].result(timeout=30)
+    assert ensure_topics(BROKERS, [*TOPICS.values(), old, new]) == [new, old]
+    assert ensure_topics(BROKERS, [*TOPICS.values(), old, new]) == []
+    for topic in (new, old):
+        assert len(client.list_topics(timeout=30).topics[topic].partitions) == 4
+        resource = ConfigResource(ResourceType.TOPIC, topic)
+        config = client.describe_configs([resource])[resource].result(timeout=30)
+        assert config["retention.ms"].value == DERIVED_CONFIG["retention.ms"]
+        client.delete_topics([topic])[topic].result(timeout=30)
+
+
+def test_a_resolved_markets_books_from_before_its_end_are_kept_and_come_back_in_one_query():
+    """Everything the thin-books analysis needs, without the tables that expire: books_15m's
+    rows are deleted here before the query, as its TTL would in 14 days."""
+    ch = clickhouse()
+    apply_schema(ch)
+    tag = uuid.uuid4().hex[:8]
+    market, yes, no = f"m-{tag}", f"yes-{tag}", f"no-{tag}"
+    end = (int(time.time() * 1000) // HOUR - 2) * HOUR + 45 * MIN  # a market that ended at a quarter to
+    horizons = (24, 72, 144, 168)  # hours before the end
+    info = {"condition_id": market, "id": "1", "question": "Will X win?", "category": "epl"}
+    outcomes = [
+        derived.outcome(asset, i, name, info, 1) | {"end_ts": end}
+        for i, (asset, name) in enumerate(((yes, "Yes"), (no, "No")))
+    ]
+    books, liquidity = [], []
+    for at in (end - hours * HOUR for hours in horizons):
+        for asset, bid, ask, last in ((yes, "0.45", "0.49", 440_000), (no, "0.40", "0.60", 560_000)):
+            b = Book(asset)
+            b.load([{"price": bid, "size": "10"}], [{"price": ask, "size": "20"}])
+            b.epoch = "e"
+            books.append(derived.book_15m(market, b, at))
+            hour = at // HOUR * HOUR
+            traded = {"last_trade": last, "last_trade_ts": hour - 5 * MIN}
+            seen = {"synced": True, **traded, "trades": 3, "shares": 30.0, "usd": 13.2}
+            liquidity.append(derived.liquidity_1h(market, b, hour, **seen))
+    event = {"market": market, "winning_asset_id": no, "winning_outcome": "No"}
+    for table, rows in {
+        "pm.outcomes": outcomes,
+        "pm.books_15m": books,
+        "pm.liquidity_1h": liquidity,
+        "pm.lifecycle": [derived.lifecycle("market_resolved", event, end + HOUR)],
+    }.items():
+        ch.insert(table, [orjson.dumps(row) for row in rows])
+
+    def keep() -> int:
+        ch.query("SYSTEM REFRESH VIEW pm.keep_books_before_end")
+        ch.query("SYSTEM WAIT VIEW pm.keep_books_before_end")  # fails if the refresh failed
+        return int(ch.query(f"SELECT count() FROM pm.books_before_end WHERE market = '{market}'"))  # noqa: S608
+
+    assert keep() == 8  # two outcomes, four times
+    assert keep() == 8  # a book kept once isn't copied again
+    ch.query(f"DELETE FROM pm.books_15m WHERE market = '{market}'")  # noqa: S608 (a test id)
+    text = ch.query(
+        "SELECT outcome, hours_before, won, shown, mid, spread, bid_depth_5c, ask_depth_5c, last_trade, "  # noqa: S608
+        "dateDiff('minute', last_trade_time, book_time) AS trade_age, "
+        "dateDiff('minute', book_time, ends) AS age, dateDiff('minute', levels_time, ends) AS levels_age, "
+        f"bids FROM pm.resolved_markets WHERE market = '{market}' ORDER BY outcome, hours_before FORMAT TSV"
+    )
+    # Yes had a 4-cent spread, so its midpoint is shown; No's 20 cents show the last trade.
+    # The hourly row is from the hour before (the market ended at a quarter to), the levels
+    # from the exact quarter-hour.
+    seen = {
+        "No": "1\t560000\t500000\t200000\t0\t0\t560000\t5\t{hourly}\t{levels}\t[(400000,10)]",
+        "Yes": "0\t470000\t470000\t40000\t10\t20\t440000\t5\t{hourly}\t{levels}\t[(450000,10)]",
+    }
+    assert text.splitlines() == [
+        f"{name}\t{hours}\t" + row.format(hourly=hours * 60 + 45, levels=hours * 60)
+        for name, row in seen.items()
+        for hours in horizons
+    ]
+    plan = ch.query("EXPLAIN SELECT * FROM pm.resolved_markets")
+    assert not {"pm.tob", "pm.depth_1m", "pm.books_15m"} & set(re.findall(r"pm\.\w+", plan)), plan
+
+
+def test_a_days_completeness_is_counted_per_lane_and_matches_the_gaps_table():
+    """Yesterday with two lanes: lane 1 lost half an hour, and three of its connections closed."""
+    ch = clickhouse()
+    apply_schema(ch)
+    tag = uuid.uuid4().hex[:8]
+    day = 24 * HOUR
+    yesterday = (int(time.time() * 1000) // day - 1) * day
+    ch.query("DELETE FROM pm.coverage_1m WHERE lane != 1000")  # the other test's lane would count as one
+    coverage = [
+        derived.coverage_1m(lane, yesterday + minute * MIN, 100, 50, 50 if lane and minute < 141 else 0)
+        for lane in (0, 1)
+        for minute in range(1_440)
+        if not (lane == 1 and 600 <= minute < 630)
+    ]
+    gaps = [
+        derived.session_gap(f"l1c-{tag}-{n}", (yesterday + n * HOUR) * 1_000_000, end * 1_000_000, "1006")
+        for n, end in (
+            (1, yesterday + HOUR + 2_500),
+            (2, yesterday + 2 * HOUR + 4_000),
+            (23, yesterday + day),
+        )
+    ]
+    market_id = next(str(n) for n in range(100) if lanes.lane_of(str(n), 2) == 1)
+    info = {"condition_id": f"m-{tag}", "id": market_id, "question": "?", "category": "epl"}
+    trades = [
+        derived.trade(
+            {"market": f"m-{tag}", "asset_id": f"a-{tag}"}, 400_000, 5.0, yesterday + n, f"{tag}:{n}"
+        )
+        for n in range(7)
+    ]
+    for table, rows in {
+        "pm.coverage_1m": coverage,
+        "pm.gaps": gaps,
+        "pm.outcomes": [derived.outcome(f"a-{tag}", 0, "Yes", info, 1)],
+        "pm.trades": trades,
+    }.items():
+        ch.insert(table, [orjson.dumps(row) for row in rows])
+    ch.query("SYSTEM REFRESH VIEW pm.count_coverage")
+    ch.query("SYSTEM WAIT VIEW pm.count_coverage")
+
+    where = f"day = toDate(fromUnixTimestamp64Milli({yesterday}, 'UTC'))"
+    found = ch.query(
+        "SELECT lane, minutes_streaming, gaps, gap_seconds, round(unsynced_share, 4), trades_rows "  # noqa: S608
+        f"FROM pm.coverage_daily FINAL WHERE {where} ORDER BY lane FORMAT TSV"
+    ).splitlines()
+    assert found[0].split("\t")[:2] == ["0", "1440"]
+    # The gaps and the trades as their own tables have them, other tests' included
+    listed = ch.query(
+        "SELECT count(), sum(seconds) FROM pm.gaps FINAL WHERE conn LIKE 'l1c%' "  # noqa: S608
+        f"AND intDiv(from_ns, 1000000) BETWEEN {yesterday} AND {yesterday + day - 1} FORMAT TSV"
+    ).split()
+    traded = ch.query(
+        "SELECT count() FROM pm.trades WHERE asset_id IN "  # noqa: S608
+        "(SELECT asset_id FROM pm.outcomes FINAL WHERE CRC32(market_id) % 2 = 1) "
+        f"AND ts BETWEEN {yesterday} AND {yesterday + day - 1} FORMAT TSV"
+    ).strip()
+    assert int(listed[0]) >= 3 and int(traded) >= 7
+    assert found[1].split("\t") == ["1", "1410", *listed, "0.1", traded]
 
 
 def dead_lettered(raw_topic: str) -> list[bytes]:

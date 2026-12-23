@@ -93,7 +93,13 @@ def test_fetch_universe_follows_cursor_and_orders_by_volume():
     pages = {
         None: {
             "markets": [
-                {"id": 1, "volumeNum": 5_000, "clobTokenIds": '["a1", "a2"]', "slug": "m1"},
+                {
+                    "id": 1,
+                    "volumeNum": 5_000,
+                    "clobTokenIds": '["a1", "a2"]',
+                    "slug": "m1",
+                    "lastTradePrice": 0.47,
+                },
                 {"id": 2, "volumeNum": 9_000, "clobTokenIds": '["b1", "b2"]', "slug": "m2"},
                 {"id": 3, "volumeNum": 7_000, "clobTokenIds": None, "slug": "m3"},
             ],
@@ -111,6 +117,7 @@ def test_fetch_universe_follows_cursor_and_orders_by_volume():
     assert universe.tokens == ["b1", "b2", "d1", "a1", "a2"]
     assert list(universe.market_info) == ["2", "4", "1"]  # every market used, busiest first
     assert universe.market_info["4"]["tokens"] == ["d1"]
+    assert universe.last_price == {"1": 0.47, "2": None, "4": None}  # Gamma leaves it out if never traded
     assert universe.markets_listed == 4
     assert universe.markets_used == 3
     assert universe.markets_without_book == 1

@@ -156,9 +156,13 @@ jobs:
             || { jq . out/store.json; exit 1; }
           jq -c '{ok, raw_records_by_topic, tables: (.tables | map_values(.stored_rows))}' out/store.json
 
-      - name: The Markets dashboard through Grafana (every query must return rows)
+      - name: The dashboards through Grafana (every ClickHouse query must return rows)
         run: |
           set -a; source ./.env; set +a
+          for sql in "SYSTEM REFRESH VIEW pm.count_coverage" "SYSTEM WAIT VIEW pm.count_coverage" \
+            "SELECT * FROM pm.coverage_daily FINAL ORDER BY day, lane FORMAT JSONEachRow"; do
+            curl -fsS -u "$CLICKHOUSE_USER:$CLICKHOUSE_PASSWORD" --data-binary "$sql" "$CLICKHOUSE_URL/" | tee -a out/coverage.json
+          done
           docker compose --profile monitoring up -d --wait --wait-timeout 240 grafana
           uv run python -m pmrt.monitoring dashboards --require-rows --out out/dashboards.json
 

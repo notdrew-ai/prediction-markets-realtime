@@ -60,16 +60,21 @@ main() {
   esac
   docker compose "${profiles[@]}" up -d --build --wait --wait-timeout 900 --remove-orphans
 
-  # Prometheus and Alertmanager read their files when they start, and compose doesn't
-  # notice a change inside a mounted file: restart one whose files are newer than it is
-  local service since
-  for service in prometheus alertmanager; do
+  # These read their files when they start, and compose doesn't notice a change inside a
+  # mounted file: restart one whose files are newer than it is
+  local files service since
+  for files in docker/clickhouse docker/monitoring/prometheus docker/monitoring/alertmanager; do
+    service=${files##*/}
     since=$(docker inspect -f '{{.State.StartedAt}}' "$(docker compose "${profiles[@]}" ps -q "$service")")
-    if [[ -n $(find "docker/monitoring/$service" -type f -newermt "$since" -print -quit) ]]; then
+    if [[ -n $(find "$files" -type f -newermt "$since" -print -quit) ]]; then
       echo "Restarting $service: its settings changed"
       docker compose "${profiles[@]}" restart "$service"
     fi
   done
+
+  # Every deploy leaves the image it replaced, and build steps, on the disk
+  docker image prune -f >/dev/null
+  docker builder prune -f --filter until=72h >/dev/null
   docker compose "${profiles[@]}" ps --format 'table {{.Service}}\t{{.Status}}'
 }
 

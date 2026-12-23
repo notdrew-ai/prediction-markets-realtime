@@ -117,8 +117,11 @@ groups:
 
   - name: pmrt-normalizer
     rules:
-      - alert: NormalizerBehind
-        expr: pmrt:normalizer_behind:seconds > 120 and on () pmrt:capture_frames:rate1m > 0
+      - alert: NormalizerBehind # per lane; only while that lane's capture gets frames
+        expr: |
+          timestamp(pmrt_normalizer_newest_received_timestamp_seconds)
+            - pmrt_normalizer_newest_received_timestamp_seconds > 120
+            and on (lane) sum by (lane) (rate(pmrt_capture_frames_total[1m])) > 0
         for: 5m
         labels:
           severity: warning
@@ -126,7 +129,10 @@ groups:
           summary: "The normalizer is more than 2 minutes behind capture"
           runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#normalizerbehind
       - alert: NormalizerBehind
-        expr: pmrt:normalizer_behind:seconds > 900 and on () pmrt:capture_frames:rate1m > 0
+        expr: |
+          timestamp(pmrt_normalizer_newest_received_timestamp_seconds)
+            - pmrt_normalizer_newest_received_timestamp_seconds > 900
+            and on (lane) sum by (lane) (rate(pmrt_capture_frames_total[1m])) > 0
         for: 5m
         labels:
           severity: critical
@@ -266,6 +272,19 @@ groups:
         annotations:
           summary: "The host's disk is more than 85% full"
           runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#diskspace
+      # The views ClickHouse refreshes every hour: the books analysis needs, copied before they
+      # expire (pm.keep_books_before_end), and the daily completeness (pm.count_coverage). The
+      # books stay in books_15m for 14 days, so there's time to fix it.
+      - alert: HourlyViewsFailing
+        expr: |
+          increase(ClickHouseProfileEvents_RefreshableViewRefreshFailed[3h]) > 0
+            or increase(ClickHouseProfileEvents_RefreshableViewRefreshSuccess[3h]) < 1
+        for: 3h
+        labels:
+          severity: warning
+        annotations:
+          summary: "ClickHouse's hourly views have been failing for hours"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#hourlyviewsfailing
       - alert: RedpandaDiskSpace
         expr: redpanda_storage_disk_free_space_alert > 0
         for: 1m

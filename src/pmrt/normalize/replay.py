@@ -21,7 +21,8 @@ from pmrt.kafka import client_config
 from pmrt.normalize.processor import Processor
 
 
-def feed(processor: Processor, msg: Any) -> None:
+def feed(processor: Processor, msg: Any) -> int:
+    """Process one message; returns when capture received it (nanoseconds, 0 if unknown)."""
     session = seq = kind = b""
     received = 0
     for key, value in msg.headers() or ():
@@ -38,8 +39,9 @@ def feed(processor: Processor, msg: Any) -> None:
         kind.decode() if kind else "",
         msg.value() or b"",
         received,
-        f"{session.decode()}:{seq.decode()}" if session and seq else None,
+        (session, seq) if session and seq else None,
     )
+    return received
 
 
 def single_partition(consumer: Any, topic: str) -> int:

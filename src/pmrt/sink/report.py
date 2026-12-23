@@ -37,14 +37,24 @@ from pmrt.sink.clickhouse import DLQ_TOPIC, TABLE_FOR_TOPIC, ClickHouseHttp
 
 DAY_S = 86_400
 WARM_UP_MS = 120_000  # left out of latency: the snapshot burst while every connection opens
-# How each table grows: per second of events, per minute, or per quarter-hour boundary.
-TIME_COLUMN = {"pm.trades": "ts", "pm.tob": "ts", "pm.depth_1m": "minute", "pm.books_15m": "at"}
+# How each table grows: per second of events, or per minute, quarter-hour or hour.
+TIME_COLUMN = {
+    "pm.trades": "ts",
+    "pm.tob": "ts",
+    "pm.depth_1m": "minute",
+    "pm.books_15m": "at",
+    "pm.liquidity_1h": "at",
+    "pm.coverage_1m": "minute",
+}
+TIMES_A_DAY = {"pm.depth_1m": 1_440, "pm.books_15m": 96, "pm.liquidity_1h": 24, "pm.coverage_1m": 1_440}
 # What makes a row the same row: the sorting key, which is also what the id is made of.
 IDENTITY = {
     "pm.trades": "id",
     "pm.tob": "(asset_id, ts, epoch, seq)",
     "pm.depth_1m": "(asset_id, minute)",
     "pm.books_15m": "(asset_id, at)",
+    "pm.liquidity_1h": "(asset_id, at)",
+    "pm.coverage_1m": "(lane, minute)",
     "pm.gaps": "id",
     "pm.lifecycle": "id",
     "pm.outcomes": "asset_id",
@@ -161,10 +171,8 @@ def per_day(table: str, stats: dict[str, Any], span_s: float) -> dict[str, Any] 
     if not storage or not storage.get("rows") or span_s <= 0 or table in NOT_PER_DAY:
         return None
     bytes_per_row = storage["bytes_on_disk"] / storage["rows"]
-    if table == "pm.depth_1m":
-        rows_per_day = stats["distinct_rows"] / max(stats.get("distinct_times", 1), 1) * 1_440
-    elif table == "pm.books_15m":
-        rows_per_day = stats["distinct_rows"] / max(stats.get("distinct_times", 1), 1) * 96
+    if table in TIMES_A_DAY:
+        rows_per_day = stats["distinct_rows"] / max(stats.get("distinct_times", 1), 1) * TIMES_A_DAY[table]
     else:
         rows_per_day = stats["distinct_rows"] / span_s * DAY_S
     return {

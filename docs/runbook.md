@@ -100,8 +100,9 @@ aren't being subscribed. Usually Polymarket's Gamma API is failing.
 
 ## NormalizerBehind
 
-The newest record the normalizer has processed was received by capture more than 2 minutes
-ago (warning) or 15 minutes ago (critical), while capture is streaming.
+The newest record a lane's normalizer has processed was received by capture more than 2
+minutes ago (warning) or 15 minutes ago (critical), while that lane's capture is streaming
+(the `lane` label says which).
 
 - CPU: each lane's normalizer is one process on one core; `pmrt:process_cpu:cores` near
   1.0 for a lane means it's at its limit (the feed peaks near 18k records a second; on two
@@ -187,7 +188,7 @@ Nothing was stored for 10 minutes while the normalizer publishes.
 ## SinkBehind
 
 The sink has more than 2 million derived rows still to store (about 6 minutes at the
-measured rate). Derived topics are kept 24 hours.
+measured rate). Derived topics are kept 12 hours.
 
 - ClickHouse slow (inserts, merges, memory)? The sink's insert time in Grafana.
 
@@ -200,11 +201,31 @@ or disk.
 - `SELECT table, partition, count() FROM system.parts WHERE active GROUP BY table, partition ORDER BY 3 DESC LIMIT 5`.
 - Bigger sink batches, or less load on the host, let merges catch up.
 
+## HourlyViewsFailing
+
+ClickHouse refreshes two views of its own every hour, and one of them, or both, has been
+failing for more than three:
+
+- `pm.keep_books_before_end` copies each market's book from 7, 6 and 3 days and 24 hours before
+  its scheduled end into `pm.books_before_end`. Nothing is lost yet: the books stay in
+  `pm.books_15m` for 14 days, and the next run copies all it missed.
+- `pm.count_coverage` counts how complete today and yesterday are, into `pm.coverage_daily`. A
+  day that wasn't counted by the end of the next one stays missing there.
+
+To see which, and why:
+
+- `SELECT view, status, exception, last_success_time, next_refresh_time FROM
+  system.view_refreshes`.
+- Run it now: `SYSTEM REFRESH VIEW pm.count_coverage`, then `SYSTEM WAIT VIEW
+  pm.count_coverage`, which reports the error if it fails.
+
 ## DiskSpace
 
 The host's disk is more than 70% full (warning) or 85% (critical), or Redpanda reports
-its disk low. Retention is set to fit 200 GB: ClickHouse TTLs (top of book 21 days, depth
-60, 15-minute books 14), the raw topic 6 hours or 40 GiB, derived topics 24 hours.
+its disk low. Retention is set to fit 200 GB (ADR 0020): ClickHouse TTLs (top of book 21
+days, depth 30, 15-minute books 14), the raw topic 6 hours or 40 GiB, derived topics 12
+hours. The tables kept for good (hourly liquidity, trades, books before markets end) grow
+slowly.
 
 - `docker system df`, `du -sh /var/lib/docker/volumes/*`.
 - Shorten a TTL (`ALTER TABLE ... MODIFY TTL`) or the raw topic's retention.

@@ -75,5 +75,6 @@ def keep(universe: measure.Universe, lanes: int, lane: int) -> measure.Universe:
         market_slug={m: s for m, s in universe.market_slug.items() if m in markets},
         token_volume={t: v for t, v in universe.token_volume.items() if t in kept},
         market_info={m: i for m, i in universe.market_info.items() if m in markets},
+        last_price={m: p for m, p in universe.last_price.items() if m in markets},
         markets_used=len(markets),
     )

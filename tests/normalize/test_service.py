@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
-import orjson
+import re
+from pathlib import Path
 
+import orjson
+import pytest
+
+from pmrt import kafka
 from pmrt.capture.frames import DATA
+from pmrt.normalize import derived
 from pmrt.normalize.service import Normalizer
 
 from .test_books import change
@@ -119,7 +125,8 @@ def test_rows_go_to_their_topics_keyed_by_market_and_commits_follow_delivery():
     )
     topics = {row["topic"] for row in producer.delivered}
     assert {"pm.tob.v1", "pm.trades.v1", "pm.depth_1m.v1"} <= topics
-    assert all(row["key"] == b"m" for row in producer.delivered)
+    assert {row["key"] for row in producer.delivered if row["topic"] != "pm.coverage_1m.v1"} == {b"m"}
+    assert {row["key"] for row in producer.delivered if row["topic"] == "pm.coverage_1m.v1"} == {b"0"}  # lane
     assert consumer.subscribed == ["pm.raw.v1"]
     assert consumer.commits and all(queued == 0 for queued in consumer.commits)  # delivered first
     assert normalizer.records == 3 and normalizer.published == len(producer.delivered)
@@ -147,6 +154,39 @@ def test_a_full_producer_queue_is_drained_then_the_row_is_sent_once():
     trades = [row for row in producer.delivered if row["topic"] == "pm.trades.v1"]
     assert len(trades) == 1 and producer.polls >= 1
     assert normalizer.published == len(producer.delivered)
+
+
+class RefusingProducer(FakeProducer):
+    """A broker without one of the topics: its rows fail, and leave the queue like the rest."""
+
+    def poll(self, timeout: float = 0) -> int:
+        for row in self.queue:
+            row["on_delivery"]("UNKNOWN_TOPIC_OR_PART" if row["topic"] == "pm.tob.v1" else None, None)
+        return super().poll(timeout)
+
+
+def test_offsets_behind_a_row_the_broker_refused_are_never_committed():
+    producer = RefusingProducer()
+    consumer = FakeConsumer(
+        [
+            Raw("c0", snap("a", 1 * S), 1 * S, 0),
+            Raw("c0", message(2 * S, change("a", 11, "BUY", "0.41", "7", "0.41", "0.42")), 2 * S, 1),
+        ],
+        producer,
+    )
+    normalizer = Normalizer(consumer, producer, commit_every_s=0)
+    with pytest.raises(RuntimeError, match="1 derived rows not delivered; not committing: UNKNOWN_TOPIC"):
+        normalizer.run(lambda: not consumer.records)
+    assert not consumer.commits
+
+
+def test_the_broker_makes_every_derived_topic_on_a_fresh_host():
+    """The services create the ones that are missing (pmrt.kafka), with the same settings."""
+    script = (Path(__file__).resolve().parents[2] / "docker/redpanda/start.sh").read_text()
+    [made] = re.findall(r"^for topic in (pm\.trades\.v1.*?); do$", script, re.M | re.S)
+    assert set(made.replace("\\", " ").split()) == set(derived.TOPICS.values())
+    assert f"-p {kafka.DERIVED_PARTITIONS} -r 1" in script
+    assert f"DERIVED_RETENTION_MS:-{kafka.DERIVED_CONFIG['retention.ms']}" in script
 
 
 def test_identical_trades_in_separate_records_are_two_trades_and_replay_the_same():

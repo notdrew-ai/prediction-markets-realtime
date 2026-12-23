@@ -1,0 +1,41 @@
+{
+  "what": "Which of the feed's and the listing's 'last trade' prices can be stored per outcome token, and in whose terms they are (what one outcome costs, the other doesn't: 40 cents for Yes is 60 for No)",
+  "a_trades_own_price": {
+    "source": "the host's ClickHouse, 9 minutes of trades up to about 2026-12-22 23:32 UTC, each next to its token's best bid and ask just before it",
+    "trades": 5705,
+    "within_a_cent_of_its_own_tokens_bid_and_ask_only": 5330,
+    "within_a_cent_of_the_other_tokens_only": 6,
+    "of_both": 167,
+    "of_neither": 202
+  },
+  "a_snapshots_last_trade_price": {
+    "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51194185596",
+    "markets": 1010,
+    "same_number_for_both_outcomes": 934,
+    "both_empty": 76,
+    "different_numbers": 0
+  },
+  "a_snapshots_last_trade_price_after_a_trade": {
+    "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51198761772",
+    "markets_traded_while_watched": 78,
+    "the_trades_price": 40,
+    "one_dollar_minus_it": 37,
+    "something_else": 1
+  },
+  "the_listings_lastTradePrice": {
+    "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51198761772",
+    "markets_traded_while_watched": 78,
+    "that_trade_in_the_first_outcomes_terms": 47,
+    "that_trade_in_the_second_outcomes_terms": 0,
+    "another_price": 31,
+    "markets_where_it_equals_the_snapshots_number_or_a_dollar_minus_it": 620,
+    "of_those_nearer_the_first_outcomes_midpoint_than_its_mirror": 620
+  },
+  "the_listings_lastTradePrice_in_soccer_match_winners": {
+    "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51202689483",
+    "never_traded": 444,
+    "of_those_without_one": 444,
+    "traded": 248,
+    "of_those_with_one": 205
+  }
+}

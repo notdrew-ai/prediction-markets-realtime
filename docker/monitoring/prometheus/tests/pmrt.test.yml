@@ -161,9 +161,9 @@ tests:
   - name: a stuck normalizer is behind (warning, then critical) while capture streams
     interval: 15s
     input_series:
-      - series: 'pmrt_capture_frames_total{job="capture", instance="capture:9108", conn="c000"}'
+      - series: 'pmrt_capture_frames_total{job="capture", instance="capture:9108", lane="0", conn="c000"}'
         values: "0+100x100"
-      - series: 'pmrt_normalizer_newest_received_timestamp_seconds{job="normalizer", instance="normalizer:9109"}'
+      - series: 'pmrt_normalizer_newest_received_timestamp_seconds{job="normalizer", instance="normalizer:9109", lane="0"}'
         values: "0x100" # time() grows, the newest record processed doesn't
     alert_rule_test:
       - eval_time: 6m
@@ -174,6 +174,9 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              job: normalizer
+              instance: normalizer:9109
+              lane: "0"
             exp_annotations:
               summary: The normalizer is more than 2 minutes behind capture
               runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#normalizerbehind
@@ -182,11 +185,17 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              job: normalizer
+              instance: normalizer:9109
+              lane: "0"
             exp_annotations:
               summary: The normalizer is more than 2 minutes behind capture
               runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#normalizerbehind
           - exp_labels:
               severity: critical
+              job: normalizer
+              instance: normalizer:9109
+              lane: "0"
             exp_annotations:
               summary: The normalizer is more than 15 minutes behind capture
               runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#normalizerbehind
@@ -194,9 +203,9 @@ tests:
   - name: a normalizer keeping up, or idle because capture is, doesn't fire
     interval: 15s
     input_series:
-      - series: 'pmrt_capture_frames_total{job="capture", instance="capture:9108", conn="c000"}'
+      - series: 'pmrt_capture_frames_total{job="capture", instance="capture:9108", lane="0", conn="c000"}'
         values: "0+100x20 2000x80" # capture stops after 5 minutes
-      - series: 'pmrt_normalizer_newest_received_timestamp_seconds{job="normalizer", instance="normalizer:9109"}'
+      - series: 'pmrt_normalizer_newest_received_timestamp_seconds{job="normalizer", instance="normalizer:9109", lane="0"}'
         values: "0+15x20 300x80" # keeps up, then has nothing new to process
     alert_rule_test:
       - eval_time: 4m
@@ -205,6 +214,30 @@ tests:
       - eval_time: 20m
         alertname: NormalizerBehind
         exp_alerts: []
+
+  - name: a lane that's behind fires for itself; one whose capture is down doesn't
+    interval: 15s
+    input_series:
+      - series: 'pmrt_capture_frames_total{job="capture", instance="capture:9108", lane="0", conn="l0c000"}'
+        values: "0x100" # nothing arrives, so its normalizer has nothing to process
+      - series: 'pmrt_normalizer_newest_received_timestamp_seconds{job="normalizer", instance="normalizer:9109", lane="0"}'
+        values: "0x100"
+      - series: 'pmrt_capture_frames_total{job="capture", instance="capture-lane1:9108", lane="1", conn="l1c000"}'
+        values: "0+100x100"
+      - series: 'pmrt_normalizer_newest_received_timestamp_seconds{job="normalizer", instance="normalizer-lane1:9109", lane="1"}'
+        values: "0x100"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: NormalizerBehind
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: normalizer
+              instance: normalizer-lane1:9109
+              lane: "1"
+            exp_annotations:
+              summary: The normalizer is more than 2 minutes behind capture
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#normalizerbehind
 
   - name: many gaps at once fire; a few don't
     interval: 15s
@@ -349,6 +382,50 @@ tests:
             exp_annotations:
               summary: The host's disk is more than 85% full
               runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#diskspace
+
+  - name: no hourly view refreshed for 6 hours warns; two an hour doesn't
+    interval: 5m
+    input_series:
+      - series: 'ClickHouseProfileEvents_RefreshableViewRefreshSuccess{job="clickhouse", instance="clickhouse:9363"}'
+        values: "0x11 2x11 4x11 6x90" # two an hour, then none
+      - series: 'ClickHouseProfileEvents_RefreshableViewRefreshFailed{job="clickhouse", instance="clickhouse:9363"}'
+        values: "0x130"
+    alert_rule_test:
+      - eval_time: 5h
+        alertname: HourlyViewsFailing
+        exp_alerts: []
+      - eval_time: 9h30m
+        alertname: HourlyViewsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: clickhouse
+              instance: clickhouse:9363
+            exp_annotations:
+              summary: "ClickHouse's hourly views have been failing for hours"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#hourlyviewsfailing
+
+  - name: one view failing every hour warns, though the other one works
+    interval: 5m
+    input_series:
+      - series: 'ClickHouseProfileEvents_RefreshableViewRefreshSuccess{job="clickhouse", instance="clickhouse:9363"}'
+        values: "0+1x130"
+      - series: 'ClickHouseProfileEvents_RefreshableViewRefreshFailed{job="clickhouse", instance="clickhouse:9363"}'
+        values: "0x11 1x11 2x11 3x11 4x11 5x11 6x60"
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: HourlyViewsFailing
+        exp_alerts: []
+      - eval_time: 5h
+        alertname: HourlyViewsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: clickhouse
+              instance: clickhouse:9363
+            exp_annotations:
+              summary: "ClickHouse's hourly views have been failing for hours"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#hourlyviewsfailing
 
   - name: the watchdog always fires
     interval: 15s

@@ -249,6 +249,7 @@ class Universe:
     market_slug: dict[str, str]
     token_volume: dict[str, float] = field(default_factory=dict)
     market_info: dict[str, dict[str, Any]] = field(default_factory=dict)  # market id -> market_info()
+    last_price: dict[str, Any] = field(default_factory=dict)  # market id -> Gamma's lastTradePrice
     markets_listed: int = 0
     markets_used: int = 0
     markets_without_book: int = 0
@@ -272,7 +273,7 @@ def fetch_universe(
     volume. A capped listing (``max_markets``, for tests) leaves them out."""
     getter: JsonGetter = get_json or (lambda url, params: http_get_json(url, params))
     started = time.monotonic()
-    rows: list[tuple[float, str, list[str], str, str, dict[str, Any]]] = []
+    rows: list[tuple[float, str, list[str], str, str, dict[str, Any], Any]] = []
     universe = Universe(tokens=[], token_category={}, token_market={}, market_slug={})
     listed: set[str] = set()  # a market can be in more than one listing
     for filters in ({"volume_num_min": volume_min}, *(also if max_markets is None else ())):
@@ -305,6 +306,7 @@ def fetch_universe(
                         market_category(market),
                         market.get("slug") or "",
                         market_info(market, tokens),
+                        market.get("lastTradePrice"),
                     )
                 )
             if max_markets is not None and len(rows) >= max_markets:
@@ -321,10 +323,11 @@ def fetch_universe(
     if max_markets is not None:
         rows = rows[:max_markets]
     seen_tokens: set[str] = set()
-    for volume, market_id, tokens, category, slug, info in rows:
+    for volume, market_id, tokens, category, slug, info, last_price in rows:
         universe.markets_used += 1
         universe.market_slug[market_id] = slug
         universe.market_info[market_id] = info
+        universe.last_price[market_id] = last_price
         for token in tokens:
             if token in seen_tokens:
                 continue
