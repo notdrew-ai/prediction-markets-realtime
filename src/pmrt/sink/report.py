@@ -168,6 +168,8 @@ def per_day(table: str, stats: dict[str, Any], span_s: float) -> dict[str, Any] 
     storage = stats.get("storage")
     if not storage or not storage.get("rows") or span_s <= 0 or table in NOT_PER_DAY:
         return None
+    if "distinct_rows" not in stats:
+        return None  # one ClickHouse fills itself, from a topic's table: sized, not counted
     bytes_per_row = storage["bytes_on_disk"] / storage["rows"]
     if table in TIMES_A_DAY:
         rows_per_day = stats["distinct_rows"] / max(stats.get("distinct_times", 1), 1) * TIMES_A_DAY[table]
