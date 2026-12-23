@@ -1,0 +1,12 @@
+{
+  "what": "The server's first backup, from its own log (pmrt.backup), before a backup was one file",
+  "started": "2026-12-23T14:48:14Z",
+  "rows": 1431477,
+  "megabytes": 93.1,
+  "seconds": {
+    "freeze, count, BACKUP, RESTORE into a scratch database, compare": 25,
+    "upload to Backblaze B2, one small file after the other": 462,
+    "all of it": 489
+  },
+  "code": "c82fb18"
+}

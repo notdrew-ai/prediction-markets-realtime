@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import io
 import re
 from pathlib import Path
 
@@ -21,12 +24,12 @@ AT = MONDAY + b.DAILY_AT
 
 def full(day: float, **more) -> b.Backup:
     taken = AT + day * DAY
-    return b.Backup(b.utc(taken, "%Y-%m-%dT%H%M%SZ-full"), None, taken, **more)
+    return b.Backup(b.utc(taken, "%Y-%m-%dT%H%M%SZ-full"), None, taken, **{"pieces": 1, **more})
 
 
 def daily(day: float, base: b.Backup, **more) -> b.Backup:
     taken = AT + day * DAY
-    return b.Backup(b.utc(taken, "%Y-%m-%dT%H%M%SZ"), base.name, taken, **more)
+    return b.Backup(b.utc(taken, "%Y-%m-%dT%H%M%SZ"), base.name, taken, **{"pieces": 1, **more})
 
 
 def test_every_table_without_a_ttl_is_backed_up():
@@ -81,7 +84,7 @@ class FakeStore:
         self.complete = {x.name: x for x in backups}
         self.stray = set(stray)
         self.removed: list[str] = []
-        self.files: dict[str, list[str]] = {}
+        self.files: dict[str, str] = {}
         self.downloaded: list[str] = []
 
     def backups(self) -> list[b.Backup]:
@@ -93,13 +96,14 @@ class FakeStore:
     def size(self) -> int:
         return 7
 
-    def upload(self, name: str, folder: Path) -> int:
-        self.files[name] = sorted(p.name for p in folder.iterdir())
-        return 5
+    def upload(self, name: str, file: Path) -> int:
+        self.files[name] = file.read_text()
+        return 1
 
-    def download(self, name: str, folder: Path) -> None:
-        self.downloaded.append(name)
-        folder.mkdir(parents=True)
+    def download(self, backup: b.Backup, file: Path) -> None:
+        self.downloaded.append(backup.name)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.touch()
 
     def add(self, backup: b.Backup) -> None:
         self.complete[backup.name] = backup
@@ -125,8 +129,8 @@ class FakeClickHouse:
         if sql.startswith(("BACKUP", "RESTORE")):
             self.polls, self.done = 0, "RESTORED" if sql.startswith("RESTORE") else "BACKUP_CREATED"
             if match := re.search(r" TO File\('([^']+)'\)", sql):
-                (self.local / match.group(1)).mkdir(parents=True)
-                (self.local / match.group(1) / ".backup").write_text("the parts")
+                self.local.mkdir(parents=True, exist_ok=True)
+                (self.local / match.group(1)).write_text("the zip")
             return "the-id\tCREATING_BACKUP\n"
         if "system.backups" in sql:
             self.polls += 1  # the first look finds it running
@@ -151,7 +155,8 @@ def backups(tmp_path):
     def make(clickhouse: FakeClickHouse, store: FakeStore, on_disk: bool = True, **options) -> b.Backups:
         clickhouse.local = tmp_path / "backups"
         for name in store.complete if on_disk else ():
-            (clickhouse.local / name).mkdir(parents=True)
+            clickhouse.local.mkdir(parents=True, exist_ok=True)
+            (clickhouse.local / f"{name}.zip").touch()
         return b.Backups(clickhouse, store, clickhouse.local, poll_s=0, **options)
 
     return make
@@ -172,12 +177,12 @@ def test_a_backup_counts_only_once_it_was_restored_and_uploaded(backups):
     keep = store.add
     store.add = lambda backup: (added.append((dict(store.files), list(store.removed))), keep(backup))
     backup = backups(clickhouse, store).take(full=True, now=AT + 7 * DAY)
-    assert (backup.name, backup.base, backup.bytes) == ("2026-12-28T094500Z-full", None, 5)
+    assert (backup.name, backup.base, backup.bytes) == ("2026-12-28T094500Z-full", None, 7)
     assert backup.tables == same(12) and clickhouse.index("BACKUP") < clickhouse.index("RESTORE")
-    # When its description was written, its files were there and nothing had been deleted
-    assert added == [({backup.name: [".backup"]}, [])]
+    # When its description was written, its file was there and nothing had been deleted
+    assert added == [({backup.name: "the zip"}, [])]
     # Then the older ones went, from the bucket and from the disk
-    assert store.backups() == [backup] and on_disk(clickhouse) == {backup.name}
+    assert store.backups() == [backup] and on_disk(clickhouse) == {f"{backup.name}.zip"}
     # What's backed up is hard links to every table, under the tables' own names
     assert sum(sql.startswith(f"CREATE TABLE {b.FROZEN}.") for sql in clickhouse.said) == len(b.KEPT)
     assert f"TABLE {b.FROZEN}.trades AS pm.trades" in clickhouse.said[clickhouse.index("BACKUP")]
@@ -191,7 +196,7 @@ def test_a_daily_one_adds_to_the_weeks_full_one(backups):
     store, clickhouse = FakeStore(base), FakeClickHouse(live=10)
     backup = backups(clickhouse, store).take(full=False, now=AT + DAY)
     assert backup.base == base.name and store.backups() == [base, backup] and store.removed == []
-    assert f"base_backup = File('{base.name}')" in clickhouse.said[clickhouse.index("BACKUP")]
+    assert f"base_backup = File('{base.name}.zip')" in clickhouse.said[clickhouse.index("BACKUP")]
 
 
 def test_without_the_full_one_on_its_disk_it_takes_a_new_full_one(backups):
@@ -205,7 +210,7 @@ def test_one_that_restores_to_something_else_is_thrown_away_and_the_old_ones_sta
     store, clickhouse = FakeStore(old), FakeClickHouse(live=12, restored=11)
     with pytest.raises(b.BackupError, match=r"doesn't restore to what was backed up.*11 rows instead of 12"):
         backups(clickhouse, store).take(full=True, now=AT + 7 * DAY)
-    assert store.backups() == [old] and store.files == {} and on_disk(clickhouse) == {old.name}
+    assert store.backups() == [old] and store.files == {} and on_disk(clickhouse) == {f"{old.name}.zip"}
 
 
 def test_a_server_with_fewer_rows_than_the_backup_never_replaces_it(backups):
@@ -219,26 +224,66 @@ def test_a_server_with_fewer_rows_than_the_backup_never_replaces_it(backups):
 
 def test_what_a_crash_left_is_deleted_before_the_next_one(backups):
     in_the_bucket, on_the_disk = "2026-12-19T094500Z-full", "2026-12-20T094500Z"
-    store, clickhouse = FakeStore(stray=(in_the_bucket,)), FakeClickHouse(live=1)
+    arriving = "2026-12-21T094500Z"  # a restore's download
+    old_kind = "2026-12-18T094500Z-full"  # a folder of files, before a backup was one file
+    store, clickhouse = FakeStore(stray=(in_the_bucket, old_kind)), FakeClickHouse(live=1)
     service = backups(clickhouse, store)
-    for name in (on_the_disk, "somebody-elses"):
-        (clickhouse.local / name).mkdir(parents=True)
+    (clickhouse.local / old_kind / "data").mkdir(parents=True)
+    for name in (f"{on_the_disk}.zip", f"{arriving}.part", "somebody-elses.zip"):
+        (clickhouse.local / name).touch()
     backup = service.take(full=True, now=AT)
-    assert set(store.removed) == {in_the_bucket, on_the_disk}
-    assert on_disk(clickhouse) == {backup.name, "somebody-elses"}
+    assert set(store.removed) == {in_the_bucket, on_the_disk, arriving, old_kind}
+    assert on_disk(clickhouse) == {f"{backup.name}.zip", "somebody-elses.zip"}
 
 
 def test_nothing_else_in_the_bucket_is_read_or_deleted(monkeypatch):
     store = b.Store("https://s3.example.com/the-bucket/pmrt", "us-test-005", "key", "secret")
     assert (store.bucket, store.folder) == ("the-bucket", "pmrt/")
     done, cut_off = full(0, tables=same(1)), "2026-12-20T094500Z"
-    keys = [f"{done.name}.json", f"{done.name}/.backup", f"{cut_off}/.backup", "photos/cat.jpg", "notes.json"]
+    keys = [f"{done.name}.json", f"{done.name}/00001", f"{cut_off}/00001", "photos/cat.jpg", "notes.json"]
     monkeypatch.setattr(store, "_keys", lambda start="": iter([(key, 1) for key in keys]))
     body = type("Body", (), {"read": lambda self: done.to_json()})()
     asked = []
     monkeypatch.setattr(store.s3, "get_object", lambda **what: asked.append(what["Key"]) or {"Body": body})
     assert store.backups() == [done] and asked == [f"pmrt/{done.name}.json"]
     assert store.unfinished([done]) == {cut_off}
+
+
+def test_a_file_travels_in_pieces_and_counts_only_when_all_of_it_arrived(monkeypatch, tmp_path):
+    store = b.Store("https://s3.example.com/the-bucket", "us-test-005", "key", "secret")
+    bucket = {}
+
+    def put(Bucket, Key, Body, ContentMD5):  # noqa: N803 (S3's names)
+        assert base64.b64decode(ContentMD5) == hashlib.md5(Body, usedforsecurity=False).digest()
+        bucket[Key] = Body
+
+    monkeypatch.setattr(store.s3, "put_object", put)
+    monkeypatch.setattr(store.s3, "get_object", lambda Bucket, Key: {"Body": io.BytesIO(bucket[Key])})  # noqa: N803
+    monkeypatch.setattr(b, "PIECE", 4)
+    (tmp_path / "it.zip").write_bytes(b"0123456789")
+    backup = full(0)
+    backup.pieces = store.upload(backup.name, tmp_path / "it.zip")
+    pieces = {"00001": b"0123", "00002": b"4567", "00003": b"89"}
+    assert bucket == {f"{backup.name}/{n}": piece for n, piece in pieces.items()}
+    copy = tmp_path / "elsewhere" / f"{backup.name}.zip"
+    store.download(backup, copy)
+    assert copy.read_bytes() == b"0123456789" and [p.name for p in copy.parent.iterdir()] == [copy.name]
+    # One is missing: what did arrive isn't taken for the backup
+    copy.unlink()
+    del bucket[f"{backup.name}/00003"]
+    with pytest.raises(KeyError):
+        store.download(backup, copy)
+    assert not copy.exists()
+
+
+def test_a_backup_from_before_they_were_one_file_doesnt_count(monkeypatch):
+    store = b.Store("https://s3.example.com/the-bucket", "us-test-005", "key", "secret")
+    old = orjson.loads(full(0, tables=same(1)).to_json())
+    del old["pieces"]  # its description didn't say
+    keys = [(f"{old['name']}.json", 1), (f"{old['name']}/data/a.bin", 1)]
+    monkeypatch.setattr(store, "_keys", lambda start="": iter(keys))
+    monkeypatch.setattr(store.s3, "get_object", lambda **_: {"Body": io.BytesIO(orjson.dumps(old))})
+    assert store.backups() == [] and store.unfinished([]) == {old["name"]}  # so the next one deletes it
 
 
 def test_a_stop_cancels_the_backup_in_clickhouse(backups):
@@ -261,6 +306,8 @@ def test_a_restore_compares_first_then_adds_to_whats_there(backups):
     assert len(store.downloaded) == 2
     with pytest.raises(b.BackupError, match="no complete backup"):
         backups(clickhouse, FakeStore()).restore()
+    with pytest.raises(b.BackupError, match=f"adds to {base.name}, which isn't in the bucket"):
+        backups(clickhouse, FakeStore(newest)).restore()
 
 
 def test_the_restores_report_says_what_is_the_same(capsys):

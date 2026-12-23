@@ -20,16 +20,16 @@ and it's another company than the server's.
 
 **How:** ClickHouse's own `BACKUP`, every day at 09:45 UTC, when the feed is quietest: in full once
 a week, and on the days between, what changed since that full one. ClickHouse compares files by
-their content, so a day adds megabytes. It writes to its own disk, and a small service
-(`pmrt.backup`) uploads that. So a new backup is tried before anything leaves the server, without
-paying for a download, and ClickHouse never sees the bucket's key.
+their content, so a day adds megabytes. It writes one zip file to its own disk, and a small service
+(`pmrt.backup`) uploads that, in pieces of 64 MB. So a new backup is tried before anything leaves the
+server, without paying for a download, and ClickHouse never sees the bucket's key.
 
 **A backup counts only once it's proven:**
 - **What's counted is what's backed up.** Each table is frozen first: a copy made of hard links, in
   an instant and without using disk. The sink goes on writing while the frozen copy is counted,
   fingerprinted (a hash over every row's values) and backed up.
 - **Every backup is restored into a scratch database and compared,** table by table, before it's
-  uploaded. The bucket checks each file against its MD5 as it arrives.
+  uploaded. The bucket checks each piece against its MD5 as it arrives.
 - **Older backups are deleted only after that.** There's always one that's known to restore.
 - **A server can't push out a backup that has more than it does.** These tables only grow, so if
   one has fewer rows than in the newest backup, the service stops and says so. Otherwise a new,
@@ -44,6 +44,10 @@ the bucket's copy works is a run anyone can open.
 ## Alternatives
 - **`BACKUP` straight to S3:** ClickHouse can, but trying each backup would mean downloading it
   again, and the key would have to be in ClickHouse's configuration or its queries.
+- **A folder of files, which is what `BACKUP` writes by default.** It began that way. The server's
+  first backup was 93 MB in so many small files that uploading them took 462 of its 489 seconds
+  ([measured](../../measurements/2026-12-23-first-backup.json)). Every file is also a download when
+  it's restored, and a free account gets 2,500 of those a day.
 - **The provider's Auto Backup:** a daily image of the whole server, for a fee every month, at the
   same company, and it can't be tried without overwriting the server.
 - **Parquet files, one per table and day:** any tool can read them. But it would be our own format for
@@ -62,5 +66,8 @@ the bucket's copy works is a run anyone can open.
 - With a full copy, two days of changes, and for some minutes each week a second full copy, 10 GB
   last until about seven weeks of data. After that it's about 0.7 cents per GB a month, and needs a
   card. Until there is one, uploads fail and the alert says so.
+- A free account can also download only 1 GB a day. To restore a bigger backup, put a card on it and
+  raise that cap first (the [runbook](../runbook.md#restoring-a-backup) says how). Downloads cost
+  nothing up to three times what's stored.
 - The key can delete what it wrote, since old backups have to go. So whoever gets into the server
   gets its backups too: this is against a dead disk, not an intruder.

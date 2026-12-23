@@ -2,8 +2,8 @@
 
 The tables kept for good (KEPT) go to S3-compatible storage: in full once a week, and on the
 days between, what changed since that full one. ClickHouse's own BACKUP writes each one to
-its disk, and this service uploads it. Without BACKUP_S3_URL, backups are off, and the
-service only says so.
+its disk as one zip file, and this service uploads it. Without BACKUP_S3_URL, backups are
+off, and the service only says so.
 
     python -m pmrt.backup            # the service: every day at 09:45 UTC, the feed's quiet hours
     python -m pmrt.backup now        # one right now (--full for a full one)
@@ -20,7 +20,7 @@ and that's written last:
    out the good ones.
 4. BACKUP the frozen tables, under their own names, to ClickHouse's disk.
 5. Restore that into a scratch database, and compare it with step 2.
-6. Upload it. The bucket checks every file against its MD5 as it arrives.
+6. Upload it, in pieces. The bucket checks each one against its MD5 as it arrives.
 7. Only now delete the older ones. The disk keeps the same backups as the bucket, since the
    next one builds on the week's full one.
 """
@@ -70,6 +70,7 @@ FULL_EVERY = 6.5 * DAY  # so the seventh day's is a full one, even if it starts 
 KEEP_DAILY = 2  # each one holds everything since the full one, so older ones add nothing
 LOCAL = "/var/lib/clickhouse/backups"  # where ClickHouse writes File('...') (docker/clickhouse/backups.xml)
 NAME = re.compile(r"\d{4}-\d\d-\d\dT\d{6}Z(-full)?")  # only what's called this is ever read or deleted
+PIECE = 64 << 20  # bytes of a backup in one request; it's held in memory
 RETRY_S = (1800, 4 * 3600)  # after a failure: half an hour, then twice as long each time, up to this
 LONGEST_S = 3 * 3600  # a BACKUP or RESTORE that takes longer is stuck
 
@@ -86,6 +87,7 @@ class Backup:
     base: str | None  # the full backup it adds to; None for a full one
     taken: float  # unix time the tables were frozen
     bytes: int = 0  # what it added to the bucket
+    pieces: int = 0  # how many objects hold it; 0: from before it was one file, so no longer readable
     tables: Tables = field(default_factory=dict)
 
     def to_json(self) -> bytes:
@@ -149,7 +151,9 @@ def kept_as(database: str, other: str) -> str:
 
 
 class Store:
-    """The bucket: one folder per backup, and next to it its description, one JSON file."""
+    """The bucket: one folder per backup, with its zip file in pieces, and next to it its
+    description, one JSON file. One file, because a free Backblaze account answers 2,500
+    downloads a day, and ClickHouse's backups are thousands of small files."""
 
     def __init__(self, url: str, region: str, key_id: str, secret: str) -> None:
         import boto3  # only when backups are on: it's most of this process's memory
@@ -189,9 +193,11 @@ class Store:
         found = []
         for key, _ in self._keys():
             if key.endswith(".json") and NAME.fullmatch(key.removesuffix(".json")):
-                body = self.s3.get_object(Bucket=self.bucket, Key=self.folder + key)["Body"].read()
-                found.append(Backup.from_json(body))
-        return sorted(found, key=lambda b: b.taken)
+                found.append(Backup.from_json(self._get(key).read()))
+        return sorted((b for b in found if b.pieces), key=lambda b: b.taken)
+
+    def _get(self, key: str) -> Any:
+        return self.s3.get_object(Bucket=self.bucket, Key=self.folder + key)["Body"]
 
     def unfinished(self, complete: list[Backup]) -> set[str]:
         """Folders without a JSON file: backups that failed, or were cut off."""
@@ -201,28 +207,29 @@ class Store:
     def size(self) -> int:
         return sum(size for _, size in self._keys())
 
-    def upload(self, name: str, folder: Path) -> int:
-        """Every file of a backup; returns their size. The bucket refuses one that arrived
-        with another MD5."""
-        size = 0
-        for path in sorted(p for p in folder.rglob("*") if p.is_file()):
-            with path.open("rb") as file:
-                md5 = hashlib.file_digest(file, lambda: hashlib.md5(usedforsecurity=False)).digest()
-                file.seek(0)
+    def upload(self, name: str, file: Path) -> int:
+        """Returns how many pieces it took. The bucket refuses one that arrived with another MD5."""
+        pieces = 0
+        with file.open("rb") as zipped:
+            while piece := zipped.read(PIECE):
+                pieces += 1
+                md5 = hashlib.md5(piece, usedforsecurity=False).digest()
                 self.s3.put_object(
                     Bucket=self.bucket,
-                    Key=f"{self.folder}{name}/{path.relative_to(folder).as_posix()}",
-                    Body=file,
+                    Key=f"{self.folder}{name}/{pieces:05}",
+                    Body=piece,
                     ContentMD5=base64.b64encode(md5).decode(),
                 )
-            size += path.stat().st_size
-        return size
+        return pieces
 
-    def download(self, name: str, folder: Path) -> None:
-        for key, _ in self._keys(f"{name}/"):
-            path = folder / key.removeprefix(f"{name}/")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            self.s3.download_file(self.bucket, self.folder + key, str(path))
+    def download(self, backup: Backup, file: Path) -> None:
+        """Under its own name only when it's whole: a file that's there isn't downloaded again."""
+        file.parent.mkdir(parents=True, exist_ok=True)
+        arriving = file.with_suffix(".part")
+        with arriving.open("wb") as zipped:
+            for piece in range(1, backup.pieces + 1):
+                shutil.copyfileobj(self._get(f"{backup.name}/{piece:05}"), zipped)
+        arriving.rename(file)
 
     def add(self, backup: Backup) -> None:
         """It's complete: its description is what makes it count."""
@@ -259,7 +266,7 @@ class Backups:
 
     def take(self, full: bool, now: float | None = None) -> Backup:
         earlier = self.store.backups()
-        on_disk = {path.name for path in self.local.glob("*") if NAME.fullmatch(path.name)}
+        on_disk = {path.stem for path in self.local.glob("*") if NAME.fullmatch(path.stem)}
         for left_behind in (self.store.unfinished(earlier) | on_disk) - {b.name for b in earlier}:
             self._remove(left_behind)
         fulls = [b.name for b in earlier if b.base is None]
@@ -270,13 +277,14 @@ class Backups:
             with self._frozen():
                 backup.tables = self.count(FROZEN)
                 refuse_fewer(backup.tables, earlier)
-                self._run(
-                    f"BACKUP {kept_as(FROZEN, 'pm')} TO File('{backup.name}')",
-                    {"base_backup": f"File('{base}')"} if base else {},
-                )
+                settings = {"compression_method": "'store'"}  # a table's files are compressed already
+                if base:
+                    settings["base_backup"] = f"File('{base}.zip')"
+                self._run(f"BACKUP {kept_as(FROZEN, 'pm')} TO File('{backup.name}.zip')", settings)
             with self._restored(backup):
                 log.info("%s restores to what was backed up", backup.name)
-            backup.bytes = self.store.upload(backup.name, self.local / backup.name)
+            backup.bytes = self._file(backup.name).stat().st_size
+            backup.pieces = self.store.upload(backup.name, self._file(backup.name))
             self.store.add(backup)
         except Exception:
             with contextlib.suppress(Exception):  # tried again next time: what matters is what failed
@@ -293,18 +301,26 @@ class Backups:
         if not backups:
             raise BackupError("there's no complete backup to restore")
         backup = backups[-1]
-        for name in filter(None, (backup.base, backup.name)):
-            if not (self.local / name).exists():
-                self.store.download(name, self.local / name)
+        needed = [b for b in backups if b.name in (backup.base, backup.name)]
+        if len(needed) != (2 if backup.base else 1):
+            raise BackupError(f"{backup.name} adds to {backup.base}, which isn't in the bucket")
+        for one in needed:
+            if not self._file(one.name).exists():
+                self.store.download(one, self._file(one.name))
         apply_schema(self.clickhouse)
         with self._restored(backup):
             for table in KEPT:
                 self.clickhouse.query(f"ALTER TABLE pm.{table} ATTACH PARTITION ALL FROM {SCRATCH}.{table}")
         return backup, self.count("pm")
 
+    def _file(self, name: str) -> Path:
+        return self.local / f"{name}.zip"
+
     def _remove(self, name: str) -> None:
         self.store.remove(name)
-        shutil.rmtree(self.local / name, ignore_errors=True)
+        self._file(name).unlink(missing_ok=True)
+        self._file(name).with_suffix(".part").unlink(missing_ok=True)
+        shutil.rmtree(self.local / name, ignore_errors=True)  # a folder, before it was one file
 
     def count(self, database: str) -> Tables:
         """Rows and their values, not when they were inserted (``_inserted``): a row delivered
@@ -339,7 +355,7 @@ class Backups:
     def _restored(self, backup: Backup) -> Iterator[None]:
         """The backup in a scratch database, once it's the same as what was backed up."""
         with self._database(SCRATCH):
-            self._run(f"RESTORE {kept_as('pm', SCRATCH)} FROM File('{backup.name}')")
+            self._run(f"RESTORE {kept_as('pm', SCRATCH)} FROM File('{backup.name}.zip')")
             different = compare(backup.tables, self.count(SCRATCH))
             if different:
                 raise BackupError(f"{backup.name} doesn't restore to what was backed up: {different}")
