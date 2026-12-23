@@ -75,6 +75,7 @@ case "\$*" in
   *--health) echo '{"ntfy": {"sent": 2, "failed": 0, "dropped": 0}, "heartbeat": {"sent": 9, "failed": 0}}' ;;
   *"pmrt.hostreport --start 2026-12-23T00:00Z --hours 5") echo '{"frames_a_second": {}}' ;;
   *"exec -T clickhouse "*) read -r line; read -r line && echo "asked: \$line" ;;
+  *"run --rm -T restore") echo "Every table is the same as when it was backed up." ;;
   *py-spy*) printf '%s\n' "run (a.py:1);read (b.py:7) 30" "run (a.py:1);read (b.py:8) 10" ;;
   *"ps --services --status running") printf '%s\n' alertlog capture sink ;;
   *"ps -q "*) echo 0123456789ab ;;
@@ -130,6 +131,31 @@ EOF
   check "the URL is in .env" 0 "HEARTBEAT_URL=$WEB/ping/right" cat /opt/pmrt/.env
   check "which only its owner can read" 0 "600 root" stat -c "%a %U" /opt/pmrt/.env
   check "the alert log restarted to read them" 0 "up -d alertlog" cat "$WORK/docker-calls"
+
+  echo "== Where backups go"
+  local known="005aaaaaaaaaaaa0000000001" secret every="005bbbbbbbbbbbb0000000002"
+  secret=K005$(printf 's%.0s' {1..27})
+  python3 "$REPO/infra/vm/stand_in.py" type "$known" "K005$(printf 'x%.0s' {1..27})" \
+    -- env B2="$WEB" bash /opt/pmrt/infra/vm/backups.sh >"$WORK/typed" || true
+  check "a wrong key changes nothing" 0 "Backblaze didn't accept that key" cat "$WORK/typed"
+  python3 "$REPO/infra/vm/stand_in.py" type "$every" "K005$(printf 'm%.0s' {1..27})" \
+    -- env B2="$WEB" bash /opt/pmrt/infra/vm/backups.sh >"$WORK/typed" || true
+  check "nor does one that opens every bucket" 0 "isn't for one bucket" cat "$WORK/typed"
+  check "so nothing is in .env yet" refused "" grep "^BACKUP_S3_" /opt/pmrt/.env
+  python3 "$REPO/infra/vm/stand_in.py" type "" "not a key" "$known" "$secret" \
+    -- env B2="$WEB" bash /opt/pmrt/infra/vm/backups.sh >"$WORK/typed" || true
+  check "the right one is saved" 0 "Saved. The key opens the bucket the-bucket" cat "$WORK/typed"
+  check "it never showed the key" refused "" grep -E "$known|$secret|never-shown" "$WORK/typed"
+  check "the bucket's address comes from the key" 0 "BACKUP_S3_URL=https://s3.us-test-005.example.com/the-bucket" \
+    cat /opt/pmrt/.env
+  check "and so does its region" 0 "BACKUP_S3_REGION=us-test-005" cat /opt/pmrt/.env
+  check "the key is in .env" 0 "BACKUP_S3_SECRET=$secret" cat /opt/pmrt/.env
+  check "which still only its owner can read" 0 "600 root" stat -c "%a %U" /opt/pmrt/.env
+  check "the first backup started" 0 "up -d backup" cat "$WORK/docker-calls"
+
+  echo "== The restore drill"
+  check "it restores into a ClickHouse of its own" 0 "Restore drill passed" ask restore-drill
+  check "which it throws away" 0 "volume rm -f pmrt_fresh-data" tail -n 1 "$WORK/docker-calls"
 
   echo "== The drill"
   check "a drill passes once the phone was told, both times" 0 "Drill passed." ask drill

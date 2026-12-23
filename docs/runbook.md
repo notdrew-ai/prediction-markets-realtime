@@ -10,7 +10,7 @@ dashboard (127.0.0.1:3000, through an SSH tunnel on the VM) shows most of what's
 docker compose ps                                   # what's running, what's restarting
 docker compose logs --tail 100 capture              # or normalizer, sink, redpanda, clickhouse
 docker compose --profile monitoring logs alertlog   # alerts received so far
-curl -s 127.0.0.1:9108/metrics | grep ^pmrt_        # capture's metrics (9109 normalizer, 9110 sink)
+curl -s 127.0.0.1:9108/metrics | grep ^pmrt_        # capture's metrics (9109 normalizer, 9110 sink, 9111 backup)
 ```
 
 Severity: **critical** means data is being lost or soon will be; **warning** means
@@ -229,6 +229,45 @@ slowly.
 
 - `docker system df`, `du -sh /var/lib/docker/volumes/*`.
 - Shorten a TTL (`ALTER TABLE ... MODIFY TTL`) or the raw topic's retention.
+
+## BackupStale
+
+Backups are set up, and none has been completed for 26 hours. The data is still on the
+server, but only there: if its disk dies now, everything since the last backup dies with it.
+
+- `docker compose logs --tail 60 backup`. A failed attempt says why. The next one comes half an
+  hour later, then after an hour, two, and every four.
+- **"tables that only grow have fewer rows than before":** this server has less than the newest
+  backup. It's new, or it lost a table. Restore first ([below](#restoring-a-backup)); the next
+  backup then goes through.
+- **"doesn't restore to what was backed up":** a new backup came back different, so it was
+  deleted and the older ones kept. If it happens twice, look at ClickHouse's log and at the disk.
+- **`AccessDenied`, `InvalidAccessKeyId` or `SignatureDoesNotMatch`:** the key was deleted, or can't
+  write to the bucket. Make a new one and run `infra/vm/backups.sh`
+  ([infra/README.md](../infra/README.md#backups)).
+- **A cap was exceeded:** Backblaze's first 10 GB are free, and without a card on file it takes no
+  more. The dashboard's Backups row shows how much there is.
+- **`NOT_ENOUGH_SPACE`:** ClickHouse writes each backup to its own disk first, so it needs room for
+  one more full copy of the kept tables, and for a moment another to compare it with.
+- Take one now, and see what it says: `docker compose exec backup python -m pmrt.backup now`.
+
+## Restoring a backup
+
+For a lost table, a lost disk or a new server. On a new server, run `infra/vm/setup.sh` first,
+then `infra/vm/backups.sh` with the same bucket. Capture can go on meanwhile: rows that are
+there already stay, and the tables keep one of each.
+
+```bash
+docker compose exec backup python -m pmrt.backup restore
+```
+
+It downloads the newest backup, unless it's still on the disk, restores it into a scratch
+database, compares every table's rows and values with what was backed up, and only then adds
+them to the real tables. What was captured after the backup, and the tables that aren't backed
+up (top of book, per-minute depth, 15-minute books), are gone with the disk.
+
+To see that it works before you need it, run the **Server** workflow's `restore-drill`: it does the
+same into an empty, throwaway ClickHouse next to the real one, and prints each table's rows.
 
 ## Watchdog
 

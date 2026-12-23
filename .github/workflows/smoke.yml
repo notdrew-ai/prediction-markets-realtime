@@ -19,6 +19,9 @@ on:
       - src/pmrt/normalize/**
       - src/pmrt/sink/**
       - src/pmrt/kafka.py
+      - src/pmrt/backup.py
+      - scripts/backup_test.sh
+      - infra/vm/restore-drill.sh
       - compose.yaml
       - docker/**
   workflow_dispatch:
@@ -265,6 +268,10 @@ jobs:
           echo "both lanes streaming $((SECONDS - rebooted)) s after Docker began to restart"
           docker compose --profile lanes ps --format 'table {{.Service}}\t{{.Status}}'
           docker compose --profile lanes stop "${lanes[@]}"
+
+      - name: Backups of all that (taken, tried, lost with the disk, and restored)
+        if: matrix.lanes == 2
+        run: scripts/backup_test.sh
 
       - name: Keep the summaries
         if: always()

@@ -57,7 +57,7 @@ groups:
   - name: pmrt-availability
     rules:
       - alert: TargetDown
-        expr: up{job=~"capture|normalizer|sink|redpanda|clickhouse|node|alertmanager"} == 0
+        expr: up{job=~"capture|normalizer|sink|backup|redpanda|clickhouse|node|alertmanager"} == 0
         for: 1m
         labels:
           severity: critical
@@ -293,6 +293,19 @@ groups:
         annotations:
           summary: "Redpanda reports its disk low on space"
           runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#diskspace
+
+  - name: pmrt-backup
+    rules:
+      # Only while backups are set up. The newest is 0 until one is complete, or until the
+      # bucket has answered: after a restart that takes seconds.
+      - alert: BackupStale
+        expr: pmrt_backup_on == 1 and time() - pmrt_backup_newest_timestamp_seconds > 26 * 3600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No backup has been completed for 26 hours"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#backupstale
 
   - name: pmrt-meta
     rules:

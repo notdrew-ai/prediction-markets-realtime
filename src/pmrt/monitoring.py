@@ -98,6 +98,7 @@ ALLOWED = {
 # Would mean data lost, stored wrong, or the platform not coping: the test fails.
 FORBIDDEN = {
     "AlertsNotDelivered",
+    "BackupStale",
     "BooksDisagree",
     "BooksUnsynced",
     "CaptureDroppingRecords",
@@ -177,7 +178,7 @@ def api(base: str, path: str, **params: Any) -> Any:
     return body["data"]
 
 
-OURS = ("capture", "normalizer", "sink")
+OURS = ("capture", "normalizer", "sink", "backup")
 
 
 def external(name: str) -> bool:
@@ -189,7 +190,7 @@ def check_metrics(
     base: str, rules: list[dict[str, Any]], exprs: list[str], *, external_only: bool = False
 ) -> dict[str, Any]:
     """``external_only`` checks just the third-party side (CI, where our services don't run):
-    metrics, targets and recording rules that don't depend on capture, normalizer or sink."""
+    metrics, targets and recording rules that don't depend on our own services."""
     names, _ = referenced(rules, exprs)
     records = sorted(r["record"] for r in rules if "record" in r)
     if external_only:

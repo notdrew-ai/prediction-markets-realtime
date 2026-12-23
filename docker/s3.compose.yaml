@@ -1,0 +1,17 @@
+# A stand-in for the bucket that backups go to, for tests only (scripts/backup_test.sh): a
+# small S3 server that checks each request's signature and each file's MD5, and keeps old
+# versions of what's deleted, as Backblaze B2 does.
+services:
+  s3:
+    image: versity/versitygw:v1.12.0
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["mkdir -p /data/backups /versions && exec versitygw posix --versioning-dir /versions /data"]
+    environment:
+      ROOT_ACCESS_KEY: ${BACKUP_S3_KEY_ID:?set it in .env}
+      ROOT_SECRET_KEY: ${BACKUP_S3_SECRET:?set it in .env}
+      VGW_REGION: ${BACKUP_S3_REGION:?set it in .env}
+    healthcheck: # it refuses a request without a key, which is an answer
+      test: ["CMD-SHELL", "wget -S -O- http://127.0.0.1:7070/ 2>&1 | grep -q HTTP/"]
+      interval: 2s
+      timeout: 5s
+      retries: 60

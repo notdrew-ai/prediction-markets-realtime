@@ -9,15 +9,8 @@
 set -euo pipefail
 
 DIR=/opt/pmrt
-
-setting() { sed -n "s/^$1=//p" "$DIR/.env" | tail -n 1; }
-
-save() { # setting, value: replaces its line in .env, which only its owner can read
-  local new
-  new=$(umask 077 && mktemp "$DIR/.env.XXXXXX")
-  { grep -v "^$1=" "$DIR/.env" || true; printf '%s=%s\n' "$1" "$2"; } >"$new"
-  mv "$new" "$DIR/.env"
-}
+# shellcheck source=infra/vm/settings.sh
+source "$DIR/infra/vm/settings.sh"
 
 # Both hand curl the secret on standard input: a command's arguments show up in `ps`
 try_ntfy() { # sends a test message
