@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from pmrt import hostreport
@@ -169,6 +171,32 @@ def test_the_cpu_time_the_host_was_given_dips_when_its_neighbours_jobs_start():
     five = report["the_usual_five_minutes_by_15_seconds"]
     assert five == {"host, cores given": [3.0, 3.0] + [4.4] * 18}
     assert report["the_usual_minute_after_a_quarter_hour"] == {}
+
+
+def test_the_slowest_moments_come_with_what_was_going_on_around_them():
+    def every_look(usual, **others):
+        at = {START + int(s): v for s, v in others.items()}
+        return {t: at.get(t, usual) for t in range(START, START + 3601, 15)}
+
+    found = hostreport.slowest(
+        {
+            "lane 0, seconds behind, p99": every_look(0.5, **{"600": 6.0, "615": 5.5, "2400": 3.0}),
+            "lane 1, seconds behind, p99": every_look(0.4, **{"1500": 9.0, "3600": 2.0}),
+            "host, cores given": every_look(4.4, **{"1485": 1.8}),
+        }
+    )
+    # The second-worst look is a part of the first moment, and only the worst three count
+    assert [m["from"] for m in found] == [f"2026-12-23T{at}Z" for at in ("04:37:00", "04:52:00", "05:07:00")]
+    assert found[0]["lane 0, seconds behind, p99"] == [0.5] * 4 + [6.0, 5.5] + [0.5] * 3
+    assert found[1]["host, cores given"] == [4.4] * 3 + [1.8] + [4.4] * 5
+    assert hostreport.slowest({}) == []
+
+
+def test_a_list_of_numbers_is_printed_on_one_line():
+    found = {"frames": {"p50": 1}, "by step": [1.5, None, 2.0], "moments": [{"at": "x", "given": [4.4, 3.0]}]}
+    printed = hostreport.printed(found)
+    assert json.loads(printed) == found
+    assert "[ 1.5, null, 2.0 ]" in printed and "[ 4.4, 3.0 ]" in printed
 
 
 def test_the_least_cpu_time_it_was_given():

@@ -7,7 +7,7 @@ from collections import Counter
 import orjson
 
 from pmrt.capture.frames import CONTROL, DATA
-from pmrt.normalize.processor import SWEEP_AT_ONCE, SWEEP_MS, Processor
+from pmrt.normalize.processor import SETTLED_MS, SWEEP_AT_ONCE, SWEEP_MS, Processor
 
 from .test_books import change
 from .test_derived import HOUR, NS, S, collect, message, of, snap, trade
@@ -16,9 +16,9 @@ TOKENS = [f"t{i:03}" for i in range(500)]
 SETTLED = HOUR + 5 * S  # the hour, once the lateness has passed: the sweep begins
 
 
-def with_books(emit) -> Processor:
+def with_books(emit, lateness_ms: int = 5 * S) -> Processor:
     """500 books, half on each of two connections, a minute before the hour."""
-    p = Processor(emit, lateness_ms=5 * S)
+    p = Processor(emit, lateness_ms=lateness_ms)
     for i, token in enumerate(TOKENS):
         p.record(f"c{i % 2}", DATA, snap(token, HOUR - 60 * S), (HOUR - 60 * S) * NS)
     p.record("clock", DATA, trade("?", HOUR - 1 * S, "0.4", "1"), (HOUR - 1 * S) * NS)
@@ -49,6 +49,17 @@ def test_the_rows_come_out_evenly_and_each_once():
         assert on_the_hour(rows, kind) == dict.fromkeys(TOKENS, 1), kind
 
 
+def test_the_service_waits_until_the_slow_half_minute_is_over():
+    rows, emit = collect()
+    p = with_books(emit, SETTLED_MS)
+    tick(p, HOUR + 34 * S)
+    assert not on_the_hour(rows)
+    for ts in range(HOUR + 35 * S, HOUR + 60 * S, 1 * S):
+        tick(p, ts)
+    for kind in ("liquidity_1h", "book_15m", "depth_1m"):  # and is done before the next minute ends
+        assert on_the_hour(rows, kind) == dict.fromkeys(TOKENS, 1), kind
+
+
 def test_a_token_that_changes_before_its_turn_gets_its_row_first():
     rows, emit = collect()
     p = with_books(emit)
@@ -74,6 +85,34 @@ def test_a_connection_that_closes_during_the_sweep_was_live_on_the_hour():
     tick(p, SETTLED + SWEEP_MS)
     assert on_the_hour(rows) == dict.fromkeys(TOKENS, 1)
     assert all(row["synced"] for row in of(rows, "liquidity_1h"))
+
+
+def test_a_connection_that_closes_before_the_sweep_was_live_on_the_hour():
+    rows, emit = collect()
+    p = with_books(emit, SETTLED_MS)
+    for conn in ("c0", "c1"):
+        p.record(conn, DATA, b'{"event_type":"new_market"}', HOUR * NS)
+    for n, event in enumerate(("closed", "connected", "subscribed")):  # and is back with every book
+        p.record("c1", CONTROL, orjson.dumps({"event": event}), (HOUR + (10 + n) * S) * NS)
+    for token in TOKENS[1::2]:
+        p.record("c1", DATA, snap(token, HOUR + 14 * S), (HOUR + 14 * S) * NS)
+    for ts in range(HOUR + 15 * S, HOUR + 60 * S, 1 * S):
+        tick(p, ts)
+    assert on_the_hour(rows) == dict.fromkeys(TOKENS, 1)
+    assert all(row["synced"] for row in of(rows, "liquidity_1h"))
+
+
+def test_a_connection_that_died_before_the_hour_was_not_live_on_it():
+    rows, emit = collect()
+    p = with_books(emit, SETTLED_MS)
+    p.record("c0", DATA, b'{"event_type":"new_market"}', HOUR * NS)
+    closed = {"event": "closed", "last_recv_ns": (HOUR - 10 * S) * NS}  # which capture noticed after it
+    p.record("c1", CONTROL, orjson.dumps(closed), (HOUR + 20 * S) * NS)
+    for ts in range(HOUR + 21 * S, HOUR + 60 * S, 1 * S):
+        tick(p, ts)
+    assert on_the_hour(rows) == dict.fromkeys(TOKENS, 1)
+    live = {row["asset_id"] for row in of(rows, "liquidity_1h") if row["synced"]}
+    assert live == set(TOKENS[::2])
 
 
 def test_a_restart_during_the_sweep_goes_on_with_it():

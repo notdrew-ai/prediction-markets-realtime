@@ -110,6 +110,11 @@ minutes ago (warning) or 15 minutes ago (critical), while that lane's capture is
   shared cores it keeps up to about 15-16k, on the VPS's slower cores about 8k a lane). More
   lanes (ADR 0017) spread the work, if the host has cores to spare.
 - Right after a restart it's expected for a few minutes: it resumes from its checkpoint.
+- For half a minute after every fifth minute the server is given less CPU time
+  ([ADR 0016](adr/0016-paid-vps.md)), and a few seconds behind are normal then. For more than that,
+  `measure` shows the slowest moments, 15 seconds at a time, next to the CPU time the server was given
+  (`the_slowest_moments_by_15_seconds`). If it was given little, ask the provider for a quieter
+  machine.
 - A slow broker doesn't show here: the normalizer goes on without waiting for it
   ([ADR 0026](adr/0026-commit-when-delivered.md)). It shows in
   `pmrt:normalizer_receive_to_delivered_seconds:p99`. Rows the broker hasn't taken after a minute

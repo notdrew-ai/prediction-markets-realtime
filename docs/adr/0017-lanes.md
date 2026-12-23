@@ -83,9 +83,13 @@ frame in capture ([ADR 0021](0021-reading-in-rounds.md)) and the normalizer
 ([ADR 0008](0008-processing-in-python.md)), 9,832 frames a second took 0.54 and 0.50 cores in
 capture, 0.60 and 0.58 in the normalizers, and 2.6 of the 4.35 cores the host was given.
 
-That isn't the most the feed does. The five hours measured on Thursday 2026-12-17 averaged 16,790
-([measured](../../measurements/2026-12-17-evening-300min.json)). But CPU grows much more slowly than
-the load. In the usual minute of the night and morning after
+That isn't the most the feed does. On the evening of Friday 2026-12-18 (00:55 to 03:12 UTC), eight
+live tests took in 14,000 to 16,400 records a second
+([the least](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50430117746),
+[the most](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50433597593)). (The
+first five-hour measurement averaged 16,790, but it got every update twice:
+[ADR 0001](0001-source-universe-and-sharding.md).) But CPU grows much more slowly than the load. In
+the usual minute of the night and morning after
 ([51373874049](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51373874049),
 [saved](../../measurements/2026-12-23-host-night.json)):
 
@@ -95,7 +99,7 @@ the load. In the usual minute of the night and morning after
 | 4,000 to 5,000 | 0.52 | 0.58 | 1.0 s |
 | 5,000 to 6,000 | 0.56 | 0.64 | 1.4 s |
 
-A straight line through these minutes puts an evening like that Thursday at 0.7 to 0.8 of a core
+A straight line through these minutes puts an evening like that Friday at 0.7 to 0.8 of a core
 for each normalizer, 0.6 for each capture, and 3 of the 4.35 cores the host is given. That's a
 forecast from half the load: such an evening still has to be measured.
 

@@ -8,7 +8,7 @@
 Once a second the normalizer stopped, waited until the broker had every row it had published, and
 then committed the raw offsets behind them. A checkpoint waited the same way.
 
-On the server's first night the normalizers fell up to 29 s behind for a moment
+On the server's first night the normalizers fell 10 to 30 s behind for a moment
 ([measured](../../measurements/2026-12-23-host-night.json)), and this wait was the first suspect. It
 wasn't the cause: the broker answered 99% of its requests within 18 ms that night
 ([51406145636](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51406145636)).
