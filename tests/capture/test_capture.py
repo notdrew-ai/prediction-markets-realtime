@@ -240,10 +240,29 @@ def test_no_pong_closes_and_reconnects():
             )
             stop = asyncio.Event()
             await run_until(conn, stop, lambda: server.sessions >= 2)
-            return conn
+            return conn, sink
 
-    conn = asyncio.run(scenario())
+    conn, sink = asyncio.run(scenario())
     assert any(reason.startswith("4000 no PONG") for reason in conn.closes)
+    # The gap began when the last frame came in, not when capture gave up on the connection
+    records = sink.records
+    closed = next(n for n, r in enumerate(records) if b'"closed"' in r.payload)
+    last = max(r.recv_ns for r in records[:closed] if r.kind == DATA)
+    assert json.loads(records[closed].payload)["last_recv_ns"] == last
+    assert records[closed].recv_ns - last > 100_000_000
+
+
+def test_a_pong_counts_as_hearing_from_a_quiet_connection():
+    async def scenario():
+        sink = MemorySink()
+        async with FakeMarketChannel(updates=0) as server:  # one snapshot, then only PONGs
+            conn = Connection("c000", ["t1"], sink, url=server.url, heartbeat_s=0.05)
+            await run_until(conn, asyncio.Event(), lambda: sum(t == "PING" for _, t in server.received) > 3)
+        return sink.records
+
+    *before, closed = asyncio.run(scenario())
+    last = max(r.recv_ns for r in before if r.kind == DATA)
+    assert last < json.loads(closed.payload)["last_recv_ns"] <= closed.recv_ns
 
 
 # --- the sink ------------------------------------------------------------------------

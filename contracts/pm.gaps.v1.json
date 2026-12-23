@@ -85,9 +85,11 @@
           "minLength": 1
         },
         "from_ns": {
+          "description": "When the connection last received anything, a frame or a PONG.",
           "type": "integer"
         },
         "to_ns": {
+          "description": "When it was subscribed again.",
           "type": "integer"
         },
         "seconds": {
