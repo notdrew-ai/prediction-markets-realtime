@@ -8,22 +8,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: |
-          for repo in chrislusf/seaweedfs rustfs/rustfs dxflrs/garage adobe/s3mock versity/versitygw; do
-            echo "== $repo"; curl -fsS "https://hub.docker.com/v2/repositories/$repo/tags?page_size=12&ordering=last_updated" | jq -r '.results[] | "\(.name) \(.last_updated[0:10])"' | head -12 || true
-          done
-          for image in quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z; do docker pull -q "$image" || echo "no $image"; done
-      - run: |
           pip install -q boto3
-          docker pull -q chrislusf/seaweedfs:latest; docker pull -q rustfs/rustfs:latest; docker pull -q versity/versitygw:latest || true
-          docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}'
-          cat > s3.json <<'J'
-          {"identities": [{"name": "pmrt", "credentials": [{"accessKey": "testkey0001", "secretKey": "testsecret0001secret"}], "actions": ["Admin", "Read", "Write", "List", "Tagging"]}]}
-          J
-          docker run -d --name weed -p 8333:8333 -v "$PWD/s3.json:/etc/s3.json" chrislusf/seaweedfs:latest server -s3 -s3.config=/etc/s3.json
-          docker run -d --name rust -p 9000:9000 -e RUSTFS_ACCESS_KEY=testkey0001 -e RUSTFS_SECRET_KEY=testsecret0001secret -e RUSTFS_REGION=us-test-005 rustfs/rustfs:latest /data
-          docker run -d --name versity -p 7070:7070 -e ROOT_ACCESS_KEY=testkey0001 -e ROOT_SECRET_KEY=testsecret0001secret -e VGW_REGION=us-test-005 versity/versitygw:latest posix /tmp || true
-          sleep 25
-          for c in weed rust versity; do echo "-- $c"; docker logs --tail 5 $c 2>&1 | cut -c1-200; done
+          docker pull -q versity/versitygw:v1.12.0
+          docker run --rm --entrypoint sh versity/versitygw:v1.12.0 -c 'id; which wget curl sh mkdir; versitygw --help | head -60; versitygw posix --help'
+          docker run -d --name versity -p 7070:7070 -e ROOT_ACCESS_KEY=testkey0001 -e ROOT_SECRET_KEY=testsecret0001secret -e VGW_REGION=us-test-005 --entrypoint sh versity/versitygw:v1.12.0 -c 'mkdir -p /data/backups /versions && exec versitygw posix --versioning-dir /versions /data'
+          sleep 5; docker logs versity 2>&1 | tail -12 | cut -c1-160
           python - <<'P'
           import boto3, base64, hashlib
           from botocore.config import Config
@@ -31,18 +20,23 @@ jobs:
               return boto3.client("s3", endpoint_url=f"http://127.0.0.1:{port}", region_name=region, aws_access_key_id="testkey0001", aws_secret_access_key=secret, config=Config(s3={"addressing_style": "path"}, request_checksum_calculation="when_required", response_checksum_validation="when_required", retries={"max_attempts": 1}))
           def t(what, f):
               try: r = f(); print("   ", what, "->", r if not isinstance(r, dict) else {k: v for k, v in r.items() if k != "ResponseMetadata"})
-              except Exception as e: print("   ", what, "-> ERROR", type(e).__name__, str(e)[:160])
-          for name, port in (("seaweedfs", 8333), ("rustfs", 9000), ("versitygw", 7070)):
-              print("==", name); c = client(port)
-              t("create", lambda: c.create_bucket(Bucket="backups"))
-              md5 = base64.b64encode(hashlib.md5(b"hello").digest()).decode()
-              t("put", lambda: c.put_object(Bucket="backups", Key="a/b/.backup", Body=b"hello", ContentMD5=md5))
-              t("put empty", lambda: c.put_object(Bucket="backups", Key="a/b/empty", Body=b"", ContentMD5=base64.b64encode(hashlib.md5(b"").digest()).decode()))
-              t("put with a wrong md5", lambda: c.put_object(Bucket="backups", Key="a/wrong", Body=b"hellO", ContentMD5=md5))
-              t("wrong secret", lambda: client(port, secret="no").list_objects_v2(Bucket="backups"))
-              t("wrong region", lambda: client(port, region="us-east-1").list_objects_v2(Bucket="backups"))
-              t("list", lambda: [o["Key"] for o in c.list_objects_v2(Bucket="backups").get("Contents", [])])
-              t("versions", lambda: [(o["Key"], o["VersionId"]) for o in c.list_object_versions(Bucket="backups", Prefix="a/").get("Versions", [])])
-              t("delete by version", lambda: c.delete_object(Bucket="backups", Key="a/b/.backup", VersionId=c.list_object_versions(Bucket="backups", Prefix="a/b/.b")["Versions"][0]["VersionId"]))
-              t("list", lambda: [o["Key"] for o in c.list_objects_v2(Bucket="backups").get("Contents", [])])
+              except Exception as e: print("   ", what, "-> ERROR", type(e).__name__, str(e)[:200])
+          c = client(7070)
+          md5 = lambda b: base64.b64encode(hashlib.md5(b).digest()).decode()
+          t("buckets", lambda: [b["Name"] for b in c.list_buckets()["Buckets"]])
+          t("versioning on", lambda: c.put_bucket_versioning(Bucket="backups", VersioningConfiguration={"Status": "Enabled"}))
+          t("put", lambda: c.put_object(Bucket="backups", Key="a/b/.backup", Body=b"hello", ContentMD5=md5(b"hello")))
+          t("put again", lambda: c.put_object(Bucket="backups", Key="a/b/.backup", Body=b"hello2", ContentMD5=md5(b"hello2")))
+          t("put empty", lambda: c.put_object(Bucket="backups", Key="a/b/empty", Body=b"", ContentMD5=md5(b"")))
+          t("put big", lambda: c.put_object(Bucket="backups", Key="a/b/big", Body=b"x" * 30_000_000, ContentMD5=md5(b"x" * 30_000_000)))
+          t("put with a wrong md5", lambda: c.put_object(Bucket="backups", Key="a/wrong", Body=b"hellO", ContentMD5=md5(b"hello")))
+          t("wrong secret", lambda: client(7070, secret="no").list_objects_v2(Bucket="backups")["KeyCount"])
+          t("wrong region", lambda: client(7070, region="us-east-1").list_objects_v2(Bucket="backups")["KeyCount"])
+          t("list", lambda: [o["Key"] for o in c.list_objects_v2(Bucket="backups").get("Contents", [])])
+          t("delete without a version", lambda: c.delete_object(Bucket="backups", Key="a/b/empty"))
+          v = lambda: [(o["Key"], o["VersionId"]) for p in c.get_paginator("list_object_versions").paginate(Bucket="backups", Prefix="a/") for o in p.get("Versions", []) + p.get("DeleteMarkers", [])]
+          t("versions", v)
+          t("delete every version", lambda: [c.delete_object(Bucket="backups", Key=k, VersionId=i) and k for k, i in v()])
+          t("versions", v); t("list", lambda: c.list_objects_v2(Bucket="backups")["KeyCount"])
           P
+          docker exec versity sh -c 'find /data /versions | head -20'
