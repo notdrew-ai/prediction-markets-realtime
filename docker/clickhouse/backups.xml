@@ -1,0 +1,13 @@
+<!--
+  BACKUP writes to this folder of ClickHouse's own disk, and pmrt.backup uploads it from there
+  (ADR 0024). One at a time, on two threads, so that it doesn't hold up the pipeline.
+-->
+<clickhouse>
+    <backups>
+        <allowed_path>/var/lib/clickhouse/backups/</allowed_path>
+        <allow_concurrent_backups>false</allow_concurrent_backups>
+        <allow_concurrent_restores>false</allow_concurrent_restores>
+    </backups>
+    <backup_threads>2</backup_threads>
+    <restore_threads>2</restore_threads>
+</clickhouse>

@@ -4,7 +4,7 @@
 #
 #   docker compose up -d --wait            # start, and wait until healthy
 #   docker compose logs -f capture normalizer sink
-#   curl -s localhost:9108/metrics | grep pmrt_    # capture; 9109 normalizer, 9110 sink
+#   curl -s localhost:9108/metrics | grep pmrt_    # capture; 9109 normalizer, 9110 sink, 9111 backup
 #
 # Lanes split the markets so capture and the normalizer each use more than one core
 # (src/pmrt/lanes.py, ADR 0017). With LANES=2 in .env, the profile "lanes" adds lane 1's
@@ -169,6 +169,7 @@ services:
       - clickhouse-data:/var/lib/clickhouse
       - ./docker/clickhouse/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
       - ./docker/clickhouse/prometheus.xml:/etc/clickhouse-server/config.d/prometheus.xml:ro
+      - ./docker/clickhouse/backups.xml:/etc/clickhouse-server/config.d/backups.xml:ro
       - ./docker/clickhouse/grafana-user.xml:/etc/clickhouse-server/users.d/grafana-user.xml:ro
     ports:
       - "127.0.0.1:8123:8123" # HTTP, host only
@@ -179,6 +180,31 @@ services:
       interval: 2s
       timeout: 2s
       retries: 90
+    restart: unless-stopped
+
+  backup: # every day, the tables kept for good (ADR 0024); without BACKUP_S3_URL it does nothing
+    image: pmrt-app:local
+    build:
+      context: .
+      dockerfile: docker/pmrt.Dockerfile
+    command: ["pmrt.backup"]
+    user: "101:101" # as ClickHouse, whose folder for backups they share
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    environment:
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-pmrt}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set it in .env}
+      BACKUP_S3_URL: ${BACKUP_S3_URL:-}
+      BACKUP_S3_REGION: ${BACKUP_S3_REGION:-}
+      BACKUP_S3_KEY_ID: ${BACKUP_S3_KEY_ID:-}
+      BACKUP_S3_SECRET: ${BACKUP_S3_SECRET:-}
+      METRICS_PORT: "9111"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    ports:
+      - "127.0.0.1:9111:9111"
     restart: unless-stopped
 
   # --- monitoring (profile) ---------------------------------------------------------

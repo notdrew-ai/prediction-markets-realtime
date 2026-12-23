@@ -427,6 +427,43 @@ tests:
               summary: "ClickHouse's hourly views have been failing for hours"
               runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#hourlyviewsfailing
 
+  - name: 26 hours without a backup warns; one a day doesn't
+    interval: 4m
+    input_series:
+      - series: 'pmrt_backup_on{job="backup", instance="backup:9111"}'
+        values: "1x800"
+      - series: 'pmrt_backup_newest_timestamp_seconds{job="backup", instance="backup:9111"}'
+        values: "0x359 86400x440" # one at the start, one a day later, then none
+    alert_rule_test:
+      - eval_time: 24h
+        alertname: BackupStale
+        exp_alerts: []
+      - eval_time: 49h50m # nearly 26 hours after the second
+        alertname: BackupStale
+        exp_alerts: []
+      - eval_time: 50h30m
+        alertname: BackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: backup
+              instance: backup:9111
+            exp_annotations:
+              summary: No backup has been completed for 26 hours
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#backupstale
+
+  - name: no backups, on a host where they aren't set up, is no alert
+    interval: 4m
+    input_series:
+      - series: 'pmrt_backup_on{job="backup", instance="backup:9111"}'
+        values: "0x950"
+      - series: 'pmrt_backup_newest_timestamp_seconds{job="backup", instance="backup:9111"}'
+        values: "0x950"
+    alert_rule_test:
+      - eval_time: 60h
+        alertname: BackupStale
+        exp_alerts: []
+
   - name: the watchdog always fires
     interval: 15s
     input_series: []

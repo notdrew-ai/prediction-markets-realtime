@@ -1,0 +1,15 @@
+# A stand-in for the bucket that backups go to, for tests only (scripts/backup_test.sh): an S3
+# server that checks each request's signature, its region included, as Backblaze B2 does.
+services:
+  s3:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    entrypoint: ["/bin/sh", "-c", "mkdir -p /data/backups && exec minio server /data"] # /data/backups is the bucket
+    environment:
+      MINIO_ROOT_USER: ${BACKUP_S3_KEY_ID:?set it in .env}
+      MINIO_ROOT_PASSWORD: ${BACKUP_S3_SECRET:?set it in .env}
+      MINIO_SITE_REGION: ${BACKUP_S3_REGION:?set it in .env}
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 2s
+      timeout: 5s
+      retries: 60

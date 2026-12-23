@@ -69,8 +69,8 @@ lane 1's services whenever `.env` says `LANES=2`.
 ## 5. Let GitHub Actions deploy, with your approval (once)
 
 The [`Server` workflow](../.github/workflows/server.yml) can ask the server for `status`,
-`deploy`, `rollback`, `drill`, `measure`, `profile` or `data`, and nothing else, and each run
-waits until you approve it ([ADR 0018](../docs/adr/0018-approved-deploys.md)).
+`deploy`, `rollback`, `drill`, `measure`, `profile`, `data` or `restore-drill`, and nothing else,
+and each run waits until you approve it ([ADR 0018](../docs/adr/0018-approved-deploys.md)).
 
 1. On GitHub: Settings → Environments → New environment, named `production`. Turn on
    **Required reviewers** and add yourself. Under **Deployment branches and tags**, choose
@@ -128,6 +128,35 @@ free.
    showing it. To replace one later, put its name after the command: `NTFY_TOPIC` or
    `HEARTBEAT_URL`.
 4. **Try it:** Actions → **Server** → `drill`. The phone must ring within 10 minutes.
+
+## Backups
+
+Every day the tables kept for good go to a private bucket at Backblaze B2
+([ADR 0024](../docs/adr/0024-backups.md)): about 3 GB a month, and the first 10 GB are free,
+without a card.
+
+1. **An account:** [backblaze.com](https://www.backblaze.com/sign-up/cloud-storage), B2 Cloud
+   Storage. Choose the region when you sign up; it can't be changed later.
+2. **A bucket:** Buckets → **Create a Bucket**, any name nobody has taken yet, **Private**. Leave
+   Object Lock off.
+3. **A key for that bucket only:** Application Keys → **Add a New Application Key**. Under **Allow
+   Access to Bucket(s)** pick the bucket, and **Read and Write**. It shows a keyID and an
+   applicationKey, the second one only once, so leave the page open.
+4. **Tell the server:**
+
+   ```powershell
+   ssh -t -i $HOME\.ssh\pmrt_vps pmrt@<server-ip> "bash /opt/pmrt/infra/vm/backups.sh"
+   ```
+
+   It asks for the two, without showing them, checks them with Backblaze, saves them in `.env`
+   with the bucket's address, and starts the first backup.
+5. **See that it restores:** Actions → **Server** → `restore-drill`. It downloads the newest backup
+   into an empty, throwaway ClickHouse and compares every table. `status` says how old the newest
+   one is, and `BackupStale` rings your phone after 26 hours without one.
+
+To turn backups off, take the four `BACKUP_S3_` lines out of `/opt/pmrt/.env` and deploy. To bring
+the data back after losing the server, see
+[the runbook](../docs/runbook.md#restoring-a-backup).
 
 ## Dashboards
 

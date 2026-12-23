@@ -126,8 +126,12 @@ jobs:
       - name: Build the services' image
         run: docker compose build capture normalizer sink
 
+      - name: Backups (taken, tried, lost with the disk, and restored)
+        run: scripts/backup_test.sh
+
       - name: Logs on failure
         if: failure()
         run: |
           docker compose --profile monitoring ps -a
           docker compose --profile monitoring logs --no-color redpanda clickhouse prometheus grafana | tail -n 300
+          docker compose -f compose.yaml -f docker/s3.compose.yaml logs --no-color s3 | tail -n 50 || true

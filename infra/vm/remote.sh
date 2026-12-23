@@ -12,6 +12,7 @@
 #   measure <start> <hours>   what the platform did then: load, CPU, lag, gaps (pmrt.hostreport)
 #   profile <service>   where that service spends its time now (infra/vm/profile.py)
 #   data                what's stored, in counts: how complete each day is (infra/vm/data.sh)
+#   restore-drill       the newest backup, into an empty ClickHouse (infra/vm/restore-drill.sh)
 #
 # Everything it prints lands in a public Actions log, so it prints no address, no setting
 # from .env and no service's own log lines.
@@ -61,6 +62,7 @@ phone() { # what the alert log has sent since it started: counts only
 }
 
 status() {
+  local backups
   cd "$DIR"
   echo "Commit: $(git log -1 --format='%h, %cs: %s')"
   echo "Server: $(uptime -p), load$(uptime | sed 's/.*load average://')"
@@ -76,6 +78,9 @@ status() {
   ask "Normalizer behind, in seconds" \
     'timestamp(pmrt_normalizer_newest_received_timestamp_seconds) - pmrt_normalizer_newest_received_timestamp_seconds'
   ask "Rows stored a second" 'sum(rate(pmrt_sink_rows_total[5m]))'
+  backups=$(ask "Hours since the newest backup" \
+    '(time() - pmrt_backup_newest_timestamp_seconds) / 3600 and pmrt_backup_on == 1')
+  echo "${backups:-Backups: off (no BACKUP_S3_URL)}"
   ask "Gaps recorded in the last 24 hours" 'sum(increase(pmrt_normalizer_rows_total{kind="gap"}[24h]))'
   echo "Alerts firing: $(curl -fsS -m 10 "$PROMETHEUS/api/v1/alerts" | jq -r '
     [.data.alerts[] | select(.state == "firing" and .labels.severity != "none") | .labels.alertname]
@@ -112,9 +117,10 @@ main() {
       python3 "$DIR/infra/vm/profile.py" "${request#profile }"
       ;;
     data) bash "$DIR/infra/vm/data.sh" ;;
+    restore-drill) detached bash "$DIR/infra/vm/restore-drill.sh" ;;
     *)
       echo "Not allowed. This key can ask for: status, deploy, rollback <commit>, drill," \
-        "measure <start> <hours>, profile <service>, data"
+        "measure <start> <hours>, profile <service>, data, restore-drill"
       exit 1
       ;;
   esac

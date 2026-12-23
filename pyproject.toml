@@ -8,6 +8,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "Andrew Asmar" }]
 requires-python = ">=3.12,<3.14"
 dependencies = [
+    "boto3>=1.40,<2",
     "confluent-kafka>=2.16,<3",
     "orjson>=3.13,<4",
     "picows>=2.3,<3",

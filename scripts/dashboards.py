@@ -389,6 +389,39 @@ LIMIT 28
             ),
         ],
     ),
+    Row(
+        "Backups",
+        [
+            Panel(
+                "Newest backup, age",
+                [Q("time() - (pmrt_backup_newest_timestamp_seconds > 0)")],
+                "Taken every day at 09:45 UTC, of the tables kept for good; an alert at 26 hours. "
+                "Empty while backups aren't set up",
+                "s",
+                "stat",
+                height=4,
+                thresholds=[(None, "green"), (26 * 3600, "red")],
+            ),
+            Panel(
+                "Newest full one, age",
+                [Q("time() - (pmrt_backup_full_timestamp_seconds > 0)")],
+                "Taken every week, and restored and compared before it counts",
+                "s",
+                "stat",
+                height=4,
+                thresholds=[(None, "green"), (8 * 86400, "yellow")],
+            ),
+            Panel(
+                "In the bucket",
+                [Q("pmrt_backup_stored_bytes")],
+                "Everything the backups take up; Backblaze's first 10 GB are free",
+                "decbytes",
+                "stat",
+                height=4,
+                thresholds=[(None, "green"), (9e9, "yellow")],
+            ),
+        ],
+    ),
 ]
 
 

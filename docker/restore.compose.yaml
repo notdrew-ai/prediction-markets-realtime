@@ -1,0 +1,41 @@
+# Restores the newest backup from the bucket into a second ClickHouse, empty and there for a
+# few minutes (infra/vm/restore-drill.sh). It has the real one's image, none of its data, and
+# no port outside Docker's network.
+#
+#   docker compose -f compose.yaml -f docker/restore.compose.yaml run --rm restore
+services:
+  clickhouse-fresh:
+    image: clickhouse/clickhouse-server:26.8
+    environment:
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-pmrt}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set it in .env}
+    volumes:
+      - fresh-data:/var/lib/clickhouse
+      - ./docker/clickhouse/backups.xml:/etc/clickhouse-server/config.d/backups.xml:ro
+    mem_limit: 3g # it shares the server with the real one
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"]
+      interval: 2s
+      timeout: 2s
+      retries: 90
+
+  restore:
+    image: pmrt-app:local
+    command: ["pmrt.backup", "restore"]
+    user: "101:101"
+    depends_on:
+      clickhouse-fresh:
+        condition: service_healthy
+    environment:
+      CLICKHOUSE_URL: http://clickhouse-fresh:8123
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-pmrt}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set it in .env}
+      BACKUP_S3_URL: ${BACKUP_S3_URL:-}
+      BACKUP_S3_REGION: ${BACKUP_S3_REGION:-}
+      BACKUP_S3_KEY_ID: ${BACKUP_S3_KEY_ID:-}
+      BACKUP_S3_SECRET: ${BACKUP_S3_SECRET:-}
+    volumes:
+      - fresh-data:/var/lib/clickhouse
+
+volumes:
+  fresh-data:
