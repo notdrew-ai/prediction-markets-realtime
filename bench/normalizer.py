@@ -12,7 +12,8 @@ def threads():
         k = name if int(t) != os.getpid() else "main"; out[k] = out.get(k, 0) + (int(r[11]) + int(r[12])) / os.sysconf("SC_CLK_TCK")
     return out
 consumer = Consumer({"bootstrap.servers": brokers, "group.id": "g", "enable.auto.commit": False, "fetch.wait.max.ms": 100, "max.partition.fetch.bytes": 16 << 20, "log_level": 0, **(eval(sys.argv[3]) if len(sys.argv) > 3 else {})})
-producer = Producer({"bootstrap.servers": brokers, "acks": "all", "enable.idempotence": True, "compression.type": "zstd", "linger.ms": 50, "message.max.bytes": 4 << 20, "queue.buffering.max.messages": 1_000_000, "log_level": 0, "delivery.report.only.error": True})
+new = not hasattr(Normalizer, "checkpoint")
+def make(**more): return Producer({"bootstrap.servers": brokers, "acks": "all", "enable.idempotence": True, "compression.type": "zstd", "linger.ms": 50, "message.max.bytes": 4 << 20, "queue.buffering.max.messages": 1_000_000, "log_level": 0, **more})
 class C:
     def __init__(self, c): self.c = c
     def subscribe(self, *a, **k): pass
@@ -24,7 +25,7 @@ class C:
             return out
 consumer.assign([TopicPartition("pm.raw.v1", 0, 0)])
 consumer = C(consumer)
-n = Normalizer(consumer, producer)
+n = Normalizer(consumer, make(), rollups=make(**{"linger.ms": 1000, "batch.size": 4 << 20})) if new else Normalizer(consumer, make(**{"delivery.report.only.error": True}))
 state = {}
 def watch():
     while n.records < 7900 + 5000: time.sleep(0.2)

@@ -1,13 +1,20 @@
-name: Scratch (CPU per frame, before and after)
+name: Scratch (before and after, with a quick and a slow broker)
 on:
   push:
     branches: [scratch/bench]
 permissions:
   contents: read
+env:
+  AFTER: capture/five-on-the-way
 jobs:
   bench:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [cpu, capture, normalizer]
+    name: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -15,10 +22,14 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - name: Get both versions
         run: |
-          git fetch -q origin main capture/rounds
+          git fetch -q origin main "$AFTER"
           git worktree add -q /tmp/before origin/main
-          git worktree add -q /tmp/after origin/capture/rounds
+          git worktree add -q /tmp/after "origin/$AFTER"
           (cd /tmp/before && uv sync -q --frozen && git log -1 --format='before: %h %s')
           (cd /tmp/after && uv sync -q --frozen && git log -1 --format='after: %h %s')
-      - name: CPU per frame (capture) and per record (normalizer)
+      - name: CPU per frame (capture) and per record (normalizer), with a quick broker
+        if: matrix.part == 'cpu'
         run: bash bench/run.sh /tmp/before /tmp/after
+      - name: How soon it's in the broker, by how long the broker takes to answer
+        if: matrix.part != 'cpu'
+        run: bash bench/slow/run.sh ${{ matrix.part }} /tmp/before /tmp/after
