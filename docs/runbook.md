@@ -106,8 +106,8 @@ minutes ago (warning) or 15 minutes ago (critical), while that lane's capture is
 
 - CPU: each lane's normalizer is one process on one core; `pmrt:process_cpu:cores` near
   1.0 for a lane means it's at its limit (the feed peaks near 18k records a second; on two
-  shared cores it keeps up to about 15-16k, on the VPS's slower cores about 7k). More lanes
-  (ADR 0017) spread the work, if the host has cores to spare.
+  shared cores it keeps up to about 15-16k, on the VPS's slower cores about 8k a lane). More
+  lanes (ADR 0017) spread the work, if the host has cores to spare.
 - Right after a restart it's expected for a few minutes: it resumes from its checkpoint.
 - Raw records are kept 6 hours: behind for longer than that would lose data.
 

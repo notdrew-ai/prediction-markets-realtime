@@ -47,4 +47,6 @@ while everything else breaks.
 
 On the server, `infra/vm/drill.sh` proves the switch for real: it stops the whole stack,
 reads the topic until the phone has been told, starts the stack again and waits for the
-all-clear. It fails if that took more than 10 minutes.
+all-clear. It fails if that took more than 10 minutes. The first one, on 2026-12-23: the phone
+rang 6 min 19 s after the stop, and had the all-clear 21 s after the restart
+([51364727420](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51364727420)).

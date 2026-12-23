@@ -74,6 +74,49 @@ def test_cpu_per_frame_is_from_the_busiest_minutes_and_each_lanes_own_frames():
     assert report["cores"]["sink"]["max"] == 0.2
 
 
+def test_cpu_and_delay_by_load_are_the_usual_minutes_of_each_lane():
+    n = 61
+    report = hostreport.report(
+        answers(
+            pmrt_capture_frames_total=[
+                ({"lane": "0"}, [4100.0] * 40 + [6900.0] * 18 + [2000.0] * 3),
+                ({"lane": "1"}, [3000.0] * n),
+            ],
+            **{
+                "pmrt:process_cpu:cores": [
+                    ({"job": "capture", "lane": "0"}, [0.4] * 40 + [0.6] * 18 + [0.2] * 3),
+                    # a restart in two of the minutes
+                    ({"job": "normalizer", "lane": "0"}, [0.5] * 38 + [3.0] * 2 + [0.8] * 18 + [0.2] * 3),
+                ],
+                "receive_to_processed_seconds_bucket[1m]": [({"lane": "0"}, [0.5] * 40 + [2.5] * 21)],
+                'mode!="idle"': [({}, [2.0] * 40 + [3.0] * 21)],
+            },
+        ),
+        START,
+        START + 3600,
+    )
+    by_load = report["the_usual_minute_by_load"]
+    assert by_load["lane 0"] == {  # and nothing about the three minutes at 2,000
+        "4000-5000 a second": {
+            "minutes": 40,
+            "capture, cores": 0.4,
+            "normalizer, cores": 0.5,
+            "seconds behind, p99": 0.5,
+        },
+        "6000-7000 a second": {
+            "minutes": 18,
+            "capture, cores": 0.6,
+            "normalizer, cores": 0.8,
+            "seconds behind, p99": 2.5,
+        },
+    }
+    assert by_load["lane 1"] == {"3000-4000 a second": {"minutes": 61}}
+    assert by_load["host"] == {
+        "7000-8000 a second": {"minutes": 40, "cores busy": 2.0},
+        "9000-10000 a second": {"minutes": 18, "cores busy": 3.0},
+    }
+
+
 def test_the_share_of_minutes_streaming_counts_missing_ones():
     rows = [({"lane": "0"}, [5.0] * 61), ({"lane": "1"}, [5.0] * 50 + [0.0] * 5)]  # then nothing
     report = hostreport.report(answers(pmrt_capture_frames_total=rows), START, START + 3600)
