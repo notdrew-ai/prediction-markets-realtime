@@ -23,6 +23,7 @@ TOPICS = {
     "depth_1m": "pm.depth_1m.v1",
     "book_15m": "pm.books_15m.v1",
     "liquidity_1h": "pm.liquidity_1h.v1",
+    "coverage_1m": "pm.coverage_1m.v1",
     "gap": "pm.gaps.v1",
     "lifecycle": "pm.lifecycle.v1",
     "outcome": "pm.outcomes.v1",
@@ -211,6 +212,19 @@ def liquidity_1h(
         "trades": trades,
         "volume": round(shares, 6),
         "volume_usd": round(usd, 6),
+    }
+
+
+def coverage_1m(lane: int, minute: int, frames: int, books: int, unsynced: int) -> dict[str, Any]:
+    """What one lane's capture delivered in a minute, by receive time: its frames, and how
+    many of its books were out of date at the end of it. No row: no frames that minute."""
+    return {
+        "id": event_id("coverage_1m", lane, minute),
+        "lane": lane,
+        "minute": minute,
+        "frames": frames,
+        "books": books,
+        "books_unsynced": unsynced,
     }
 
 

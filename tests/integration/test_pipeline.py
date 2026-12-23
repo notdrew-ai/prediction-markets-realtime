@@ -20,6 +20,7 @@ from typing import Any
 import orjson
 import pytest
 
+from pmrt import lanes
 from pmrt.capture.frames import Session
 from pmrt.kafka import DERIVED_CONFIG, client_config, ensure_topics
 from pmrt.normalize import derived
@@ -36,6 +37,7 @@ CLICKHOUSE = os.environ.get("CLICKHOUSE_URL")
 pytestmark = pytest.mark.skipif(
     not (BROKERS and CLICKHOUSE), reason="needs a broker and ClickHouse: set KAFKA_BROKERS and CLICKHOUSE_URL"
 )
+TEST_LANE = 7  # the pipeline test's coverage rows, apart from the other tests'
 MIN = 60_000
 HOUR = 60 * MIN
 # What makes a row the same row in each table (its sorting key; the id is made of it).
@@ -181,7 +183,7 @@ def normalize(topic: str, expected: int) -> Recording:
     group = f"test-normalizer-{uuid.uuid4().hex[:8]}"
     consumer = Consumer(client_config(BROKERS, **{"group.id": group, "enable.auto.commit": False}))
     producer = Producer(client_config(BROKERS, **{"acks": "all", "enable.idempotence": True}))
-    normalizer = Recording(consumer, producer, raw_topic=topic)
+    normalizer = Recording(consumer, producer, raw_topic=topic, lane=TEST_LANE)
     deadline = time.monotonic() + 60
     normalizer.run(lambda: normalizer.records >= expected or time.monotonic() > deadline)
     consumer.close()
@@ -223,6 +225,8 @@ def stored(ch: ClickHouseHttp, table: str, ids: dict[str, str]) -> tuple[int, in
     """(rows, rows after FINAL) of this test's markets or tokens."""
     if table in ("pm.lifecycle", "pm.gaps"):
         where = f"market IN ('{ids['m1']}', '{ids['m2']}')"
+    elif table == "pm.coverage_1m":
+        where = f"lane = {TEST_LANE}"
     else:
         where = f"asset_id IN ('{ids['a1']}', '{ids['a2']}', '{ids['b1']}')"
     raw = int(ch.query(f"SELECT count() FROM {table} WHERE {where}"))  # noqa: S608 (test ids)
@@ -232,7 +236,7 @@ def stored(ch: ClickHouseHttp, table: str, ids: dict[str, str]) -> tuple[int, in
 
 def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
     ch = clickhouse()
-    assert apply_schema(ch) == 13
+    assert apply_schema(ch) == 16
     apply_schema(ch)  # idempotent
 
     tag = uuid.uuid4().hex[:8]
@@ -249,6 +253,7 @@ def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
     )
     assert len(published["pm.books_15m"]) == 3  # every token's book at the boundary
     assert len(published["pm.liquidity_1h"]) == 3  # and its liquidity, as it's on the hour
+    assert len(published["pm.coverage_1m"]) == 3  # frames came in over three minutes
 
     load(ch)
     for table, rows in published.items():
@@ -283,6 +288,7 @@ def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
     tokens = f"asset_id IN ('{ids['a1']}', '{ids['a2']}', '{ids['b1']}')"
     markets = f"market IN ('{ids['m1']}', '{ids['m2']}')"
     where = {table: markets if table in ("pm.lifecycle", "pm.gaps") else tokens for table in IDENTITY_SQL}
+    where["pm.coverage_1m"] = f"lane = {TEST_LANE}"
     result = compare(normalizer.expected.tables(), stored_fingerprints(ch, where))
     assert result["ok"], result
     lifecycle = ch.query(
@@ -381,6 +387,66 @@ def test_a_resolved_markets_books_from_before_its_end_are_kept_and_come_back_in_
     ]
     plan = ch.query("EXPLAIN SELECT * FROM pm.resolved_markets")
     assert not {"pm.tob", "pm.depth_1m", "pm.books_15m"} & set(re.findall(r"pm\.\w+", plan)), plan
+
+
+def test_a_days_completeness_is_counted_per_lane_and_matches_the_gaps_table():
+    """Yesterday with two lanes: lane 1 lost half an hour, and three of its connections closed."""
+    ch = clickhouse()
+    apply_schema(ch)
+    tag = uuid.uuid4().hex[:8]
+    day = 24 * HOUR
+    yesterday = (int(time.time() * 1000) // day - 1) * day
+    ch.query("DELETE FROM pm.coverage_1m WHERE lane != 1000")  # the other test's lane would count as one
+    coverage = [
+        derived.coverage_1m(lane, yesterday + minute * MIN, 100, 50, 50 if lane and minute < 141 else 0)
+        for lane in (0, 1)
+        for minute in range(1_440)
+        if not (lane == 1 and 600 <= minute < 630)
+    ]
+    gaps = [
+        derived.session_gap(f"l1c-{tag}-{n}", (yesterday + n * HOUR) * 1_000_000, end * 1_000_000, "1006")
+        for n, end in (
+            (1, yesterday + HOUR + 2_500),
+            (2, yesterday + 2 * HOUR + 4_000),
+            (23, yesterday + day),
+        )
+    ]
+    market_id = next(str(n) for n in range(100) if lanes.lane_of(str(n), 2) == 1)
+    info = {"condition_id": f"m-{tag}", "id": market_id, "question": "?", "category": "epl"}
+    trades = [
+        derived.trade(
+            {"market": f"m-{tag}", "asset_id": f"a-{tag}"}, 400_000, 5.0, yesterday + n, f"{tag}:{n}"
+        )
+        for n in range(7)
+    ]
+    for table, rows in {
+        "pm.coverage_1m": coverage,
+        "pm.gaps": gaps,
+        "pm.outcomes": [derived.outcome(f"a-{tag}", 0, "Yes", info, 1)],
+        "pm.trades": trades,
+    }.items():
+        ch.insert(table, [orjson.dumps(row) for row in rows])
+    ch.query("SYSTEM REFRESH VIEW pm.count_coverage")
+    ch.query("SYSTEM WAIT VIEW pm.count_coverage")
+
+    where = f"day = toDate(fromUnixTimestamp64Milli({yesterday}, 'UTC'))"
+    found = ch.query(
+        "SELECT lane, minutes_streaming, gaps, gap_seconds, round(unsynced_share, 4), trades_rows "  # noqa: S608
+        f"FROM pm.coverage_daily FINAL WHERE {where} ORDER BY lane FORMAT TSV"
+    ).splitlines()
+    assert found[0].split("\t")[:2] == ["0", "1440"]
+    # The gaps and the trades as their own tables have them, other tests' included
+    listed = ch.query(
+        "SELECT count(), sum(seconds) FROM pm.gaps FINAL WHERE conn LIKE 'l1c%' "  # noqa: S608
+        f"AND intDiv(from_ns, 1000000) BETWEEN {yesterday} AND {yesterday + day - 1} FORMAT TSV"
+    ).split()
+    traded = ch.query(
+        "SELECT count() FROM pm.trades WHERE asset_id IN "  # noqa: S608
+        "(SELECT asset_id FROM pm.outcomes FINAL WHERE CRC32(market_id) % 2 = 1) "
+        f"AND ts BETWEEN {yesterday} AND {yesterday + day - 1} FORMAT TSV"
+    ).strip()
+    assert int(listed[0]) >= 3 and int(traded) >= 7
+    assert found[1].split("\t") == ["1", "1410", *listed, "0.1", traded]
 
 
 def dead_lettered(raw_topic: str) -> list[bytes]:

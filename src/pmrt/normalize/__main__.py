@@ -113,6 +113,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         consumer,
         producer,
         raw_topic=args.topic,
+        lane=args.lane,
         checkpoint_path=args.checkpoint_path,
         checkpoint_every_s=args.checkpoint_every_s,
     )

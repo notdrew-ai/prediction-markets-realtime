@@ -14,8 +14,8 @@ the new total size; 0 removes the level). Two independent checks run on each one
 
 Derived events (``derived``) go to ``emit``: trades; top-of-book changes, once per
 message; depth at the end of each minute in which a token changed; every book every
-15 minutes, and every token's liquidity and last trade on the hour; gaps; and market
-lifecycle events. Minute, quarter-hour and hourly rows are exact:
+15 minutes, and every token's liquidity and last trade on the hour; what was received,
+every minute; gaps; and market lifecycle events. Minute, quarter-hour and hourly rows are exact:
 a token's row is written just before its first change in a later period (so the book
 is still as it was when the period ended), and a sweep driven by the newest event time
 writes the rest once ``lateness_ms`` has passed. A late change re-writes its row under
@@ -44,6 +44,7 @@ from pmrt.normalize.histogram import LagHistogram
 Emit = Callable[[str, dict[str, Any]], None]
 RECENT_MARKETS = 50_000  # lifecycle events are de-duplicated against this many recent markets
 STATE_VERSION = 2  # of Processor.state(); restore() also reads 1 (levels as [price, size] lists)
+MINUTE_NS = derived.MINUTE_MS * 1_000_000
 QUIET_MS = 60_000  # a connection that delivered nothing for this long before a boundary may be dead
 RECENT_TRADES = 20_000  # recent trades kept for the identical-trade metric
 MINUTES_KEPT = 7 * 24 * 60  # per-minute activity counts kept for the summary
@@ -75,6 +76,7 @@ class Processor:
         self,
         emit: Emit | None = None,
         *,
+        lane: int = 0,
         lateness_ms: int = 5_000,
         on_bad: Callable[[str, bytes, str], None] | None = None,
         check_entries: bool = False,
@@ -87,6 +89,7 @@ class Processor:
         # (sent just before the change they describe).
         self.check_entries = check_entries
         self.check_bba = check_bba
+        self.lane = lane  # whose records these are (pmrt.lanes), for the coverage rows
         self.on_bad = on_bad  # (conn, payload, reason) for frames that can't be read
         self.lateness_ms = lateness_ms
         self.tracks: dict[str, Track] = {}
@@ -123,6 +126,8 @@ class Processor:
         self.swept_minute: int | None = None
         self.swept_quarter: int | None = None
         self.next_sweep_ms = 0  # event time before which there's nothing to sweep
+        self.minute_end_ns = 0  # the minute frames are being received in ends here ...
+        self.minute_frames = 0  # ... and began at this count of frames
         self.first_ms: int | None = None
         self.last_ms: int | None = None
 
@@ -161,6 +166,7 @@ class Processor:
             "unsynced": sorted(self.unsynced),
             "closed_at": {conn: [ns, reason] for conn, (ns, reason) in self.closed_at.items()},
             "last_recv_ns": self.last_recv_ns,
+            "receiving": [self.minute_end_ns, self.counts["frames"] - self.minute_frames],
             "clock": self.clock,
             "swept_minute": self.swept_minute,
             "swept_quarter": self.swept_quarter,
@@ -195,6 +201,8 @@ class Processor:
         self.unsynced = set(state["unsynced"])
         self.closed_at = {conn: (ns, reason) for conn, (ns, reason) in state["closed_at"].items()}
         self.last_recv_ns = dict(state["last_recv_ns"])
+        self.minute_end_ns, so_far = state.get("receiving", (0, 0))
+        self.minute_frames = self.counts["frames"] - so_far
         self.clock, self.swept_minute, self.swept_quarter = (
             state["clock"],
             state["swept_minute"],
@@ -221,6 +229,8 @@ class Processor:
             return
         if recv_ns:
             self.last_recv_ns[conn] = recv_ns
+            if recv_ns >= self.minute_end_ns:
+                self._next_minute(recv_ns)
         self.counts["frames"] += 1
         if payload.endswith(BEST_BID_ASK) and not self.check_bba:
             self.events["best_bid_ask"] += 1  # a frame in six, and only a diagnostic reads them
@@ -246,12 +256,27 @@ class Processor:
         """Write the rows still open (end of a replay or a clean shutdown): each token's
         depth for its last minute, and its book at any quarter-hour boundary it has passed
         without a row yet. A token with a boundary still unwritten hasn't changed since
-        (a change writes it first), so its book now is its book at that boundary."""
+        (a change writes it first), so its book now is its book at that boundary. And the
+        minute being received, which is written again, complete, if more frames follow."""
+        self._write_coverage()
         quarter = self.clock // derived.QUARTER_MS if self.clock is not None else None
         for track in self.tracks.values():
             self._write_depth(track)
             if quarter is not None:
                 self._write_books_until(track, quarter)
+
+    def _next_minute(self, recv_ns: int) -> None:
+        """The first frame received in a new minute."""
+        self._write_coverage()
+        self.minute_end_ns = (recv_ns // MINUTE_NS + 1) * MINUTE_NS
+        self.minute_frames = self.counts["frames"]
+
+    def _write_coverage(self) -> None:
+        if self.minute_end_ns:
+            minute = (self.minute_end_ns - MINUTE_NS) // 1_000_000
+            frames = self.counts["frames"] - self.minute_frames
+            row = derived.coverage_1m(self.lane, minute, frames, len(self.tracks), len(self.unsynced))
+            self._emit("coverage_1m", row)
 
     def _control(self, conn: str, payload: bytes, recv_ns: int) -> None:
         try:

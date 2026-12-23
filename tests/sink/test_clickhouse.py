@@ -80,8 +80,8 @@ def test_every_topic_has_a_table_in_the_schema():
         m.group(1) for s in schema_statements() if (m := re.match(r"CREATE TABLE IF NOT EXISTS (\S+)", s))
     }
     assert set(TABLE_FOR_TOPIC) == set(TOPICS.values())
-    # One more is filled by ClickHouse itself, from books_15m
-    assert set(TABLE_FOR_TOPIC.values()) == created - {"pm.books_before_end"}
+    # Two more are filled by ClickHouse itself, every hour, from the others
+    assert set(TABLE_FOR_TOPIC.values()) == created - {"pm.books_before_end", "pm.coverage_daily"}
     assert TABLE_FOR_TOPIC["pm.books_15m.v1"] == "pm.books_15m"
     assert TABLE_FOR_TOPIC["pm.liquidity_1h.v1"] == "pm.liquidity_1h"
 

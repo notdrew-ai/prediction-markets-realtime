@@ -125,7 +125,8 @@ def test_rows_go_to_their_topics_keyed_by_market_and_commits_follow_delivery():
     )
     topics = {row["topic"] for row in producer.delivered}
     assert {"pm.tob.v1", "pm.trades.v1", "pm.depth_1m.v1"} <= topics
-    assert all(row["key"] == b"m" for row in producer.delivered)
+    assert {row["key"] for row in producer.delivered if row["topic"] != "pm.coverage_1m.v1"} == {b"m"}
+    assert {row["key"] for row in producer.delivered if row["topic"] == "pm.coverage_1m.v1"} == {b"0"}  # lane
     assert consumer.subscribed == ["pm.raw.v1"]
     assert consumer.commits and all(queued == 0 for queued in consumer.commits)  # delivered first
     assert normalizer.records == 3 and normalizer.published == len(producer.delivered)

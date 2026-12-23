@@ -69,6 +69,7 @@ at 70% and 85%.
   6-day ones are the earliest.
 - The hourly rows start when this is deployed. Hours before that can be rebuilt from
   `pm.books_15m` until those books expire.
-- `BooksNotKept` warns when ClickHouse hasn't copied for 6 hours; there are 14 days to fix it.
+- An alert warns when ClickHouse's hourly copy has been failing for hours (HourlyViewsFailing);
+  there are 14 days to fix it.
 - A sink outage of more than 12 hours would now lose derived rows (24 before). The phone
   rings after 10 minutes of one.

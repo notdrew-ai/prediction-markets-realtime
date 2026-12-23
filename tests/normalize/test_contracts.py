@@ -94,6 +94,7 @@ def every_kind_of_row():
                 },
             ]
         ),
+        1_000_000_000,
     )
     p.record("c0", CONTROL, orjson.dumps({"event": "closed", "reason": "1001 server shutting down"}), 1)
     p.record("c0", CONTROL, orjson.dumps({"event": "subscribed"}), 2_000_000_001)

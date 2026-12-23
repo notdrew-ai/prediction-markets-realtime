@@ -216,6 +216,125 @@ ENGINE = ReplacingMergeTree(_inserted)
 PARTITION BY toYYYYMM(fromUnixTimestamp64Milli(at))
 ORDER BY (asset_id, at);
 
+-- What each lane's capture received, one row a minute, by receive time (ADR 0022). A minute
+-- with no row had no frames. books_unsynced: books whose connection had closed and not sent
+-- a new snapshot yet, at the end of the minute. If a minute is written twice (the normalizer
+-- stopped during it), the row with more frames is the complete one.
+CREATE TABLE IF NOT EXISTS pm.coverage_1m
+(
+    id String EPHEMERAL,
+    lane UInt8,
+    minute Int64 CODEC(DoubleDelta, ZSTD(1)),
+    time DateTime64(3, 'UTC') ALIAS fromUnixTimestamp64Milli(minute),
+    frames UInt32 CODEC(ZSTD(1)),
+    books UInt32 CODEC(ZSTD(1)),
+    books_unsynced UInt32 CODEC(ZSTD(1)),
+    _inserted DateTime64(3, 'UTC') DEFAULT now64(3) CODEC(ZSTD(1))
+)
+ENGINE = ReplacingMergeTree(frames)
+ORDER BY (lane, minute);
+
+-- How complete each day (UTC) is, per lane: what to check before trusting a time window.
+-- minutes_streaming is out of 1,440. A gap is a connection that closed and came back, on the
+-- day it closed (pm.gaps has each one). unsynced_share: of all books, minute by minute, how
+-- many were out of date. Then the rows each table holds for the lane's markets.
+CREATE TABLE IF NOT EXISTS pm.coverage_daily
+(
+    day Date,
+    lane UInt8,
+    minutes_streaming UInt16,
+    frames UInt64,
+    gaps UInt32,
+    gap_seconds Float64,
+    unsynced_share Float64,
+    tob_rows UInt64,
+    trades_rows UInt64,
+    depth_1m_rows UInt64,
+    books_15m_rows UInt64,
+    liquidity_1h_rows UInt64,
+    _counted DateTime DEFAULT now()
+)
+ENGINE = ReplacingMergeTree(_counted)
+ORDER BY (day, lane);
+
+-- ClickHouse counts today and yesterday again every hour, on one thread so that it doesn't
+-- hold up the pipeline: it goes over every row of two days. A market's lane is the CRC-32
+-- of its id modulo the lanes that ran that day (src/pmrt/lanes.py).
+CREATE MATERIALIZED VIEW IF NOT EXISTS pm.count_coverage
+REFRESH EVERY 1 HOUR OFFSET 35 MINUTE APPEND TO pm.coverage_daily
+AS
+WITH
+    (toUnixTimestamp(toStartOfDay(now('UTC'))) - 86400) * 1000 AS since,
+    minutes AS
+    (
+        SELECT
+            toDate(fromUnixTimestamp64Milli(m.minute, 'UTC')) AS day,
+            m.lane AS lane,
+            count() AS minutes_streaming,
+            sum(m.frames) AS frames,
+            sum(m.books_unsynced) / greatest(sum(m.books), 1) AS unsynced_share
+        FROM pm.coverage_1m AS m FINAL
+        WHERE m.minute >= since AND m.frames > 0
+        GROUP BY day, lane
+    ),
+    closed AS
+    (
+        SELECT
+            toDate(fromUnixTimestamp64Nano(assumeNotNull(from_ns), 'UTC')) AS day,
+            toUInt8OrZero(extract(assumeNotNull(conn), '^l([0-9]+)c')) AS lane,
+            count() AS gaps,
+            sum(assumeNotNull(seconds)) AS gap_seconds
+        FROM pm.gaps FINAL
+        WHERE kind = 'session' AND from_ns >= since * 1000000
+        GROUP BY day, lane
+    ),
+    counted AS
+    (
+        SELECT toDate(fromUnixTimestamp64Milli(ts, 'UTC')) AS day, toString(asset_id) AS asset, 'tob' AS stored, count() AS n
+        FROM pm.tob WHERE ts >= since GROUP BY day, asset
+        UNION ALL
+        SELECT toDate(fromUnixTimestamp64Milli(ts, 'UTC')) AS day, toString(asset_id) AS asset, 'trades' AS stored, count() AS n
+        FROM pm.trades WHERE ts >= since GROUP BY day, asset
+        UNION ALL
+        SELECT toDate(fromUnixTimestamp64Milli(minute, 'UTC')) AS day, toString(asset_id) AS asset, 'depth_1m' AS stored, count() AS n
+        FROM pm.depth_1m WHERE minute >= since GROUP BY day, asset
+        UNION ALL
+        SELECT toDate(fromUnixTimestamp64Milli(at, 'UTC')) AS day, toString(asset_id) AS asset, 'books_15m' AS stored, count() AS n
+        FROM pm.books_15m WHERE at >= since GROUP BY day, asset
+        UNION ALL
+        SELECT toDate(fromUnixTimestamp64Milli(at, 'UTC')) AS day, toString(asset_id) AS asset, 'liquidity_1h' AS stored, count() AS n
+        FROM pm.liquidity_1h WHERE at >= since GROUP BY day, asset
+    ),
+    rows AS
+    (
+        SELECT
+            c.day AS day,
+            toUInt8(CRC32(o.market_id) % l.lanes) AS lane,
+            sumMap(map(c.stored, c.n)) AS n
+        FROM counted AS c
+        INNER JOIN (SELECT asset_id, market_id FROM pm.outcomes FINAL) AS o ON o.asset_id = c.asset
+        INNER JOIN (SELECT day, max(lane) + 1 AS lanes FROM minutes GROUP BY day) AS l ON l.day = c.day
+        GROUP BY day, lane
+    )
+SELECT
+    m.day AS day,
+    m.lane AS lane,
+    m.minutes_streaming AS minutes_streaming,
+    m.frames AS frames,
+    c.gaps AS gaps,
+    c.gap_seconds AS gap_seconds,
+    m.unsynced_share AS unsynced_share,
+    r.n['tob'] AS tob_rows,
+    r.n['trades'] AS trades_rows,
+    r.n['depth_1m'] AS depth_1m_rows,
+    r.n['books_15m'] AS books_15m_rows,
+    r.n['liquidity_1h'] AS liquidity_1h_rows,
+    now() AS _counted
+FROM minutes AS m
+LEFT JOIN closed AS c ON c.day = m.day AND c.lane = m.lane
+LEFT JOIN rows AS r ON r.day = m.day AND r.lane = m.lane
+SETTINGS max_threads = 1;
+
 -- Each token's 15-minute book from 7, 6 and 3 days and 24 hours before its market's
 -- scheduled end, kept for good: books_15m has them for 14 days. (Half of soccer's match
 -- markets are listed less than 7 days before kickoff, so 7 days alone would miss them.)

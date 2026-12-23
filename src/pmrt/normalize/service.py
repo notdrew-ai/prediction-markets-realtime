@@ -42,6 +42,7 @@ class Normalizer:
         producer: Any,
         *,
         raw_topic: str = RAW_TOPIC,
+        lane: int = 0,
         commit_every_s: float = 1.0,
         lateness_ms: int = 5_000,
         on_progress: Callable[[Normalizer], None] | None = None,
@@ -53,7 +54,9 @@ class Normalizer:
         self.raw_topic = raw_topic
         self.commit_every_s = commit_every_s
         self.on_progress = on_progress
-        self.processor = Processor(self._publish, lateness_ms=lateness_ms, on_bad=self._dead_letter)
+        self.processor = Processor(
+            self._publish, lane=lane, lateness_ms=lateness_ms, on_bad=self._dead_letter
+        )
         self.records = 0
         self.published = 0
         self.undelivered = 0  # rows the broker refused for good
@@ -208,7 +211,7 @@ class Normalizer:
 
     def _publish(self, kind: str, row: dict[str, Any]) -> None:
         topic = TOPICS[kind]
-        key = (row.get("market") or row.get("conn") or "").encode()
+        key = str(row.get("market") or row.get("conn") or row.get("lane", "")).encode()
         value = orjson.dumps(row)
         self.json_bytes[kind] = self.json_bytes.get(kind, 0) + len(value)
         while True:

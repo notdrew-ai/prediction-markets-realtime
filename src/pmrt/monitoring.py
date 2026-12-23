@@ -83,12 +83,12 @@ ALLOWED = {
 FORBIDDEN = {
     "AlertsNotDelivered",
     "BooksDisagree",
-    "BooksNotKept",
     "BooksUnsynced",
     "CaptureDroppingRecords",
     "CheckpointStale",
     "ClickHouseInsertsRejected",
     "ClickHouseTooManyParts",
+    "HourlyViewsFailing",
     "NormalizerDeadLetters",
     "NormalizerStalled",
     "RedpandaDiskSpace",
