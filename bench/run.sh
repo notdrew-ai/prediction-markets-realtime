@@ -34,8 +34,4 @@ for round in 1 2 3; do
     capture "after " "$after" "$rate" 10
     capture "after " "$after" "$rate" 20
   done
-  for rate in 4500 9000; do
-    normalizer before "$before" "$rate"
-    normalizer "after " "$after" "$rate"
-  done
 done

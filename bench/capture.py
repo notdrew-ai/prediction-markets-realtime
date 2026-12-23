@@ -34,6 +34,6 @@ async def main():
     t0, a, f0 = time.monotonic(), threads(), total()
     await asyncio.sleep(SECONDS)
     b, d, n = threads(), time.monotonic() - t0, total() - f0
-    print(f"pause {PAUSE:.0f} ms: {n / d:.0f} frames/s; CPU us a frame:", {k: round((b[k] - a.get(k, 0)) / n * 1e6, 1) for k in b if b[k] - a.get(k, 0) > 0.02}, "total", round(sum(b[k] - a.get(k, 0) for k in b) / n * 1e6, 1))
+    print(f"pause {PAUSE:.0f} ms: {n / d:.0f} frames/s; CPU us a frame:", {k: round((b[k] - a.get(k, 0)) / n * 1e6, 1) for k in b if b[k] - a.get(k, 0) > 0.02}, "total", round(sum(b[k] - a.get(k, 0) for k in b) / n * 1e6, 1), flush=True)
     os._exit(0)
 logging.basicConfig(level="ERROR"); uvloop.run(main())
