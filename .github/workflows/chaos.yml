@@ -1,10 +1,12 @@
 name: Chaos test
 
-# Runs the whole platform from compose on the live market channel, breaks each part in
-# turn (kill -9 the normalizer, the sink and capture; ClickHouse down for 3 minutes;
-# capture's network cut for 60 s; Redpanda restarted), drains, then checks that nothing
-# was lost inside the platform or stored twice, and that the failures raised the alerts
-# they should (and none that mean lost data). Aggregates only leave the runner.
+# Runs the whole platform from compose on the live market channel with two lanes, as on the
+# server (ADR 0017), and breaks each part in turn: kill -9 one lane's normalizer, the sink,
+# then both lanes at once; ClickHouse down for 3 minutes; one capture's network cut for 60 s;
+# Redpanda restarted; both captures killed again. One lane's failure must not stop the other.
+# Then it drains and checks, for each lane and across both, that nothing was lost inside the
+# platform or stored twice, and that the failures raised the alerts they should, per lane
+# (and none that mean lost data). Aggregates only leave the runner.
 # Runs on pull requests that change the test itself; otherwise by hand.
 on:
   pull_request:
@@ -18,6 +20,12 @@ on:
       step_seconds:
         description: Seconds between failures (30 to 600)
         default: "120"
+        required: true
+      lanes:
+        description: Lanes, 1 or 2
+        type: choice
+        options: ["2", "1"]
+        default: "2"
         required: true
 
 permissions:
@@ -37,6 +45,7 @@ jobs:
     timeout-minutes: 100
     env:
       STEP_S: ${{ inputs.step_seconds || '120' }}
+      LANES: ${{ inputs.lanes || '2' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,24 +73,34 @@ jobs:
             echo "CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)"
             echo "CLICKHOUSE_GRAFANA_PASSWORD=$(openssl rand -hex 24)"
             echo "NTFY_TOPIC=pmrt-chaos-$(openssl rand -hex 16)" # throwaway: alerts to ntfy.sh, read back after
+            echo "LANES=$LANES"
           } > .env
           docker compose build capture
 
       - name: Run, break each part in turn, drain
         run: scripts/chaos.sh
 
-      - name: Check the raw topic (nothing lost or repeated inside a session)
+      - name: Check each lane's raw topic (nothing lost or repeated inside a session)
         if: ${{ !cancelled() }}
         run: |
           set -a; source ./.env; set +a
-          uv run python -m pmrt.verify_raw --brokers 127.0.0.1:19092 \
-            --capture-summary out/capture.json --out out/verify.json > /dev/null
+          status=0
+          for ((lane = 0; lane < LANES; lane++)); do
+            topic=pm.raw.v1; ((LANES == 1)) || topic="pm.raw.v1.lane$lane"
+            uv run python -m pmrt.verify_raw --brokers 127.0.0.1:19092 --topic "$topic" \
+              --capture-summary "out/capture-$lane.json" --out "out/verify-$lane.json" > /dev/null || status=1
+          done
+          exit "$status"
 
-      - name: Check ClickHouse holds exactly the rows the raw topic implies
+      - name: Check ClickHouse holds exactly the rows the lanes' raw topics imply
         if: ${{ !cancelled() }}
         run: |
           set -a; source ./.env; set +a
-          uv run python -m pmrt.verify_store --brokers 127.0.0.1:19092 --out out/store.json > /dev/null
+          topics=()
+          for ((lane = 0; lane < LANES; lane++)); do
+            if ((LANES == 1)); then topics+=(--topic pm.raw.v1); else topics+=(--topic "pm.raw.v1.lane$lane"); fi
+          done
+          uv run python -m pmrt.verify_store --brokers 127.0.0.1:19092 "${topics[@]}" --out out/store.json > /dev/null
 
       - name: Check nothing went to the dead-letter topic
         if: ${{ !cancelled() }}
@@ -98,12 +117,12 @@ jobs:
           echo "== while running"; jq -c . out/monitoring-metrics.json || status=1
           jq -e .ok out/monitoring-metrics.json > /dev/null || status=1
           uv run python -m pmrt.monitoring alerts --start "$(jq .start out/chaos-times.json)" \
-            --end "$(jq .end out/chaos-times.json)" --alert-log out/alerts.jsonl \
+            --end "$(jq .end out/chaos-times.json)" --alert-log out/alerts.jsonl --lanes "$LANES" \
             --out out/monitoring-alerts.json > /dev/null || status=1
           echo "== alerts"; jq -c . out/monitoring-alerts.json || true
           # The alert log sent them on to a throwaway ntfy.sh topic: read it back
           NTFY_TOPIC=$(sed -n 's/^NTFY_TOPIC=//p' .env) uv run python -m pmrt.monitoring phone \
-            --start "$(jq .start out/chaos-times.json)" --out out/monitoring-phone.json > /dev/null || status=1
+            --start "$(jq .start out/chaos-times.json)" --lanes "$LANES" --out out/monitoring-phone.json > /dev/null || status=1
           echo "== phone"; jq -c . out/monitoring-phone.json || true
           uv run python -m pmrt.monitoring heartbeat --start "$(jq .start out/chaos-times.json)" \
             --end "$(jq .end out/chaos-times.json)" --out out/monitoring-heartbeat.json > /dev/null || status=1
@@ -134,7 +153,7 @@ jobs:
         if: always()
         run: |
           cat out/chaos-events.txt 2>/dev/null || true
-          for f in out/verify.json out/store.json out/dlq.json out/pipeline.json out/monitoring-metrics.json out/monitoring-alerts.json; do
+          for f in out/verify-*.json out/store.json out/dlq.json out/pipeline.json out/monitoring-metrics.json out/monitoring-alerts.json; do
             echo "== $f"; jq -c . "$f" 2>/dev/null || true
           done
           echo "== out/gaps.json"; cat out/gaps.json 2>/dev/null || true
@@ -144,7 +163,7 @@ jobs:
             cat out/chaos-events.txt 2>/dev/null || true
             echo '```'
             echo '```json'
-            jq '{records, sessions, missing_inside_sessions, repeated, sessions_not_starting_at_1, against_capture}' out/verify.json 2>/dev/null || echo '{}'
+            jq '{topic, records, sessions, missing_inside_sessions, repeated, sessions_not_starting_at_1, against_capture}' out/verify-*.json 2>/dev/null || echo '{}'
             jq '{ok, raw_records_replayed, replay_seconds, tables}' out/store.json 2>/dev/null || echo '{}'
             jq '{ok, fired, required_missing, forbidden_fired, delivery}' out/monitoring-alerts.json 2>/dev/null || echo '{}'
             echo '```'
@@ -160,7 +179,7 @@ jobs:
           name: chaos-${{ github.run_id }}
           path: |
             out/chaos-events.txt
-            out/verify.json
+            out/verify-*.json
             out/store.json
             out/dlq.json
             out/pipeline.json
