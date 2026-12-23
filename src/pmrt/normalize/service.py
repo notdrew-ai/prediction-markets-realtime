@@ -36,6 +36,8 @@ from pmrt.sink.clickhouse import DLQ_TOPIC, commit
 
 log = logging.getLogger(__name__)
 DELIVERED_WITHIN_S = 60.0  # rows the broker hasn't taken by then: stop, and start again from the commit
+# A stretch is a second, and a rollup waits up to one more: finer steps where most of them end
+DELIVERED_MS = (250, 500, 750, 1_000, 1_500, 2_000, 2_500, 3_000, 4_000, 5_000, 7_500, 10_000, 30_000, 60_000)
 
 
 class Stretch:
@@ -99,7 +101,7 @@ class Normalizer:
         self.last_record_at: float | None = None  # monotonic time of the newest raw record
         self._current: tuple[int, int] = (-1, -1)  # partition, offset of the message being processed
         self.lag_ms = LagHistogram()  # capture's receive time to this record being processed
-        self.delivered_ms = LagHistogram()  # and to the broker having every row of its stretch
+        self.delivered_ms = LagHistogram(DELIVERED_MS)  # and to the broker having its stretch's rows
         self.processed: dict[int, int] = {}  # partition -> next offset after the last message processed
         self.checkpoint_path = checkpoint_path
         self.checkpoint_every_s = checkpoint_every_s

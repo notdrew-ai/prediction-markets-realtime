@@ -142,7 +142,7 @@ def histogram(name: str, documentation: str, h: LagHistogram) -> HistogramMetric
     counts = list(h.counts)
     buckets: list[tuple[str, float]] = []
     seen = 0
-    for bound, count in zip((*h.BOUNDS, None), counts, strict=True):
+    for bound, count in zip((*h.bounds, None), counts, strict=True):
         seen += count
         buckets.append(("+Inf" if bound is None else _seconds(bound), seen))
     return HistogramMetricFamily(name, documentation, buckets=buckets, sum_value=h.sum_ms / 1e3)
