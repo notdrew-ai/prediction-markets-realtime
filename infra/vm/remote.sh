@@ -9,6 +9,8 @@
 #   deploy              the latest main (infra/vm/deploy.sh)
 #   rollback <commit>   an earlier commit of main, by its full 40-character hash
 #   drill               stop everything until the phone says so, then start it (infra/vm/drill.sh)
+#   measure <start> <hours>   what the platform did then: load, CPU, lag, gaps (pmrt.hostreport)
+#   profile <service>   where that service spends its time now (infra/vm/profile.py)
 #
 # Everything it prints lands in a public Actions log, so it prints no address, no setting
 # from .env and no service's own log lines.
@@ -67,7 +69,7 @@ status() {
 
 main() {
   [[ $EUID -eq 0 ]] || { echo "Run this as root."; exit 1; }
-  local request=${1:-} commit
+  local request=${1:-} commit start hours
   case $request in
     status) status ;;
     deploy) detached bash "$DIR/infra/vm/deploy.sh" ;;
@@ -80,8 +82,23 @@ main() {
       detached bash "$DIR/infra/vm/deploy.sh" "$commit"
       ;;
     drill) detached bash "$DIR/infra/vm/drill.sh" ;;
+    "measure "*)
+      if [[ ! $request =~ ^measure\ [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z\ [1-9][0-9]{0,2}$ ]]; then
+        echo "Measure takes a start and a number of hours, such as: measure 2026-12-23T00:00Z 5"
+        exit 1
+      fi
+      read -r _ start hours <<<"$request"
+      cd "$DIR"
+      docker compose --profile monitoring exec -T alertlog \
+        python -m pmrt.hostreport --start "$start" --hours "$hours"
+      ;;
+    "profile capture" | "profile capture-lane1" | "profile normalizer" | "profile normalizer-lane1" | "profile sink")
+      cd "$DIR"
+      python3 "$DIR/infra/vm/profile.py" "${request#profile }"
+      ;;
     *)
-      echo "Not allowed. This key can ask for: status, deploy, rollback <commit>, drill"
+      echo "Not allowed. This key can ask for: status, deploy, rollback <commit>, drill," \
+        "measure <start> <hours>, profile <service>"
       exit 1
       ;;
   esac

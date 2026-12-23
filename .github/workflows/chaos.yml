@@ -108,6 +108,11 @@ jobs:
           uv run python -m pmrt.monitoring heartbeat --start "$(jq .start out/chaos-times.json)" \
             --end "$(jq .end out/chaos-times.json)" --out out/monitoring-heartbeat.json > /dev/null || status=1
           echo "== heartbeat"; jq -c . out/monitoring-heartbeat.json || true
+          # The report the Server workflow's "measure" gives: it must see this run's failures
+          uv run python -m pmrt.hostreport --prometheus http://127.0.0.1:9090 --hours 1 \
+            --start "$(date -u -d "@$(jq .start out/chaos-times.json)" +%FT%H:%MZ)" > out/hostreport.json || status=1
+          echo "== the run in numbers"; jq -c . out/hostreport.json || true
+          jq -e '.gaps.recorded > 0 and .busiest_15_minutes.frames_a_second.all > 0' out/hostreport.json > /dev/null || status=1
           exit "$status"
 
       - name: Size the storage (every table merged first)

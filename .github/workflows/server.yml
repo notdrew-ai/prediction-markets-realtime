@@ -1,13 +1,14 @@
 name: Server
 
-# Asks the server for one of four things: status, deploy (the latest main), rollback (an
-# earlier commit of main) or drill (stop everything until the phone says the server is
-# down, then start it again: about 8 minutes of data). Started by hand, from main only, and
-# nothing reaches the server until the run is approved: the key is a secret of the
-# "production" environment, which GitHub releases only after its required reviewer says
-# yes. The key can't ask for anything else (infra/vm/remote.sh, ADR 0018). The log is
-# public, so what the server prints has no address, setting or service log in it.
-run-name: "Server: ${{ inputs.action }}${{ inputs.commit && format(' {0}', inputs.commit) || '' }}"
+# Asks the server for one of six things: status, deploy (the latest main), rollback (an
+# earlier commit of main), drill (stop everything until the phone says the server is down,
+# then start it again: about 8 minutes of data), measure (what the platform did over some
+# hours: load, CPU, lag, gaps) or profile (where a service spends its time now). Started by
+# hand, from main only, and nothing reaches the server until the run is approved: the key is
+# a secret of the "production" environment, which GitHub releases only after its required
+# reviewer says yes. The key can't ask for anything else (infra/vm/remote.sh, ADR 0018). The
+# log is public, so what the server prints has no address, setting or service log in it.
+run-name: "Server: ${{ inputs.action }}${{ inputs.what && format(' {0}', inputs.what) || '' }}"
 
 on:
   workflow_dispatch:
@@ -15,11 +16,14 @@ on:
       action:
         description: What to ask for
         type: choice
-        options: [status, deploy, rollback, drill]
+        options: [status, deploy, rollback, drill, measure, profile]
         default: status
         required: true
-      commit:
-        description: For rollback only, the commit of main to go back to (its full hash)
+      what:
+        description: >-
+          rollback: the commit of main to go back to, its full hash.
+          measure: a start (UTC) and a number of hours, such as 2026-12-23T00:00Z 5.
+          profile: capture, normalizer, capture-lane1, normalizer-lane1 or sink
         default: ""
         required: false
 
@@ -48,17 +52,11 @@ jobs:
       - name: Ask the server
         env:
           ACTION: ${{ inputs.action }}
-          COMMIT: ${{ inputs.commit }}
+          WHAT: ${{ inputs.what }}
           HOST_ACCESS: ${{ secrets.HOST_ACCESS }}
         run: |
           request=$ACTION
-          if [[ $ACTION == rollback ]]; then
-            if [[ ! $COMMIT =~ ^[0-9a-f]{40}$ ]]; then
-              echo "::error::rollback needs a commit's full 40-character hash"
-              exit 1
-            fi
-            request="rollback $COMMIT"
-          fi
+          case $ACTION in rollback | measure | profile) request="$ACTION $WHAT" ;; esac
           status=0
           infra/ask-server.sh "$request" | tee "$RUNNER_TEMP/answer.txt" || status=$?
           { echo "## $request"; echo '```'; grep -v '^::' "$RUNNER_TEMP/answer.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
