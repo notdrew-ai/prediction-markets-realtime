@@ -21,4 +21,4 @@ jobs:
           (cd /tmp/before && uv sync -q --frozen && git log -1 --format='before: %h %s')
           (cd /tmp/after && uv sync -q --frozen && git log -1 --format='after: %h %s')
       - name: CPU per frame (capture) and per record (normalizer)
-        run: bench/run.sh /tmp/before /tmp/after
+        run: bash bench/run.sh /tmp/before /tmp/after
