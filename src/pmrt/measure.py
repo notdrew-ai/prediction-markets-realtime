@@ -263,49 +263,59 @@ def fetch_universe(
     base_url: str = GAMMA_URL,
     page_pause_s: float = 0.25,
     max_markets: int | None = None,
+    also: Sequence[dict[str, Any]] = (),
     sleep: Callable[[float], None] = time.sleep,
 ) -> Universe:
-    """List open markets with >= volume_min lifetime volume and collect their tokens."""
+    """List open markets with >= volume_min lifetime volume and collect their tokens.
+
+    ``also``: more listings to add, each a set of Gamma's filters, whatever their markets'
+    volume. A capped listing (``max_markets``, for tests) leaves them out."""
     getter: JsonGetter = get_json or (lambda url, params: http_get_json(url, params))
     started = time.monotonic()
-    params: dict[str, Any] = {"limit": 100, "closed": "false", "volume_num_min": volume_min}
     rows: list[tuple[float, str, list[str], str, str, dict[str, Any]]] = []
     universe = Universe(tokens=[], token_category={}, token_market={}, market_slug={})
-    cursor: str | None = None
-    seen_cursors: set[str] = set()
-    while True:
-        page_params = params if cursor is None else {**params, "after_cursor": cursor}
-        body = getter(f"{base_url}{MARKETS_PATH}", page_params)
-        if not isinstance(body, dict):
-            raise TypeError(f"Expected a JSON object from {MARKETS_PATH}, got {type(body).__name__}")
-        markets = body.get("markets") or []
-        universe.pages += 1
-        for market in markets:
-            universe.markets_listed += 1
-            tokens = market_tokens(market)
-            if not tokens:
-                universe.markets_without_book += 1
-                continue
-            volume = float(market.get("volumeNum") or market.get("volume") or 0)
-            rows.append(
-                (
-                    volume,
-                    str(market.get("id")),
-                    tokens,
-                    market_category(market),
-                    market.get("slug") or "",
-                    market_info(market, tokens),
+    listed: set[str] = set()  # a market can be in more than one listing
+    for filters in ({"volume_num_min": volume_min}, *(also if max_markets is None else ())):
+        params: dict[str, Any] = {"limit": 100, "closed": "false", **filters}
+        cursor: str | None = None
+        seen_cursors: set[str] = set()
+        while True:
+            page_params = params if cursor is None else {**params, "after_cursor": cursor}
+            body = getter(f"{base_url}{MARKETS_PATH}", page_params)
+            if not isinstance(body, dict):
+                raise TypeError(f"Expected a JSON object from {MARKETS_PATH}, got {type(body).__name__}")
+            markets = body.get("markets") or []
+            universe.pages += 1
+            for market in markets:
+                market_id = str(market.get("id"))
+                if market_id in listed:
+                    continue
+                listed.add(market_id)
+                universe.markets_listed += 1
+                tokens = market_tokens(market)
+                if not tokens:
+                    universe.markets_without_book += 1
+                    continue
+                volume = float(market.get("volumeNum") or market.get("volume") or 0)
+                rows.append(
+                    (
+                        volume,
+                        market_id,
+                        tokens,
+                        market_category(market),
+                        market.get("slug") or "",
+                        market_info(market, tokens),
+                    )
                 )
-            )
-        if max_markets is not None and len(rows) >= max_markets:
-            break
-        cursor = body.get("next_cursor")
-        if not cursor or not markets:
-            break
-        if cursor in seen_cursors:
-            raise RuntimeError(f"Pagination cursor repeated: {cursor!r}")
-        seen_cursors.add(cursor)
-        sleep(page_pause_s)
+            if max_markets is not None and len(rows) >= max_markets:
+                break
+            cursor = body.get("next_cursor")
+            if not cursor or not markets:
+                break
+            if cursor in seen_cursors:
+                raise RuntimeError(f"Pagination cursor repeated: {cursor!r}")
+            seen_cursors.add(cursor)
+            sleep(page_pause_s)
 
     rows.sort(key=lambda row: row[0], reverse=True)
     if max_markets is not None:
