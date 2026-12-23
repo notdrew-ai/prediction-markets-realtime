@@ -38,7 +38,7 @@ import orjson
 from pmrt.capture.frames import CONTROL
 from pmrt.measure import as_int
 from pmrt.normalize import derived
-from pmrt.normalize.book import PRICE_UNITS, Book, to_size, to_units
+from pmrt.normalize.book import INFINITY, PRICE_UNITS, Book, shared, to_size, to_units
 from pmrt.normalize.histogram import LagHistogram
 
 Emit = Callable[[str, dict[str, Any]], None]
@@ -47,15 +47,19 @@ STATE_VERSION = 2  # of Processor.state(); restore() also reads 1 (levels as [pr
 QUIET_MS = 60_000  # a connection that delivered nothing for this long before a boundary may be dead
 RECENT_TRADES = 20_000  # recent trades kept for the identical-trade metric
 MINUTES_KEPT = 7 * 24 * 60  # per-minute activity counts kept for the summary
+BEST_BID_ASK = b'"event_type":"best_bid_ask"}'  # how such a frame ends
+UNREAD: Any = object()  # a size at the top that no change has touched
 ASK_EMPTY = {None, 0, 1_000_000}  # how an empty ask side is written: absent, "0" or "1"
 BID_EMPTY = {None, 0}
 
 
 @dataclass(slots=True)
 class Track:
-    """Per-token bookkeeping for the derived rows."""
+    """One token: its book, and the bookkeeping for its derived rows. One object, so a change
+    looks its token up once (most of the time goes on memory that isn't in the CPU's cache)."""
 
     market: str
+    book: Book
     minute: int | None = None  # the minute of the last change applied
     depth_written: bool = True  # a depth row exists for that minute
     quarter: int | None = None  # the quarter-hour the book was last known in
@@ -85,7 +89,6 @@ class Processor:
         self.check_bba = check_bba
         self.on_bad = on_bad  # (conn, payload, reason) for frames that can't be read
         self.lateness_ms = lateness_ms
-        self.books: dict[str, Book] = {}
         self.tracks: dict[str, Track] = {}
         self.asset_conn: dict[str, str] = {}
         self.unsynced: set[str] = set()  # assets whose connection closed since their last snapshot
@@ -119,8 +122,14 @@ class Processor:
         self.clock: int | None = None  # newest event time seen, ms
         self.swept_minute: int | None = None
         self.swept_quarter: int | None = None
+        self.next_sweep_ms = 0  # event time before which there's nothing to sweep
         self.first_ms: int | None = None
         self.last_ms: int | None = None
+
+    @property
+    def books(self) -> dict[str, Book]:
+        """Every token's book (for checks and tests; the code here goes through ``tracks``)."""
+        return {asset: track.book for asset, track in self.tracks.items()}
 
     # --- checkpoints -------------------------------------------------------------------
 
@@ -163,17 +172,16 @@ class Processor:
         """Load what ``state()`` saved (after a round trip through JSON)."""
         if state.get("version") not in (1, STATE_VERSION):
             raise ValueError(f"checkpoint state version {state.get('version')}, expected {STATE_VERSION}")
-        self.books = {}
+        books = {}
         for asset, epoch, seq, bids, asks in state["books"]:
-            book = Book(asset)
+            book = books[asset] = Book(asset)
             book.epoch, book.seq = epoch, seq
-            book.bids = {int(price): float(size) for price, size in _levels(bids)}
-            book.asks = {int(price): float(size) for price, size in _levels(asks)}
+            book.bids = {shared(int(price)): float(size) for price, size in _levels(bids)}
+            book.asks = {shared(int(price)): float(size) for price, size in _levels(asks)}
             book.best_bid = max(book.bids, default=None)
             book.best_ask = min(book.asks, default=None)
-            self.books[asset] = book
         self.tracks = {
-            asset: Track(market, minute, written, quarter)
+            asset: Track(market, books[asset], minute, written, quarter)
             for asset, market, minute, written, quarter in state["tracks"]
         }
         for asset, last_trade, last_trade_ts, trades, shares, usd in state.get("trades", ()):
@@ -198,10 +206,15 @@ class Processor:
     # --- input -----------------------------------------------------------------------
 
     def record(
-        self, conn: str, kind: str, payload: bytes, recv_ns: int = 0, position: str | None = None
+        self,
+        conn: str,
+        kind: str,
+        payload: bytes,
+        recv_ns: int = 0,
+        position: str | tuple[bytes, bytes] | None = None,
     ) -> None:
-        """One raw record. ``position`` names it in the raw topic (session and number);
-        trades take their id from it."""
+        """One raw record. ``position`` names it in the raw topic (session and number, or
+        the two joined by a colon); trades take their id from it."""
         if kind == CONTROL:
             self._control(conn, payload, recv_ns)
             self.last_recv_ns[conn] = recv_ns
@@ -209,6 +222,9 @@ class Processor:
         if recv_ns:
             self.last_recv_ns[conn] = recv_ns
         self.counts["frames"] += 1
+        if payload.endswith(BEST_BID_ASK) and not self.check_bba:
+            self.events["best_bid_ask"] += 1  # a frame in six, and only a diagnostic reads them
+            return
         try:
             data = orjson.loads(payload)
         except orjson.JSONDecodeError:
@@ -232,10 +248,10 @@ class Processor:
         without a row yet. A token with a boundary still unwritten hasn't changed since
         (a change writes it first), so its book now is its book at that boundary."""
         quarter = self.clock // derived.QUARTER_MS if self.clock is not None else None
-        for asset, track in self.tracks.items():
-            self._write_depth(asset, track)
+        for track in self.tracks.values():
+            self._write_depth(track)
             if quarter is not None:
-                self._write_books_until(asset, track, quarter)
+                self._write_books_until(track, quarter)
 
     def _control(self, conn: str, payload: bytes, recv_ns: int) -> None:
         try:
@@ -308,11 +324,10 @@ class Processor:
         again, yet stay in memory and in every checkpoint, and be written as a book row
         every quarter hour for as long as the service runs."""
         track = self.tracks.pop(asset, None)
-        if track is not None and asset in self.books:
-            self._write_depth(asset, track)
+        if track is not None:
+            self._write_depth(track)
             if self.clock is not None:
-                self._write_books_until(asset, track, self.clock // derived.QUARTER_MS)
-        self.books.pop(asset, None)
+                self._write_books_until(track, self.clock // derived.QUARTER_MS)
         self.asset_conn.pop(asset, None)
         self.unsynced.discard(asset)
         self.pending_bba.pop(asset, None)
@@ -327,7 +342,7 @@ class Processor:
         conn: str,
         event: dict[str, Any],
         recv_ms: int | None = None,
-        position: str | None = None,
+        position: str | tuple[bytes, bytes] | None = None,
         index: int = 0,
     ) -> None:
         """One event; ``position`` and ``index`` say where it was received (trades' ids)."""
@@ -348,7 +363,7 @@ class Processor:
                 self.changes_by_conn[conn] += 1
                 if lag > LATE_MS:  # is the source's lag spread evenly, or on some connections?
                     self.late_by_conn[conn] += 1
-            self._price_change(conn, event, ts)
+            self._price_change(event, ts)
         elif kind == "book":
             # When it was received, not its own timestamp (when the book last changed).
             ts = recv_ms if recv_ms is not None else (self.clock if self.clock is not None else ts)
@@ -360,6 +375,8 @@ class Processor:
             self._identical_trades(
                 conn, event, derived.event_id(event.get("asset_id"), price, size, ts), recv_ms
             )
+            if type(position) is tuple:
+                position = f"{position[0].decode()}:{position[1].decode()}"
             where = f"{position}/{index}" if position else None
             self._emit("trade", derived.trade(event, price, size, ts, where))
             self._traded(str(event.get("asset_id")), price, size, ts)
@@ -375,7 +392,7 @@ class Processor:
                 self._emit("lifecycle", derived.lifecycle("market_resolved", event, ts))
         elif kind == "tick_size_change":
             self._emit("lifecycle", derived.lifecycle("tick_size_change", event, ts))
-        if ts is not None:
+        if ts is not None and (self.clock is None or ts > self.clock):
             self._advance(ts)
 
     def _traded(self, asset: str, price: int | None, size: float | None, ts: int | None) -> None:
@@ -394,7 +411,7 @@ class Processor:
             if track is None:
                 continue
             if ts is not None and track.quarter is not None and ts // derived.QUARTER_MS > track.quarter:
-                self._write_books_until(token, track, ts // derived.QUARTER_MS)  # the hour it has left first
+                self._write_books_until(track, ts // derived.QUARTER_MS)  # the hour it has left first
             track.last_trade, track.last_trade_ts = own, ts
             if token == asset:
                 track.trades += 1
@@ -437,13 +454,14 @@ class Processor:
     def _snapshot(self, conn: str, event: dict[str, Any], ts: int | None) -> None:
         asset = str(event.get("asset_id"))
         market = str(event.get("market"))
-        book = self.books.get(asset)
-        if book is None:
-            book = self.books[asset] = Book(asset)
-            self.tracks[asset] = Track(market, last_trade=self.listed.get(asset, ("", None))[1])
+        track = self.tracks.get(asset)
+        if track is None:
+            last_trade = self.listed.get(asset, ("", None))[1]
+            track = self.tracks[asset] = Track(market, Book(asset), last_trade=last_trade)
             self.evicted.pop(asset, None)  # subscribed again
-        else:
-            self._roll(asset, ts)
+        elif ts is not None:
+            self._roll(track, ts)
+        book = track.book
         epoch, seq = _epoch(event.get("epoch")), as_int(event.get("seq"))
         if book.seq is None:
             self.seq["snapshot_first"] += 1
@@ -459,103 +477,148 @@ class Processor:
         book.epoch, book.seq = epoch, seq
         self.asset_conn[asset] = conn
         self.unsynced.discard(asset)
-        self._touch(asset, ts)
+        if ts is not None:
+            self._changed_at(ts)
+            track.depth_written = False
+            self._enter_minute(track, ts // derived.MINUTE_MS)
 
-    def _price_change(self, conn: str, event: dict[str, Any], ts: int | None) -> None:
-        # The busiest path (most events, about two entries each), so it's written flat.
-        by_asset: dict[Any, list[dict[str, Any]]] = {}
+    def _price_change(self, event: dict[str, Any], ts: int | None) -> None:
+        """Nine events in ten, most with one change for each of a market's two tokens. So it's
+        written flat: the usual case of every step happens here, and only the rest goes
+        through a method."""
+        tracks, unsynced = self.tracks, self.unsynced
+        minute = ts // derived.MINUTE_MS if ts is not None else None
+        # asset -> track, book, best prices before, their sizes before (read only if a change
+        # touches them), last change applied
+        touched: dict[str, list[Any]] = {}
+        in_order = matched = 0
+        applied = False
         for change in event.get("price_changes") or ():
-            if type(change) is dict:
-                asset_id = change.get("asset_id")
-                group = by_asset.get(asset_id)
-                if group is None:
-                    by_asset[asset_id] = [change]
-                else:
-                    group.append(change)
-        books = self.books
-        for asset_id, changes in by_asset.items():
-            asset = asset_id if type(asset_id) is str else str(asset_id)
-            book = books.get(asset)
-            if book is None:
-                self.seq["after_unsubscribe" if asset in self.evicted else "before_snapshot"] += len(changes)
+            if type(change) is not dict:
                 continue
-            self._roll(asset, ts)
-            bids, asks = book.bids, book.asks
-            bid_before, ask_before = book.best_bid, book.best_ask
-            sizes_before = (bids.get(bid_before), asks.get(ask_before))
-            last = None
-            for change in changes:
-                if self._apply(book, change, ts):
-                    last = change
+            asset = change.get("asset_id")
+            if type(asset) is not str:
+                asset = str(asset)
+            state = touched.get(asset)
+            if state is None:
+                track = tracks.get(asset)
+                if track is None:
+                    self.seq["after_unsubscribe" if asset in self.evicted else "before_snapshot"] += 1
+                    continue
+                if minute is not None and (track.minute is None or minute > track.minute):
+                    self._roll(track, ts)
+                book = track.book
+                state = touched[asset] = [track, book, book.best_bid, book.best_ask, UNREAD, UNREAD, None]
+            else:
+                book = state[1]
+
+            seq = change.get("seq")
+            if type(seq) is int and book.seq == seq - 1 and change.get("epoch") == book.epoch:
+                book.seq = seq  # the next one in order: all but one in 10,000
+                in_order += 1
+            elif not self._accept(state[0], change, ts):
+                continue
+
+            side, text = change.get("side"), change.get("price")
+            price = PRICE_UNITS.get(text) if type(text) is str else None
+            if price is None:
+                price = to_units(text)
+            try:
+                size = float(change.get("size"))
+            except (TypeError, ValueError):
+                size = -1.0
+            if price is None or not 0 <= size < INFINITY or (side != "BUY" and side != "SELL"):
+                self.counts["bad_changes"] += 1
+                continue
+            if side == "BUY":
+                if price == state[2] and state[4] is UNREAD:
+                    state[4] = book.bids.get(price)
+                book.set_level(True, price, size)
+            else:
+                if price == state[3] and state[5] is UNREAD:
+                    state[5] = book.asks.get(price)
+                book.set_level(False, price, size)
+            if self.check_entries:
+                self._compare(book, change.get("best_bid"), change.get("best_ask"), "change")
+            state[6] = change
+
+        for asset, (track, book, bid_before, ask_before, bid_size, ask_size, last) in touched.items():
             if last is None:
                 continue
-            self._compare(book, last.get("best_bid"), last.get("best_ask"), "message", asset)
+            applied = True
+            bid, ask = book.best_bid, book.best_ask
+            want_bid, want_ask = last.get("best_bid"), last.get("best_ask")
+            if (
+                bid is not None
+                and ask is not None
+                and type(want_bid) is type(want_ask) is str
+                and PRICE_UNITS.get(want_bid) == bid
+                and PRICE_UNITS.get(want_ask) == ask
+                and asset not in unsynced
+            ):
+                matched += 1
+            else:
+                self._compare(book, want_bid, want_ask, "message")
             if self.check_bba:
                 pending = self.pending_bba.pop(asset, None)
                 if pending is not None:
-                    self._compare(book, pending[0], pending[1], "bba_next", asset)
-            self._touch(asset, ts)
-            bid_after, ask_after = book.best_bid, book.best_ask
-            if bid_after != bid_before or ask_after != ask_before:
+                    self._compare(book, pending[0], pending[1], "bba_next")
+            if minute is not None:
+                track.depth_written = False
+                if minute != track.minute:
+                    self._enter_minute(track, minute)
+            if bid != bid_before or ask != ask_before:
                 self.top_changes["price"] += 1
-            elif (bids.get(bid_after), asks.get(ask_after)) != sizes_before:
+            elif (bid_size is not UNREAD and book.bids.get(bid) != bid_size) or (
+                ask_size is not UNREAD and book.asks.get(ask) != ask_size
+            ):
                 self.top_changes["size_only"] += 1
             else:
                 continue
-            self._emit("tob", derived.tob(self.tracks[asset].market, book, ts))
+            self._emit("tob", derived.tob(track.market, book, ts))
 
-    def _apply(self, book: Book, change: dict[str, Any], ts: int | None) -> bool:
-        """Apply one entry after the seq check; True if it was applied."""
-        epoch = change.get("epoch")
-        if type(epoch) is not str:
-            epoch = _epoch(epoch)
-        seq = change.get("seq")
-        if type(seq) is not int:
-            seq = as_int(seq)
+        if applied and ts is not None:
+            self._changed_at(ts)
+        if in_order:
+            self.seq["in_order"] += in_order
+        if matched:
+            self.check[SYNCED_MATCH] += matched
+
+    def _accept(self, track: Track, change: dict[str, Any], ts: int | None) -> bool:
+        """The seq check for a change that isn't simply the next one: count what it is, publish
+        the gap if updates were missed, and move the book's position on. False if it's older
+        than the book: applying it would undo newer state."""
+        book, epoch, seq = track.book, _epoch(change.get("epoch")), as_int(change.get("seq"))
         if seq is None:
             self.seq["unparsable"] += 1
-        elif epoch != book.epoch:
+            return True
+        if epoch != book.epoch:
             self.seq["new_epoch"] += 1
-        elif book.seq is not None and seq == book.seq + 1:
+        elif book.seq is None or seq < book.seq:
+            self.seq["behind"] += 1
+            return False
+        elif seq == book.seq + 1:
             self.seq["in_order"] += 1
-        elif book.seq is not None and seq == book.seq:
+        elif seq == book.seq:
             self.seq["repeat"] += 1
-        elif book.seq is not None and seq > book.seq:
+        else:
             self.seq["gap"] += 1
             self.missing += seq - book.seq - 1
-            self._emit(
-                "gap",
-                derived.seq_gap(self.tracks[book.asset].market, book.asset, epoch, book.seq + 1, seq - 1, ts),
-            )
-        else:
-            self.seq["behind"] += 1
-            return False  # older than the book: applying it would undo newer state
-        if seq is not None:
-            book.epoch, book.seq = epoch, seq
-        side, price, size = change.get("side"), change.get("price"), change.get("size")
-        price = PRICE_UNITS.get(price) if type(price) is str else None
-        if price is None:
-            price = to_units(change.get("price"))
-        size = to_size(size)
-        if price is None or size is None or (side != "BUY" and side != "SELL"):
-            self.counts["bad_changes"] += 1
-            return False
-        book.set_level(side == "BUY", price, size)
-        if self.check_entries:
-            self._compare(book, change.get("best_bid"), change.get("best_ask"), "change", book.asset)
+            self._emit("gap", derived.seq_gap(track.market, book.asset, epoch, book.seq + 1, seq - 1, ts))
+        book.epoch, book.seq = epoch, seq
         return True
 
     def _best_bid_ask(self, event: dict[str, Any]) -> None:
         if not self.check_bba:
             return
-        book = self.books.get(str(event.get("asset_id")))
-        if book is None:
+        track = self.tracks.get(str(event.get("asset_id")))
+        if track is None:
             self.check["bba.before_snapshot"] += 1
             return
-        self._compare(book, event.get("best_bid"), event.get("best_ask"), "bba", book.asset)
-        self.pending_bba[book.asset] = (event.get("best_bid"), event.get("best_ask"))
+        self._compare(track.book, event.get("best_bid"), event.get("best_ask"), "bba")
+        self.pending_bba[track.book.asset] = (event.get("best_bid"), event.get("best_ask"))
 
-    def _compare(self, book: Book, bid: Any, ask: Any, source: str, asset: str) -> None:
+    def _compare(self, book: Book, bid: Any, ask: Any, source: str) -> None:
         want_bid, want_ask = to_units(bid), to_units(ask)
         if book.best_bid is None:
             self.empty_forms[_form("bid", bid)] += 1
@@ -572,50 +635,44 @@ class Processor:
             if ask_ok
             else "both_differ"
         )
-        self.check[_CHECK_KEYS[source, asset in self.unsynced, outcome]] += 1
+        self.check[_CHECK_KEYS[source, book.asset in self.unsynced, outcome]] += 1
 
     # --- minute and quarter-hour rows --------------------------------------------------
 
-    def _roll(self, asset: str, ts: int | None) -> None:
+    def _roll(self, track: Track, ts: int) -> None:
         """Before a token's book changes: close any minute or quarter-hour it has left."""
-        if ts is None:
-            return
-        track = self.tracks[asset]
         if track.minute is not None and ts // derived.MINUTE_MS > track.minute:
-            self._write_depth(asset, track)
+            self._write_depth(track)
         quarter = ts // derived.QUARTER_MS
         if track.quarter is not None and quarter > track.quarter:
-            self._write_books_until(asset, track, quarter)
+            self._write_books_until(track, quarter)
 
-    def _touch(self, asset: str, ts: int | None) -> None:
-        """After a token's book changed at ``ts``."""
-        if ts is None:
-            return
-        track = self.tracks[asset]
-        track.minute = ts // derived.MINUTE_MS
-        track.depth_written = False
+    def _enter_minute(self, track: Track, minute: int) -> None:
+        """A token's book changed in ``minute``, and its last change was in another one."""
+        track.minute = minute
         if track.quarter is None:
-            track.quarter = ts // derived.QUARTER_MS
+            track.quarter = minute * derived.MINUTE_MS // derived.QUARTER_MS
+        if self.swept_minute is None or minute >= self.swept_minute:
+            self.active_by_minute.setdefault(minute, set()).add(track.book.asset)
+
+    def _changed_at(self, ts: int) -> None:
+        """The span the changes cover, for the summary's rates."""
         if self.first_ms is None or ts < self.first_ms:
             self.first_ms = ts
         if self.last_ms is None or ts > self.last_ms:
             self.last_ms = ts
-        if self.swept_minute is None or track.minute >= self.swept_minute:
-            self.active_by_minute.setdefault(track.minute, set()).add(asset)
 
-    def _write_depth(self, asset: str, track: Track) -> None:
+    def _write_depth(self, track: Track) -> None:
         if not track.depth_written and track.minute is not None:
-            self._emit(
-                "depth_1m", derived.depth(track.market, self.books[asset], track.minute * derived.MINUTE_MS)
-            )
+            self._emit("depth_1m", derived.depth(track.market, track.book, track.minute * derived.MINUTE_MS))
             track.depth_written = True
 
-    def _write_books_until(self, asset: str, track: Track, quarter: int) -> None:
+    def _write_books_until(self, track: Track, quarter: int) -> None:
         """A book row at every quarter-hour boundary the book has crossed, up to ``quarter``,
         and a liquidity row at those on the hour."""
         if track.quarter is None:
             return
-        book = self.books[asset]
+        book = track.book
         for boundary in range(track.quarter + 1, quarter + 1):
             at = boundary * derived.QUARTER_MS
             self._emit("book_15m", derived.book_15m(track.market, book, at))
@@ -626,7 +683,7 @@ class Processor:
                         track.market,
                         book,
                         at,
-                        synced=self._live_at(asset, at),
+                        synced=self._live_at(book.asset, at),
                         last_trade=track.last_trade,
                         last_trade_ts=track.last_trade_ts,
                         trades=track.trades,
@@ -647,25 +704,26 @@ class Processor:
         return self.last_recv_ns.get(conn, 0) >= (at_ms - QUIET_MS) * 1_000_000
 
     def _advance(self, ts: int) -> None:
-        """Move the clock; past a boundary plus the lateness, write every row still open."""
-        if self.clock is not None and ts <= self.clock:
-            return
+        """Move the clock on; past a boundary plus the lateness, write every row still open."""
         self.clock = ts
+        if ts < self.next_sweep_ms:
+            return
         settled = ts - self.lateness_ms
         minute, quarter = settled // derived.MINUTE_MS, settled // derived.QUARTER_MS
+        self.next_sweep_ms = (minute + 1) * derived.MINUTE_MS + self.lateness_ms
         if self.swept_minute is None:
             self.swept_minute, self.swept_quarter = minute, quarter
             return
         if minute > self.swept_minute:
-            for asset, track in self.tracks.items():
+            for track in self.tracks.values():
                 if track.minute is not None and track.minute < minute:
-                    self._write_depth(asset, track)
+                    self._write_depth(track)
             for done in sorted(m for m in self.active_by_minute if m < minute):
                 self.active_counts.append(len(self.active_by_minute.pop(done)))
             self.swept_minute = minute
         if self.swept_quarter is not None and quarter > self.swept_quarter:
-            for asset, track in self.tracks.items():
-                self._write_books_until(asset, track, quarter)
+            for track in self.tracks.values():
+                self._write_books_until(track, quarter)
             self.swept_quarter = quarter
 
     def _emit(self, kind: str, row: dict[str, Any]) -> None:
@@ -703,7 +761,7 @@ class Processor:
             "counts": dict(
                 sorted((self.counts + Counter({f"events.{k}": n for k, n in self.events.items()})).items())
             ),
-            "books": len(self.books),
+            "books": len(self.tracks),
             "seq": dict(sorted(self.seq.items())),
             "seq_missing_updates": self.missing,
             "late_price_changes": self._late_summary(),
@@ -749,6 +807,7 @@ _CHECK_KEYS = {
     for unsynced in (False, True)
     for outcome in ("match", "ask_differs", "bid_differs", "both_differ")
 }
+SYNCED_MATCH = _CHECK_KEYS["message", False, "match"]
 _FORMS: dict[tuple[str, Any], str] = {}
 
 

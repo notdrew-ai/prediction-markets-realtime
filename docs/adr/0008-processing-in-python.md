@@ -15,6 +15,14 @@ off in the service (on in the check tool). Capture doesn't parse at all.
 - Profiling a replay of live data took the normalizer from 52–68 µs a record to 28 µs. At
   15,600 records a second it kept up: event to stored p50 0.70 s, p99 1.37 s
   ([50430117746](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50430117746)).
+- A second round took another 19% off the whole service, on the same machine: 31.6 to 25.6 µs
+  a record at 4,500 a second, 29.7 to 24.1 at 9,000
+  ([51205257590](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51205257590),
+  [summary](../../measurements/2026-12-23-normalizer-cpu.json)). Much of
+  what was left was waiting for memory: tens of thousands of books don't fit in a CPU's cache.
+  So a token's book and its bookkeeping are one object now, looked up once per change; the
+  usual case of each step is written in place; and `best_bid_ask` frames, one in six, which
+  only a diagnostic reads, are counted without being parsed.
 - Compiling the hot path with mypyc measured only 1.33×.
 - Flink or Spark would be a JVM cluster on a 2-core box.
 

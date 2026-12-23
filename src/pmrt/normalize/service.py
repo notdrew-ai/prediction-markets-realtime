@@ -35,13 +35,6 @@ from pmrt.sink.clickhouse import DLQ_TOPIC
 log = logging.getLogger(__name__)
 
 
-def _recv_ns(msg: Any) -> int:
-    for key, value in msg.headers() or []:
-        if key == "recv_ns" and value:
-            return int(value)
-    return 0
-
-
 class Normalizer:
     def __init__(
         self,
@@ -142,12 +135,11 @@ class Normalizer:
         return offset
 
     def handle(self, msg: Any) -> None:
-        self._current = (msg.partition(), msg.offset())
-        received = _recv_ns(msg)
+        partition, offset = self._current = msg.partition(), msg.offset()
+        received = feed(self.processor, msg)
         if received:
             self.lag_ms.add((time.time_ns() - received) / 1e6)
-        feed(self.processor, msg)
-        self.processed[msg.partition()] = msg.offset() + 1
+        self.processed[partition] = offset + 1
         self.records += 1
         self.last_record_at = time.monotonic()
 

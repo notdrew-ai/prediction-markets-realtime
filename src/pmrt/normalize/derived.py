@@ -83,10 +83,13 @@ def top(book: Book) -> tuple[int | None, float | None, int | None, float | None]
 
 def tob(market: str, book: Book, ts: int | None) -> dict[str, Any]:
     bid, bid_size, ask, ask_size = top(book)
+    epoch, seq = "" if book.epoch is None else book.epoch, "" if book.seq is None else book.seq
+    # event_id's text, written out: this is the most common row by far
+    text = f"tob\x1f{book.asset}\x1f{epoch}\x1f{seq}\x1f{'' if ts is None else ts}"
     return {
         # ts too: every column of the table's sorting key follows from the id, so one id
         # can never be stored as two rows
-        "id": event_id("tob", book.asset, book.epoch, book.seq, ts),
+        "id": hashlib.blake2b(text.encode(), digest_size=16).hexdigest(),
         "market": market,
         "asset_id": book.asset,
         "ts": ts,
