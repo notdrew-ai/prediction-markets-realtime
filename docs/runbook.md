@@ -266,6 +266,11 @@ database, compares every table's rows and values with what was backed up, and on
 them to the real tables. What was captured after the backup, and the tables that aren't backed
 up (top of book, per-minute depth, 15-minute books), are gone with the disk.
 
+A free Backblaze account hands out 1 GB a day. If the week's full backup and the newest daily one
+are more than that together (Buckets says how big it all is), the download is refused halfway with
+`AccessDenied`. Before restoring, add a card to the account, and raise the download cap under Caps
+& Alerts.
+
 To see that it works before you need it, run the **Server** workflow's `restore-drill`: it does the
 same into an empty, throwaway ClickHouse next to the real one, and prints each table's rows.
 
