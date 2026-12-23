@@ -34,6 +34,7 @@ FEWEST = 5  # ... if there are at least this many of them
 STAGES = {  # how long after capture received a frame: histograms
     "acknowledged_by_the_broker": "pmrt_capture_delivery_seconds",
     "processed_by_the_normalizer": "pmrt_normalizer_receive_to_processed_seconds",
+    "with_all_its_rows_in_the_broker": "pmrt_normalizer_receive_to_delivered_seconds",
 }
 
 PRODUCE = 'redpanda_kafka_request_latency_seconds_{}{{redpanda_request="produce"}}'  # the broker's own
@@ -264,10 +265,12 @@ def _rhythm(window: Window, *, every_s: int, step_s: int) -> dict[str, list[floa
             "sum(rate(node_pressure_cpu_waiting_seconds_total[$over]))"
         ).get("all", {}),
         **{
-            f"lane {lane}, seconds behind, p99": values
-            for lane, values in sorted(
-                at_each_step(_quantile(0.99, STAGES["processed_by_the_normalizer"], over), "lane").items()
+            f"lane {lane}, {what}, p99": values
+            for what, stage in (
+                ("seconds behind", "processed_by_the_normalizer"),
+                ("seconds until its rows are in the broker", "with_all_its_rows_in_the_broker"),
             )
+            for lane, values in sorted(at_each_step(_quantile(0.99, STAGES[stage], over), "lane").items())
         },
         "broker, seconds to answer, p99": at_each_step(_answers(0.99, over)).get("all", {}),
     }

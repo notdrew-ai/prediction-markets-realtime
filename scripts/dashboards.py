@@ -190,8 +190,13 @@ OVERVIEW = [
                 [
                     Q("pmrt:normalizer_behind:seconds", "newest record processed"),
                     Q("pmrt:normalizer_receive_to_processed_seconds:p99", "p99 receive to processed"),
+                    Q(
+                        "pmrt:normalizer_receive_to_delivered_seconds:p99",
+                        "p99 receive to its rows delivered",
+                    ),
                 ],
-                "Seconds between capture receiving a record and the normalizer processing it",
+                "Seconds between capture receiving a record and the normalizer processing it, and until "
+                "the broker has every row made of that second's records",
                 "s",
             ),
             Panel(

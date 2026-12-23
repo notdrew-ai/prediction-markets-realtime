@@ -81,6 +81,11 @@ class NormalizerCollector(Collector):
             n.lag_ms,
         )
         yield histogram(
+            "pmrt_normalizer_receive_to_delivered_seconds",
+            "Capture's receive time to the broker having every row of that second",
+            n.delivered_ms,
+        )
+        yield histogram(
             "pmrt_normalizer_source_lag_seconds",
             "Polymarket's event time to capture receiving it (price changes)",
             p.source_lag,
@@ -137,7 +142,7 @@ def histogram(name: str, documentation: str, h: LagHistogram) -> HistogramMetric
     counts = list(h.counts)
     buckets: list[tuple[str, float]] = []
     seen = 0
-    for bound, count in zip((*h.BOUNDS, None), counts, strict=True):
+    for bound, count in zip((*h.bounds, None), counts, strict=True):
         seen += count
         buckets.append(("+Inf" if bound is None else _seconds(bound), seen))
     return HistogramMetricFamily(name, documentation, buckets=buckets, sum_value=h.sum_ms / 1e3)

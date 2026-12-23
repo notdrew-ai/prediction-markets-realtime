@@ -107,6 +107,7 @@ def test_normalizer_metrics_come_from_its_own_counts(tmp_path):
     assert [s.labels["le"] for s in buckets][-1] == "+Inf"
     assert [s.value for s in buckets] == sorted(s.value for s in buckets) and buckets[-1].value == 3
     assert got["pmrt_normalizer_receive_to_processed_seconds_count"][0].value == 3
+    assert got["pmrt_normalizer_receive_to_delivered_seconds_count"][0].value == 3
     # Source lag: the one price change, received at its own timestamp (the 5 ms bucket)
     lag = got["pmrt_normalizer_source_lag_seconds_bucket"]
     assert lag[0].labels["le"] == "0.005" and lag[0].value == 1
@@ -642,10 +643,12 @@ def test_substitute_fills_in_variables_and_leaves_the_plugins_macros():
 
 class FakeGrafana(BaseHTTPRequestHandler):
     """Answers health checks and /api/ds/query: two rows for every query, except none for
-    queries naming ``empty`` and an HTTP 400 for queries naming ``broken``."""
+    queries naming ``empty`` (for the market ``only_for``, if there is one) and an HTTP 400 for
+    queries naming ``broken``."""
 
     sql_seen: ClassVar[list[str]] = []
     empty = "never matches"
+    only_for = ""
     broken = "never matches"
 
     def log_message(self, *args: object) -> None:
@@ -673,7 +676,8 @@ class FakeGrafana(BaseHTTPRequestHandler):
         if self.broken in sql:
             self.answer(400, {"results": {"A": {"error": "Code: 47. Unknown identifier", "status": 400}}})
             return
-        values = [] if self.empty in sql else [["0xm1", "0xm2"], ["Question 1", "Question 2"]]
+        empty = self.empty in sql and self.only_for in sql
+        values = [] if empty else [["0xm1", "0xm2"], ["Question 1", "Question 2"]]
         self.answer(200, {"results": {"A": {"status": 200, "frames": [{"data": {"values": values}}]}}})
 
 
@@ -721,6 +725,21 @@ def test_dashboards_check_fails_on_an_error_or_with_require_rows_on_an_empty_pan
         "Markets: #12 Spread (no rows)",
         "Markets: #13 Liquidity within 5¢ of the mid (no rows)",
     ]
+
+
+def test_a_panel_thats_empty_for_the_busiest_market_is_tried_with_the_next():
+    server, base = fake_grafana(empty="spread IS NOT NULL", only_for="'0xm1'")
+    try:
+        report = monitoring.check_dashboards(base, AUTH, ROOT / monitoring.DASHBOARDS, require_rows=True)
+        lenient = monitoring.check_dashboards(base, AUTH, ROOT / monitoring.DASHBOARDS, require_rows=False)
+    finally:
+        server.shutdown()
+    assert report["ok"]
+    markets = report["dashboards"]["Markets"]
+    spread = markets.pop("#12 Spread")
+    assert spread["rows"] == 2 and spread["options_tried"] == 2
+    assert not any("options_tried" in query for query in markets.values())
+    assert lenient["ok"] and lenient["dashboards"]["Markets"]["#12 Spread"]["rows"] == 0  # asked once
 
 
 def test_dashboards_check_waits_for_grafana_to_start():

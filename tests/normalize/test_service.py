@@ -10,7 +10,8 @@ import pytest
 
 from pmrt import kafka
 from pmrt.capture.frames import DATA, Record, pack
-from pmrt.normalize import derived
+from pmrt.normalize import checkpoint, derived, service
+from pmrt.normalize.derived import ROLLUPS, TOPICS
 from pmrt.normalize.service import Normalizer
 
 from .test_books import change
@@ -64,12 +65,21 @@ class FakeProducer:
 
     def poll(self, timeout: float = 0) -> int:
         self.polls += 1
-        self.delivered += self.queue
-        self.queue = []
-        return 0
+        return self.deliver()
+
+    def deliver(self, refused: str = "") -> int:
+        """The broker takes what's queued, but for one topic's rows."""
+        queued, self.queue = self.queue, []
+        for row in queued:
+            if row["topic"] == refused:
+                row["on_delivery"]("UNKNOWN_TOPIC_OR_PART", None)
+            else:
+                self.delivered.append(row)
+                row["on_delivery"](None, None)
+        return len(queued)
 
     def flush(self, timeout: float = 0) -> int:
-        self.poll()
+        self.deliver()
         return 0
 
 
@@ -187,10 +197,8 @@ def test_a_full_producer_queue_is_drained_then_the_row_is_sent_once():
 class RefusingProducer(FakeProducer):
     """A broker without one of the topics: its rows fail, and leave the queue like the rest."""
 
-    def poll(self, timeout: float = 0) -> int:
-        for row in self.queue:
-            row["on_delivery"]("UNKNOWN_TOPIC_OR_PART" if row["topic"] == "pm.tob.v1" else None, None)
-        return super().poll(timeout)
+    def deliver(self, refused: str = "pm.tob.v1") -> int:
+        return super().deliver(refused)
 
 
 def test_offsets_behind_a_row_the_broker_refused_are_never_committed():
@@ -206,6 +214,147 @@ def test_offsets_behind_a_row_the_broker_refused_are_never_committed():
     with pytest.raises(RuntimeError, match="1 derived rows not delivered; not committing: UNKNOWN_TOPIC"):
         normalizer.run(lambda: not consumer.records)
     assert not consumer.commits
+
+
+class SlowBroker(FakeProducer):
+    """Takes nothing in until it's told to."""
+
+    def poll(self, timeout: float = 0) -> int:
+        return 0
+
+
+def updates(n: int) -> list[Raw]:
+    first = [Raw("c0", snap("a", 1 * S), 1 * S, 0)]
+    return first + [
+        Raw("c0", message((1 + i) * S, change("a", 10 + i, "BUY", "0.41", str(i), "0.41", "0.42")), S, i)
+        for i in range(1, n)
+    ]
+
+
+def test_processing_goes_on_while_the_broker_takes_its_time():
+    producer = SlowBroker()
+    consumer = FakeConsumer(updates(6), producer)
+    seen = []
+
+    def one_at_a_time(num_messages, timeout):
+        records = consumer.records
+        seen.append((6 - len(records), [o.offset for o in consumer.offsets] if consumer.commits else None))
+        if len(records) == 2:  # four done, and only now the broker has their rows
+            producer.deliver()
+        out, consumer.records = records[:1], records[1:]
+        return out
+
+    consumer.consume = one_at_a_time
+    normalizer = Normalizer(consumer, producer, commit_every_s=0)
+    normalizer.run(lambda: not consumer.records)
+    # The first frame, a snapshot, gives no rows. After it, nothing was committed while rows
+    # were on their way, and the processing didn't wait for them.
+    assert seen == [(0, None), (1, [1]), (2, [1]), (3, [1]), (4, [1]), (5, [4])]
+    assert [o.offset for o in consumer.offsets] == [6] and normalizer.records == 6  # the clean stop
+
+
+def test_a_checkpoint_waits_for_the_rows_before_it(tmp_path):
+    producer = SlowBroker()
+    consumer = FakeConsumer(updates(3), producer)
+    path = tmp_path / "checkpoint.gz"
+    saved = []
+
+    def one_at_a_time(num_messages, timeout):
+        saved.append(path.exists())
+        out, consumer.records = consumer.records[:1], consumer.records[1:]
+        return out
+
+    consumer.consume = one_at_a_time
+    normalizer = Normalizer(consumer, producer, commit_every_s=0, checkpoint_path=path, checkpoint_every_s=0)
+    normalizer.run(lambda: not consumer.records)
+    assert saved == [False] * 3 and not normalizer.save_errors
+    assert checkpoint.load(path, "pm.raw.v1")["offset"] == 3  # the clean stop waited for all of it
+
+
+def test_rows_the_broker_never_takes_stop_the_service_before_a_commit(monkeypatch):
+    monkeypatch.setattr(service, "DELIVERED_WITHIN_S", 0.0)
+    producer = SlowBroker()
+    producer.flush = lambda timeout: len(producer.queue)
+    consumer = FakeConsumer(updates(3), producer)
+    normalizer = Normalizer(consumer, producer, commit_every_s=0)
+    with pytest.raises(RuntimeError, match=r"\d+ derived rows not delivered; not committing: timed out"):
+        normalizer.run(lambda: not consumer.records)
+    assert not consumer.commits
+
+
+def over_a_minute() -> list[Raw]:
+    """A book that changes in one minute and again in the next, and a trade."""
+    first, second = 2 * S, 70 * S
+    return [
+        Raw("c0", snap("a", 1 * S), 1 * S, 0),
+        Raw("c0", message(first, change("a", 11, "BUY", "0.41", "7", "0.41", "0.42")), first, 1),
+        Raw("c0", trade(3 * S), 3 * S, 2),
+        Raw("c0", message(second, change("a", 12, "BUY", "0.41", "9", "0.41", "0.42")), second, 3),
+    ]
+
+
+def test_rollups_have_a_producer_of_their_own_and_commits_wait_for_both():
+    live, bulk = FakeProducer(), SlowBroker()
+    consumer = FakeConsumer(over_a_minute(), live)
+    normalizer = Normalizer(consumer, live, rollups=bulk, commit_every_s=0)
+    committed_while_waiting = []
+
+    def stop() -> bool:
+        if consumer.commits:
+            committed_while_waiting.append([o.offset for o in consumer.offsets])
+        return not consumer.records
+
+    consume = consumer.consume
+    consumer.consume = lambda num_messages, timeout: consume(1, timeout)
+    normalizer.run(stop)
+    rolled_up = {TOPICS[kind] for kind in ROLLUPS}
+    assert {row["topic"] for row in live.delivered} == {"pm.tob.v1", "pm.trades.v1"}
+    assert {"pm.depth_1m.v1", "pm.coverage_1m.v1"} <= {row["topic"] for row in bulk.delivered} <= rolled_up
+    # The first minute's rollups came with the fourth message, and the broker had none of them:
+    # nothing behind them was committed until the clean stop delivered them
+    assert max(committed_while_waiting) == [3]
+    assert [o.offset for o in consumer.offsets] == [4] and not bulk.queue
+
+
+def test_how_long_until_the_broker_had_every_row_counts_every_record():
+    producer = FakeProducer()
+    normalizer, _ = run(over_a_minute(), producer)
+    assert normalizer.delivered_ms.total == normalizer.lag_ms.total == normalizer.records == 4
+
+
+def test_a_queue_the_broker_never_empties_stops_the_service(monkeypatch):
+    class Full(SlowBroker):
+        def produce(self, topic: str, **kwargs) -> None:
+            if len(self.queue) == 1:
+                raise BufferError("Local: Queue full")
+            super().produce(topic, **kwargs)
+
+    monkeypatch.setattr(service, "DELIVERED_WITHIN_S", 0.0)
+    producer = Full()
+    consumer = FakeConsumer(updates(4), producer)
+    consume = consumer.consume
+    consumer.consume = lambda num_messages, timeout: consume(1, timeout)
+    with pytest.raises(RuntimeError, match="not delivered; not committing: timed out"):
+        Normalizer(consumer, producer, commit_every_s=0).run(lambda: not consumer.records)
+
+
+def test_after_an_error_nothing_more_is_committed_or_saved(tmp_path):
+    """The state may hold half of the round that failed."""
+    producer = FakeProducer()
+    consumer = FakeConsumer(over_a_minute(), producer)
+    path = tmp_path / "checkpoint.gz"
+    normalizer = Normalizer(consumer, producer, checkpoint_path=path)
+    trade_event = normalizer.processor.record
+
+    def fails(conn, kind, payload, *more, **named):
+        if b"last_trade_price" in payload:
+            raise KeyError("a bug")
+        return trade_event(conn, kind, payload, *more, **named)
+
+    normalizer.processor.record = fails
+    with pytest.raises(KeyError):
+        normalizer.run(lambda: not consumer.records)
+    assert not consumer.commits and not path.exists()
 
 
 def test_the_broker_makes_every_derived_topic_on_a_fresh_host():

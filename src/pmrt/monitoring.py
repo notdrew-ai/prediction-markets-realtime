@@ -345,6 +345,7 @@ def judge_heartbeat(lines: list[str], start: float, end: float) -> dict[str, Any
 # --- through a live Grafana: the ClickHouse dashboards ------------------------------------
 
 CLICKHOUSE_PLUGIN = "grafana-clickhouse-datasource"
+OPTIONS_TRIED = 10  # of a drop-down, before a panel counts as empty
 _VARIABLE = re.compile(r"\$\{(\w+)(?::(\w+))?\}|\$(\w+)")
 
 
@@ -446,27 +447,45 @@ def check_dashboards(base: str, auth: str, directory: Path, *, require_rows: boo
 def run_board(
     base: str, auth: str, board: dict[str, Any], failed: list[str], *, require_rows: bool
 ) -> dict[str, dict[str, Any]]:
-    """Rows and time of each ClickHouse query on one dashboard; what failed goes on ``failed``."""
-    values: dict[str, str] = {}
+    """Rows and time of each ClickHouse query on one dashboard; what failed goes on ``failed``.
+
+    A panel that has to show rows gets a second chance with the drop-down's next option, and so
+    on: its first one is the busiest market, which can be a game that's just ending. Then hardly
+    anyone quotes both sides, and there's no spread to show."""
+    options: dict[str, list[str]] = {}  # of each drop-down
     queries: dict[str, dict[str, Any]] = {}
 
+    def choices(sql: str) -> list[dict[str, str]]:
+        asked = {match.group(1) or match.group(3) for match in _VARIABLE.finditer(sql)}
+        most = max((len(options[name]) for name in asked & options.keys()), default=1)
+        return [
+            {
+                name: (found[i] if i < len(found) else found[0]) if found else ""
+                for name, found in options.items()
+            }
+            for i in range(max(most, 1) if require_rows else 1)
+        ]
+
     def run(name: str, datasource: dict[str, Any], sql: str, fmt: int) -> list[Any]:
-        try:
-            rows, first, ms = run_query(base, auth, datasource, substitute(sql, values), fmt)
-        except (RuntimeError, ValueError) as exc:
-            queries[name] = {"error": str(exc)}
-            failed.append(f"{board['title']}: {name}")
-            return []
-        queries[name] = {"rows": rows, "ms": ms}
-        if require_rows and rows == 0:
+        for tried, values in enumerate(choices(sql), start=1):
+            try:
+                rows, first, ms = run_query(base, auth, datasource, substitute(sql, values), fmt)
+            except (RuntimeError, ValueError) as exc:
+                queries[name] = {"error": str(exc)}
+                failed.append(f"{board['title']}: {name}")
+                return []
+            queries[name] = {"rows": rows, "ms": ms} | ({"options_tried": tried} if tried > 1 else {})
+            if rows:
+                return first
+        if require_rows:
             failed.append(f"{board['title']}: {name} (no rows)")
-        return first
+        return []
 
     for variable in board.get("templating", {}).get("list", []):
         if (variable.get("datasource") or {}).get("type") == CLICKHOUSE_PLUGIN:
             sql = variable["query"]["rawSql"]
-            options = run(f"${variable['name']} options", variable["datasource"], sql, 1)
-            values[variable["name"]] = str(options[0]) if options else ""
+            found = run(f"${variable['name']} options", variable["datasource"], sql, 1)
+            options[variable["name"]] = [str(option) for option in found[:OPTIONS_TRIED]]
     for panel in board["panels"]:
         for t in panel.get("targets", []):
             if (t.get("datasource") or {}).get("type") == CLICKHOUSE_PLUGIN:
