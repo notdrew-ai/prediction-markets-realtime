@@ -7,9 +7,9 @@
 ## Context
 On its first evening the server's normalizers used 0.6 of a core each, at 9,832 frames a second,
 and their p99 delay was 3.3 and 3.4 s
-([measured](../../measurements/2026-12-22-host-evening.json)). A Thursday evening averaged 16,790
-([measured](../../measurements/2026-12-17-evening-300min.json)). Going by how CPU grew with the load
-over the first night
+([measured](../../measurements/2026-12-22-host-evening.json)). A Friday evening had up to 16,400
+([50433597593](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50433597593)).
+Going by how CPU grew with the load over the first night
 ([51373874049](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51373874049)),
 that takes each of them up to 0.8 of a core, which leaves little for the bursts that put them behind.
 

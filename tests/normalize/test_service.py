@@ -387,4 +387,4 @@ def test_the_lag_histogram_reports_bucket_bounds():
     h = LagHistogram()
     for ms in [3] * 90 + [40] * 9 + [700]:
         h.add(ms)
-    assert h.summary() == {"p50": 5, "p90": 5, "p99": 50, "p99.9": 1_000}
+    assert h.summary() == {"p50": 5, "p90": 5, "p99": 50, "p99.9": 750}

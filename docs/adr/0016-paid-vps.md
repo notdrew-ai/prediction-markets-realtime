@@ -62,4 +62,5 @@ firewall lets in SSH only, and every service port stays bound to 127.0.0.1
   Scheduled jobs like to start then, so other customers on the same machine are the likely reason.
   Contabo doesn't say. Nothing is lost: what comes in waits in the broker, and the normalizers catch
   up within the minute. The broker and the disk aren't part of it: the broker answered 99% of its
-  requests within 18 ms.
+  requests within 18 ms. The normalizers now keep their extra work out of that half minute
+  ([ADR 0028](0028-after-the-slow-half-minute.md)).

@@ -18,9 +18,9 @@ message; depth at the end of each minute in which a token changed; every book ev
 every minute; gaps; and market lifecycle events. Minute, quarter-hour and hourly rows are exact:
 a token's row is written just before its first change in a later period (so the book
 is still as it was when the period ended), and a sweep driven by the newest event time
-writes the rest once ``lateness_ms`` has passed, over ``SWEEP_MS``, so that thousands of
-rows at once don't hold the stream up. A late change re-writes its row under
-the same id, so the stored row ends up complete.
+writes the rest once ``lateness_ms`` has passed, over ``SWEEP_MS``: not all at once, and not in
+the half minute after a boundary, when the server gets the least CPU time (ADR 0028). A late
+change re-writes its row under the same id, so the stored row ends up complete.
 
 A snapshot's own ``timestamp`` is when that book last changed, which can be hours ago
 for a quiet token (one live run spanned 7 hours of them), so snapshots are placed at the
@@ -48,7 +48,8 @@ STATE_VERSION = 2  # of Processor.state(); restore() also reads 1 (levels as [pr
 MINUTE_NS = derived.MINUTE_MS * 1_000_000
 QUIET_MS = 60_000  # a connection that delivered nothing for this long before a boundary may be dead
 RECENT_TRADES = 20_000  # recent trades kept for the identical-trade metric
-SWEEP_MS = 20_000  # of event time, over which a sweep writes the rows still open
+SETTLED_MS = 35_000  # of event time from the end of a minute to its sweep, past the slow half minute
+SWEEP_MS = 20_000  # ... over which the sweep writes the rows still open, before the next minute ends
 SWEEP_AT_ONCE = 100  # tokens it starts with: so few hold nothing up
 MINUTES_KEPT = 7 * 24 * 60  # per-minute activity counts kept for the summary
 BEST_BID_ASK = b'"event_type":"best_bid_ask"}'  # how such a frame ends
@@ -80,7 +81,7 @@ class Processor:
         emit: Emit | None = None,
         *,
         lane: int = 0,
-        lateness_ms: int = 5_000,
+        lateness_ms: int = SETTLED_MS,
         on_bad: Callable[[str, bytes, str], None] | None = None,
         check_entries: bool = False,
         check_bba: bool = False,
@@ -314,14 +315,13 @@ class Processor:
             )
         if event == "closed":
             mine = [asset for asset, owner in self.asset_conn.items() if owner == conn]
-            if self.sweep:
-                for asset in mine:
-                    self._write_due(self.tracks[asset])  # rows from while it was still open
             # The gap runs from the last thing the connection received, which for one that died
             # is half a minute before capture gave up on it. Older records don't say when.
             since = min(recv_ns, control.get("last_recv_ns") or recv_ns)
             self.closed_at[conn] = (since, control.get("reason"))
             self.unsynced.update(mine)
+            for asset in mine:  # rows of what has ended, while it's known until when this one was live
+                self._roll(self.tracks[asset], recv_ns // 1_000_000)
         elif event == "subscribed":
             if conn in self.closed_at:
                 since, reason = self.closed_at.pop(conn)

@@ -3,10 +3,11 @@
     python -m pmrt.hostreport --start 2026-12-23T00:00Z --hours 5
 
 How many frames came in and when most of them did, how much CPU each process used, how far
-the normalizers ran behind, how both grow with the load, how fast the broker and the disk
-answered, and what went wrong: gaps, closed connections, alerts. The Server workflow asks the
-host for it (``measure`` in infra/vm/remote.sh), so a number in the README or an ADR comes with
-a run anyone can open. Rates, times and counts, no market data.
+the normalizers ran behind, how both grow with the load, what was going on at their slowest
+moments, how fast the broker and the disk answered, and what went wrong: gaps, closed
+connections, alerts. The Server workflow asks the host for it (``measure`` in
+infra/vm/remote.sh), so a number in the README or an ADR comes with a run anyone can open.
+Rates, times and counts, no market data.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import re
 import sys
 import time
 import urllib.parse
@@ -31,12 +33,15 @@ BUSIEST = 15  # minutes
 MINUTE_S = 60
 BAND = 1000  # frames a second: minutes this close in load are looked at together ...
 FEWEST = 5  # ... if there are at least this many of them
+SLOWEST = 3  # moments to look at closely, at least APART_S from each other
+APART_S = 600
 STAGES = {  # how long after capture received a frame: histograms
     "acknowledged_by_the_broker": "pmrt_capture_delivery_seconds",
     "processed_by_the_normalizer": "pmrt_normalizer_receive_to_processed_seconds",
     "with_all_its_rows_in_the_broker": "pmrt_normalizer_receive_to_delivered_seconds",
 }
 
+BEHIND, CLOSED = "seconds behind", "connections closed"  # of what's measured at each step
 PRODUCE = 'redpanda_kafka_request_latency_seconds_{}{{redpanda_request="produce"}}'  # the broker's own
 
 Get = Callable[[str, dict[str, Any]], Any]  # an API path and its parameters -> the answer
@@ -127,6 +132,7 @@ def report(get: Get, start: int, end: int) -> dict[str, Any]:
         "sum(node_filesystem_size_bytes{mountpoint='/'} - node_filesystem_avail_bytes{mountpoint='/'})"
     )
     used = list(disk.get("all", {}).values())
+    minutes, looks = _measured(window, MINUTE_S), _measured(window, LOOK_S)
     out: dict[str, Any] = {
         "from": utc(start),
         "to": utc(end),
@@ -147,8 +153,9 @@ def report(get: Get, start: int, end: int) -> dict[str, Any]:
         "least_cpu_time_the_host_was_given": least(given.get("all", {})),
         "the_broker": _broker(window),
         "the_disk": _disk(window),
-        "the_usual_minute_after_a_quarter_hour": _rhythm(window, every_s=15 * MINUTE_S, step_s=MINUTE_S),
-        "the_usual_five_minutes_by_15_seconds": _rhythm(window, every_s=5 * MINUTE_S, step_s=LOOK_S),
+        "the_usual_minute_after_a_quarter_hour": _rhythm(minutes, every_s=15 * MINUTE_S, step_s=MINUTE_S),
+        "the_usual_five_minutes_by_15_seconds": _rhythm(looks, every_s=5 * MINUTE_S, step_s=LOOK_S),
+        "the_slowest_moments_by_15_seconds": slowest(looks),
         "gaps": {
             "recorded": _whole(window.total('sum(increase(pmrt_normalizer_rows_total{kind="gap"}[$]))')),
             "updates_missed": _whole(
@@ -243,10 +250,9 @@ def least(values: dict[int, float]) -> dict[str, Any]:
     return {"p5": round(p5, 2), "min": round(values[at], 2), "min_at": utc(at)}
 
 
-def _rhythm(window: Window, *, every_s: int, step_s: int) -> dict[str, list[float | None]]:
-    """The usual value at each step of a rhythm. Every quarter hour each book is written. And a
-    small server shares its machine with other customers': if their scheduled jobs, which like to
-    start at every fifth minute, take time from it, the host is given less CPU time then."""
+def _measured(window: Window, step_s: int) -> Series:
+    """How far behind the normalizers were at each step, and what can hold them up: what came in,
+    the CPU time, the broker, connections that closed."""
     if (window.end - window.start) // step_s > MOST_POINTS:
         return {}
     over = f"{max(2 * LOOK_S, step_s)}s"  # a rate needs two looks
@@ -254,7 +260,6 @@ def _rhythm(window: Window, *, every_s: int, step_s: int) -> dict[str, list[floa
     def at_each_step(expr: str, label: str = "") -> Series:
         return window.series(expr.replace("$over", over), label, step_s)
 
-    closed = "sum(increase(pmrt_capture_closes_total[$over]))"
     measured = {
         "frames a second": at_each_step("sum(rate(pmrt_capture_frames_total[$over]))").get("all", {}),
         "host, cores given": at_each_step("sum(rate(node_cpu_seconds_total[$over]))").get("all", {}),
@@ -267,18 +272,46 @@ def _rhythm(window: Window, *, every_s: int, step_s: int) -> dict[str, list[floa
         **{
             f"lane {lane}, {what}, p99": values
             for what, stage in (
-                ("seconds behind", "processed_by_the_normalizer"),
+                (BEHIND, "processed_by_the_normalizer"),
                 ("seconds until its rows are in the broker", "with_all_its_rows_in_the_broker"),
             )
             for lane, values in sorted(at_each_step(_quantile(0.99, STAGES[stage], over), "lane").items())
         },
         "broker, seconds to answer, p99": at_each_step(_answers(0.99, over)).get("all", {}),
+        CLOSED: at_each_step("sum(increase(pmrt_capture_closes_total[$over]))").get("all", {}),
     }
-    usual = {name: by_step(values, every_s, step_s) for name, values in measured.items() if values}
-    closes = at_each_step(closed).get("all", {})
-    if step_s >= MINUTE_S and closes:  # they're too rare to have a usual minute
-        usual["connections closed, all of them"] = by_step(closes, every_s, step_s, sum)
+    return {name: values for name, values in measured.items() if values}
+
+
+def _rhythm(measured: Series, *, every_s: int, step_s: int) -> dict[str, list[float | None]]:
+    """The usual value at each step of a rhythm. Every quarter hour each book is written. And a
+    small server shares its machine with other customers': if their scheduled jobs, which like to
+    start at every fifth minute, take time from it, the host is given less CPU time then."""
+    usual = {name: by_step(values, every_s, step_s) for name, values in measured.items() if name != CLOSED}
+    if step_s >= MINUTE_S and CLOSED in measured:  # they're too rare to have a usual minute
+        usual[f"{CLOSED}, all of them"] = by_step(measured[CLOSED], every_s, step_s, sum)
     return usual
+
+
+def slowest(measured: Series) -> list[dict[str, Any]]:
+    """The moments a normalizer was furthest behind, each with what was going on from a minute
+    before to a minute after: a usual minute doesn't show what made one of them slow."""
+    behind: dict[int, float] = {}
+    for name, values in measured.items():
+        if f"{BEHIND}, p99" in name:
+            behind |= {t: max(value, behind.get(t, 0.0)) for t, value in values.items()}
+    moments: list[int] = []
+    for t in sorted(behind, key=lambda t: -behind[t]):
+        if len(moments) < SLOWEST and all(abs(t - other) >= APART_S for other in moments):
+            moments.append(t)
+    return [
+        {"from": datetime.fromtimestamp(steps[0], UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        | {
+            name: [round(values[t], 2) if t in values else None for t in steps]
+            for name, values in measured.items()
+        }
+        for steps in (range(t - MINUTE_S, t + MINUTE_S + 1, LOOK_S) for t in sorted(moments))
+    ]
 
 
 def by_step(
@@ -415,8 +448,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    print(json.dumps(report(http_get(args.prometheus), args.start, args.end), indent=2))
+    print(printed(report(http_get(args.prometheus), args.start, args.end)))
     return 0
+
+
+def printed(found: dict[str, Any]) -> str:
+    """As indented JSON, but with each list of numbers on a line of its own."""
+    return re.sub(
+        r"\[[^\[\]{}]+\]", lambda numbers: " ".join(numbers[0].split()), json.dumps(found, indent=2)
+    )
 
 
 if __name__ == "__main__":
