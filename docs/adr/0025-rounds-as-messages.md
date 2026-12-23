@@ -4,15 +4,17 @@
 - **Date:** 2026-12-23
 
 ## Context
-On its first evening the server needed 102 to 110 µs of CPU a frame in capture and 113 to 128 in
-the normalizer, at 9,832 frames a second
+On its first evening the server's normalizers used 0.6 of a core each, at 9,832 frames a second,
+and their p99 delay was 3.3 and 3.4 s
 ([measured](../../measurements/2026-12-22-host-evening.json)). A Thursday evening averaged 16,790
-([measured](../../measurements/2026-12-17-evening-300min.json)). At the same cost per frame, that
-takes each normalizer a whole core, and the server about all the CPU it's given.
+([measured](../../measurements/2026-12-17-evening-300min.json)). Going by how CPU grew with the load
+over the first night
+([51373874049](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51373874049)),
+that takes each of them up to 0.8 of a core, which leaves little for the bursts that put them behind.
 
-A good part of that CPU handled messages, not frames. Every frame was a Kafka message with four
-headers: made in capture, queued and tracked by its Kafka client, and turned into an object again
-in the normalizer.
+A good part of the CPU, in capture as in the normalizer, handled messages, not frames. Every frame
+was a Kafka message with four headers: made in capture, queued and tracked by its Kafka client, and
+turned into an object again in the normalizer.
 
 ## Decision
 - **One message holds a round:** everything capture read together in 10 ms
