@@ -183,6 +183,8 @@ def test_per_day_estimates_scale_by_rate_minute_or_boundary():
     )
     assert hourly["rows"] == 1_000 * 24
     assert per_day("pm.gaps", {"distinct_rows": 0}, span_s=100) is None
+    # A table ClickHouse fills itself (every hour, at :20) has a size and no count
+    assert per_day("pm.books_before_end", {"storage": storage}, span_s=100) is None
 
 
 def test_report_without_service_counts_skips_only_the_checks_that_need_them():
