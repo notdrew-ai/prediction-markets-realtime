@@ -74,6 +74,7 @@ echo "\$(date +%s) \$*" >>$WORK/docker-calls
 case "\$*" in
   *--health) echo '{"ntfy": {"sent": 2, "failed": 0, "dropped": 0}, "heartbeat": {"sent": 9, "failed": 0}}' ;;
   *"pmrt.hostreport --start 2026-12-23T00:00Z --hours 5") echo '{"frames_a_second": {}}' ;;
+  *"exec -T clickhouse "*) read -r line; read -r line && echo "asked: \$line" ;;
   *py-spy*) printf '%s\n' "run (a.py:1);read (b.py:7) 30" "run (a.py:1);read (b.py:8) 10" ;;
   *"ps --services --status running") printf '%s\n' alertlog capture sink ;;
   *"ps -q "*) echo 0123456789ab ;;
@@ -113,6 +114,8 @@ EOF
   check "profile adds up what py-spy saw" 0 "100.0%  read (b.py)" ask "profile capture-lane1"
   check "and says what a frame cost" 0 "50 us of CPU a frame" ask "profile capture-lane1"
   kill "$metrics"
+  check "data asks ClickHouse how complete each day is" 0 "How complete each day (UTC) is" ask data
+  check "and shows what it answers" 0 "asked: SELECT" ask data
 
   echo "== Where alerts go"
   check "a drill stops nothing until both are set" refused "nothing was stopped" ask drill

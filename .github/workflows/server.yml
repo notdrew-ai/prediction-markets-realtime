@@ -1,9 +1,10 @@
 name: Server
 
-# Asks the server for one of six things: status, deploy (the latest main), rollback (an
+# Asks the server for one of seven things: status, deploy (the latest main), rollback (an
 # earlier commit of main), drill (stop everything until the phone says the server is down,
 # then start it again: about 8 minutes of data), measure (what the platform did over some
-# hours: load, CPU, lag, gaps) or profile (where a service spends its time now). Started by
+# hours: load, CPU, lag, gaps), profile (where a service spends its time now) or data (what's
+# stored, in counts: how complete each day is, and what the analysis will find). Started by
 # hand, from main only, and nothing reaches the server until the run is approved: the key is
 # a secret of the "production" environment, which GitHub releases only after its required
 # reviewer says yes. The key can't ask for anything else (infra/vm/remote.sh, ADR 0018). The
@@ -16,7 +17,7 @@ on:
       action:
         description: What to ask for
         type: choice
-        options: [status, deploy, rollback, drill, measure, profile]
+        options: [status, deploy, rollback, drill, measure, profile, data]
         default: status
         required: true
       what:

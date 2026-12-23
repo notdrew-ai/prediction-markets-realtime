@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# What this server has stored, in counts: how complete each day is, and what the thin-books
+# analysis will find. The Server workflow runs it once you approve (`data`, infra/README.md).
+# By hand, from the checkout:
+#
+#   infra/vm/data.sh
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+ask() { # a title, then the SQL
+  printf '\n%s\n' "$1"
+  # shellcheck disable=SC2016 # the container's own shell fills these in
+  docker compose exec -T clickhouse sh -c \
+    'exec clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --format PrettyCompactMonoBlock' <<<"$2"
+}
+
+ask "How complete each day (UTC) is, per lane. The two columns on the right count the same gaps
+again, from pm.gaps, now: for a day that's over they must agree." "
+SELECT
+    c.day AS day, c.lane AS lane, c.minutes_streaming AS minutes_of_1440, c.gaps AS gaps,
+    round(c.gap_seconds) AS gap_seconds, round(c.unsynced_share * 100, 3) AS books_out_of_date_pct,
+    c.frames AS frames, c.tob_rows AS top_of_book, c.trades_rows AS trades, c.depth_1m_rows AS depth_1m,
+    c.books_15m_rows AS books_15m, c.liquidity_1h_rows AS liquidity_1h, c._counted AS counted_at,
+    g.gaps AS gaps_listed, round(g.seconds) AS seconds_listed
+FROM (SELECT * FROM pm.coverage_daily FINAL WHERE day >= toDate(now('UTC')) - 7) AS c
+LEFT JOIN
+(
+    SELECT
+        toDate(fromUnixTimestamp64Nano(assumeNotNull(from_ns), 'UTC')) AS day,
+        toUInt8OrZero(extract(assumeNotNull(conn), '^l([0-9]+)c')) AS lane,
+        count() AS gaps, sum(assumeNotNull(seconds)) AS seconds
+    FROM pm.gaps FINAL WHERE kind = 'session' GROUP BY day, lane
+) AS g ON g.day = c.day AND g.lane = c.lane
+ORDER BY day, lane"
+
+ask "Every token's book on the hour (pm.liquidity_1h, kept for good)" "
+SELECT count() AS rows, uniqExact(at) AS hours, uniqExact(asset_id) AS tokens,
+    min(fromUnixTimestamp64Milli(at, 'UTC')) AS first, max(fromUnixTimestamp64Milli(at, 'UTC')) AS last,
+    round(countIf(synced) / count() * 100, 2) AS live_on_the_hour_pct
+FROM pm.liquidity_1h FINAL"
+
+ask "Resolved markets, by how long before their scheduled end the book is from (pm.resolved_markets,
+the one query the analysis starts from), and soccer's \"Will X win on DATE?\" among them" "
+SELECT
+    hours_before,
+    uniqExact(market) AS resolved, uniqExactIf(market, shown IS NOT NULL) AS with_a_price_then,
+    uniqExactIf(market, levels_time IS NOT NULL) AS with_the_full_book_then,
+    uniqExactIf(market, question LIKE 'Will % win on 20%') AS soccer_resolved,
+    uniqExactIf(market, question LIKE 'Will % win on 20%' AND shown IS NOT NULL) AS soccer_with_a_price_then
+FROM pm.resolved_markets GROUP BY hours_before ORDER BY hours_before DESC"

@@ -18,7 +18,9 @@ short of rows. Prometheus knows more, but it forgets after 15 days and isn't nex
   of date, and the rows stored in each table. It runs on one thread, since it goes over two
   days of rows on a host that's short of CPU. Both tables are kept for good; together they
   grow by about 3,000 small rows a day.
-- **On the overview dashboard,** the last two weeks of it.
+- **On the overview dashboard,** the last two weeks of it. And in public, when it's needed: an
+  approved `data` run of the Server workflow prints the last week, next to the same gaps
+  counted again from `pm.gaps` ([ADR 0018](0018-approved-deploys.md)).
 - **Rows are counted per lane from the market,** not from a lane column in the big tables: a
   market's lane is the CRC-32 of its id modulo the lanes, in ClickHouse as in Python.
 

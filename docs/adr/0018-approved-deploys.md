@@ -9,11 +9,11 @@ fix waited until someone sat at that PC, and what the server measured reached th
 copy and paste instead of from a run anyone can open.
 
 ## Decision
-The `Server` workflow asks the server for one of six things: `status`, `deploy` (the latest
+The `Server` workflow asks the server for one of seven things: `status`, `deploy` (the latest
 `main`), `rollback <commit>`, `drill` (stop everything until the phone says so, then start it
 again: [ADR 0015](0015-phone-alerts.md)), `measure` (what the platform did over some hours:
-load, CPU, lag, gaps) or `profile` (where a service spends its time now). The last two are why
-a number about the server can link to a run.
+load, CPU, lag, gaps), `profile` (where a service spends its time now) or `data` (what's
+stored, in counts). The last three are why a number about the server can link to a run.
 
 - **Nothing happens without an approval.** The key is a secret of the `production`
   environment. GitHub hands it to a run only after the required reviewer approves that run,
@@ -32,7 +32,7 @@ a number about the server can link to a run.
 - **A dropped connection doesn't stop a deploy halfway:** it runs on in a session of its own.
 
 `infra/vm/test-remote.sh` proves this on every change to these scripts, over a real sshd and
-sudo: the six requests work, and a shell, a terminal, a tunnel, a file copy, a second
+sudo: the seven requests work, and a shell, a terminal, a tunnel, a file copy, a second
 command after an allowed one and a commit that isn't on `main` are all refused.
 
 ## Alternatives
