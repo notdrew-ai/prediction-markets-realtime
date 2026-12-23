@@ -117,6 +117,33 @@ def test_cpu_and_delay_by_load_are_the_usual_minutes_of_each_lane():
     }
 
 
+def test_when_the_most_connections_closed():
+    closes = [
+        ({"reason": "1006"}, [0.0] * 10 + [34.2] + [2.0] * 3 + [0.0] * 47),
+        ({"reason": "4000 no PONG"}, [0.0] * 10 + [30.9] + [0.0] * 50),
+    ]
+    report = hostreport.report(answers(pmrt_capture_closes_total=closes), START, START + 3600)
+    assert report["gaps"]["minutes_most_closed"] == [
+        {"at": "2026-12-23T04:38Z", "1006": 34, "4000 no PONG": 31},
+        {"at": "2026-12-23T04:39Z", "1006": 2},
+        {"at": "2026-12-23T04:40Z", "1006": 2},
+        {"at": "2026-12-23T04:41Z", "1006": 2},
+    ]
+
+
+def test_a_host_that_stood_still_shows_in_the_time_between_two_looks():
+    def get(path, params):
+        if params["query"] != "timestamp(node_load1)":
+            return []
+        times = range(params["start"], params["end"] + 1, params["step"])
+        looks = [t for t in range(START - 60, START + 3600, 15) if not START + 600 < t < START + 650]
+        newest = [max(look for look in looks if look <= t) for t in times]
+        return [{"metric": {}, "values": [[t, str(at)] for t, at in zip(times, newest, strict=True)]}]
+
+    report = hostreport.report(get, START, START + 3600)
+    assert report["longest_seconds_the_host_stood_still"] == [{"until": "2026-12-23T04:39Z", "seconds": 60}]
+
+
 def test_the_share_of_minutes_streaming_counts_missing_ones():
     rows = [({"lane": "0"}, [5.0] * 61), ({"lane": "1"}, [5.0] * 50 + [0.0] * 5)]  # then nothing
     report = hostreport.report(answers(pmrt_capture_frames_total=rows), START, START + 3600)

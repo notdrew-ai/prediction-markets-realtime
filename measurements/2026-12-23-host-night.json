@@ -1,0 +1,238 @@
+{
+  "what": "The server's first night and morning after the leaner capture and normalizer (ADR 0021, 0008), 2026-12-22 21:00 to 2026-12-23 09:00 Central: load, CPU and delay, and how they grow with the load",
+  "how": "python -m pmrt.hostreport on the server, from its Prometheus",
+  "host": "Contabo Cloud VPS 6: 6 shared vCPUs, 12 GB, LANES=2",
+  "code": "ca538cd, and c82fb18 from 14:40 UTC",
+  "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51373874049",
+  "from": "2026-12-23T03:00Z",
+  "to": "2026-12-23T15:00Z",
+  "frames_a_second": {
+    "all": {
+      "mean": 8570,
+      "p50": 8414,
+      "p95": 10280,
+      "max": 11525,
+      "max_at": "2026-12-23T03:08Z"
+    },
+    "lane 0": {
+      "mean": 4473,
+      "p50": 4336,
+      "p95": 5657,
+      "max": 6490,
+      "max_at": "2026-12-23T04:43Z"
+    },
+    "lane 1": {
+      "mean": 4097,
+      "p50": 4061,
+      "p95": 4962,
+      "max": 5732,
+      "max_at": "2026-12-23T04:58Z"
+    }
+  },
+  "streaming_share_of_minutes": {
+    "lane 0": 1.0,
+    "lane 1": 1.0
+  },
+  "cores": {
+    "capture 0": {
+      "mean": 0.52,
+      "p50": 0.52,
+      "p95": 0.61,
+      "max": 0.66,
+      "max_at": "2026-12-23T09:26Z"
+    },
+    "capture 1": {
+      "mean": 0.5,
+      "p50": 0.51,
+      "p95": 0.59,
+      "max": 0.64,
+      "max_at": "2026-12-23T13:25Z"
+    },
+    "normalizer 0": {
+      "mean": 0.57,
+      "p50": 0.58,
+      "p95": 0.72,
+      "max": 0.86,
+      "max_at": "2026-12-23T14:32Z"
+    },
+    "normalizer 1": {
+      "mean": 0.58,
+      "p50": 0.58,
+      "p95": 0.71,
+      "max": 0.85,
+      "max_at": "2026-12-23T14:32Z"
+    },
+    "sink": {
+      "mean": 0.1,
+      "p50": 0.1,
+      "p95": 0.14,
+      "max": 0.2,
+      "max_at": "2026-12-23T05:01Z"
+    },
+    "host, busy": {
+      "mean": 2.54,
+      "p50": 2.55,
+      "p95": 2.83,
+      "max": 3.44,
+      "max_at": "2026-12-23T14:39Z"
+    },
+    "host, all the CPU time it was given": {
+      "mean": 4.34,
+      "p50": 4.27,
+      "p95": 5.48,
+      "max": 5.83,
+      "max_at": "2026-12-23T11:59Z"
+    }
+  },
+  "seconds_after_capture_received_it": {
+    "acknowledged_by_the_broker": {
+      "lane 0": {
+        "p50": 0.1,
+        "p99": 0.88,
+        "share_over_5": 0.0,
+        "p99_of_the_worst_5_minutes": 2.93,
+        "worst_at": "2026-12-23T06:46Z"
+      },
+      "lane 1": {
+        "p50": 0.09,
+        "p99": 0.88,
+        "share_over_5": 0.0,
+        "p99_of_the_worst_5_minutes": 2.38,
+        "worst_at": "2026-12-23T06:46Z"
+      }
+    },
+    "processed_by_the_normalizer": {
+      "lane 0": {
+        "p50": 0.3,
+        "p99": 4.59,
+        "share_over_5": 0.00626,
+        "p99_of_the_worst_5_minutes": 29.05,
+        "worst_at": "2026-12-23T06:47Z"
+      },
+      "lane 1": {
+        "p50": 0.27,
+        "p99": 4.54,
+        "share_over_5": 0.00553,
+        "p99_of_the_worst_5_minutes": 28.99,
+        "worst_at": "2026-12-23T06:47Z"
+      }
+    }
+  },
+  "gaps": {
+    "recorded": 470,
+    "updates_missed": 0,
+    "connections_closed": {
+      "1001 server shutting down": 19,
+      "1006": 311,
+      "1013 snapshot unavailable": 1,
+      "4000 no PONG": 63
+    }
+  },
+  "capture_buffer": {
+    "most_bytes_waiting": 0,
+    "frames_dropped": 0
+  },
+  "minutes_alerts_fired": {
+    "SourceGaps": 8
+  },
+  "disk_used_gb": {
+    "at_the_start": 43.0,
+    "at_the_end": 45.1
+  },
+  "busiest_15_minutes": {
+    "from": "2026-12-23T04:29Z",
+    "frames_a_second": {
+      "all": 10209,
+      "lane 0": 5483,
+      "lane 1": 4727
+    },
+    "cores": {
+      "capture 0": 0.53,
+      "capture 1": 0.5,
+      "normalizer 0": 0.6,
+      "normalizer 1": 0.59,
+      "sink": 0.1,
+      "host, busy": 2.74
+    },
+    "cpu_us_a_frame": {
+      "capture 0": 96,
+      "capture 1": 105,
+      "normalizer 0": 110,
+      "normalizer 1": 126
+    }
+  },
+  "the_usual_minute_by_load": {
+    "lane 0": {
+      "3000-4000 a second": {
+        "minutes": 168,
+        "capture, cores": 0.5,
+        "normalizer, cores": 0.5,
+        "seconds behind, p99": 0.94
+      },
+      "4000-5000 a second": {
+        "minutes": 403,
+        "capture, cores": 0.52,
+        "normalizer, cores": 0.58,
+        "seconds behind, p99": 1.0
+      },
+      "5000-6000 a second": {
+        "minutes": 139,
+        "capture, cores": 0.56,
+        "normalizer, cores": 0.64,
+        "seconds behind, p99": 1.37
+      },
+      "6000-7000 a second": {
+        "minutes": 9,
+        "capture, cores": 0.56,
+        "normalizer, cores": 0.68,
+        "seconds behind, p99": 1.53
+      }
+    },
+    "lane 1": {
+      "3000-4000 a second": {
+        "minutes": 318,
+        "capture, cores": 0.5,
+        "normalizer, cores": 0.56,
+        "seconds behind, p99": 1.84
+      },
+      "4000-5000 a second": {
+        "minutes": 370,
+        "capture, cores": 0.51,
+        "normalizer, cores": 0.59,
+        "seconds behind, p99": 1.87
+      },
+      "5000-6000 a second": {
+        "minutes": 30,
+        "capture, cores": 0.53,
+        "normalizer, cores": 0.65,
+        "seconds behind, p99": 1.82
+      }
+    },
+    "host": {
+      "6000-7000 a second": {
+        "minutes": 10,
+        "cores busy": 2.27
+      },
+      "7000-8000 a second": {
+        "minutes": 202,
+        "cores busy": 2.46
+      },
+      "8000-9000 a second": {
+        "minutes": 302,
+        "cores busy": 2.56
+      },
+      "9000-10000 a second": {
+        "minutes": 141,
+        "cores busy": 2.58
+      },
+      "10000-11000 a second": {
+        "minutes": 56,
+        "cores busy": 2.61
+      },
+      "11000-12000 a second": {
+        "minutes": 8,
+        "cores busy": 2.64
+      }
+    }
+  }
+}
