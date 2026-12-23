@@ -11,6 +11,7 @@
 #   drill               stop everything until the phone says so, then start it (infra/vm/drill.sh)
 #   measure <start> <hours>   what the platform did then: load, CPU, lag, gaps (pmrt.hostreport)
 #   profile <service>   where that service spends its time now (infra/vm/profile.py)
+#   data                what's stored, in counts: how complete each day is (infra/vm/data.sh)
 #
 # Everything it prints lands in a public Actions log, so it prints no address, no setting
 # from .env and no service's own log lines.
@@ -110,9 +111,10 @@ main() {
       cd "$DIR"
       python3 "$DIR/infra/vm/profile.py" "${request#profile }"
       ;;
+    data) bash "$DIR/infra/vm/data.sh" ;;
     *)
       echo "Not allowed. This key can ask for: status, deploy, rollback <commit>, drill," \
-        "measure <start> <hours>, profile <service>"
+        "measure <start> <hours>, profile <service>, data"
       exit 1
       ;;
   esac

@@ -69,8 +69,8 @@ lane 1's services whenever `.env` says `LANES=2`.
 ## 5. Let GitHub Actions deploy, with your approval (once)
 
 The [`Server` workflow](../.github/workflows/server.yml) can ask the server for `status`,
-`deploy`, `rollback`, `drill`, `measure` or `profile`, and nothing else, and each run waits
-until you approve it ([ADR 0018](../docs/adr/0018-approved-deploys.md)).
+`deploy`, `rollback`, `drill`, `measure`, `profile` or `data`, and nothing else, and each run
+waits until you approve it ([ADR 0018](../docs/adr/0018-approved-deploys.md)).
 
 1. On GitHub: Settings → Environments → New environment, named `production`. Turn on
    **Required reviewers** and add yourself. Under **Deployment branches and tags**, choose
@@ -96,7 +96,8 @@ To roll back, pick `rollback` and give the full hash of the commit of `main` to 
 To see how the server is doing, pick `status`. For numbers to quote, `measure` with a start and
 a number of hours, such as `2026-12-23T00:00Z 5`, gives the load, each process's CPU, how far
 behind the normalizers ran, and what went wrong (`python -m pmrt.hostreport`). `profile` with a
-service's name shows where it spends its time right now.
+service's name shows where it spends its time right now. `data` counts what's stored: how
+complete each of the last days is, and how many resolved markets the analysis can use.
 
 From your PC instead, for example if GitHub is down:
 

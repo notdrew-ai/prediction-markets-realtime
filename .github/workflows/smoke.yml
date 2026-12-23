@@ -256,6 +256,8 @@ jobs:
           echo "both lanes streaming $((SECONDS - restarted)) s after the restart began"
           echo "== where capture's time goes, as the Server workflow would ask the server"
           python3 infra/vm/profile.py capture 10
+          echo "== what's stored, as the Server workflow would ask the server"
+          infra/vm/data.sh
           echo "== Docker restarts, and brings everything back by itself, in no order"
           rebooted=$SECONDS
           sudo systemctl restart docker
