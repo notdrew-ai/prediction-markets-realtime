@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 COMPOSE=(docker compose -f compose.yaml -f docker/s3.compose.yaml)
 if ! grep -q "^BACKUP_S3_URL=" .env; then
   {
-    echo "BACKUP_S3_URL=http://s3:9000/backups"
+    echo "BACKUP_S3_URL=http://s3:7070/backups"
     echo "BACKUP_S3_REGION=us-test-005"
     echo "BACKUP_S3_KEY_ID=$(openssl rand -hex 10)"
     echo "BACKUP_S3_SECRET=$(openssl rand -hex 20)"
@@ -22,6 +22,7 @@ fi
 
 say() { printf '\n== %s\n' "$*"; }
 backup() { "${COMPOSE[@]}" run --rm --no-deps -T backup pmrt.backup "$@"; }
+python() { "${COMPOSE[@]}" run --rm --no-deps -T --entrypoint python backup -c "$1"; } # with backup's settings
 sql() { # one statement
   # shellcheck disable=SC2016 # the container's own shell fills these in
   "${COMPOSE[@]}" exec -T clickhouse sh -c \
@@ -36,6 +37,10 @@ refuse() { # what it must say, then the command, which must fail
 }
 
 "${COMPOSE[@]}" up -d --wait --wait-timeout 180 s3 clickhouse
+python 'if True:
+  from pmrt.backup import connect
+  store = connect().store
+  store.s3.put_bucket_versioning(Bucket=store.bucket, VersioningConfiguration={"Status": "Enabled"})'
 say "A full backup"
 backup now
 say "More rows, then a daily one"
@@ -52,11 +57,10 @@ say "The disk is lost, and the tables are new and empty"
 "${COMPOSE[@]}" rm -fsv clickhouse backup
 docker volume rm pmrt_clickhouse-data
 "${COMPOSE[@]}" up -d --wait --wait-timeout 180 clickhouse
-"${COMPOSE[@]}" run --rm --no-deps -T --entrypoint python backup -c 'if True:
-  import os
-  from pmrt.sink.clickhouse import ClickHouseHttp, apply_schema
-  env = os.environ
-  apply_schema(ClickHouseHttp(env["CLICKHOUSE_URL"], env["CLICKHOUSE_USER"], env["CLICKHOUSE_PASSWORD"]))'
+python 'if True:
+  from pmrt.backup import connect
+  from pmrt.sink.clickhouse import apply_schema
+  apply_schema(connect().clickhouse)'
 say "Its backups must not push out the good ones"
 refuse "Restore first" backup now
 say "The restore"
@@ -65,3 +69,14 @@ echo "$restored"
 grep -qF "Every table is the same as when it was backed up." <<<"$restored"
 say "And the next backup builds on what was restored"
 backup now
+say "A new full one, and the older ones are gone with every version of their files"
+backup now --full
+python 'if True:
+  from pmrt.backup import connect
+  store = connect().store
+  pages = store.s3.get_paginator("list_object_versions").paginate(Bucket=store.bucket)
+  left = [found["Key"] for page in pages for found in page.get("Versions", []) + page.get("DeleteMarkers", [])]
+  [backup] = store.backups()
+  strangers = [key for key in left if not key.startswith(backup.name)]
+  print(f"{len(left)} files in the bucket, {len(strangers)} of them from older backups")
+  assert len(left) == len(list(store._keys())) and not strangers'
