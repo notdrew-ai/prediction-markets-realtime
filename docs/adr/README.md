@@ -29,3 +29,4 @@ costs, and the measurement behind it. Numbers link to the run they come from.
 | [0022](0022-completeness.md) | How complete each day is, per lane, counted from the data and kept next to it |
 | [0023](0023-own-account.md) | The platform runs as an account of its own, and root can't log in |
 | [0024](0024-backups.md) | The tables kept for good are backed up every day, off the server, and each backup is restored and compared before it counts |
+| [0025](0025-rounds-as-messages.md) | What capture reads together travels to the normalizer as one message |

@@ -73,9 +73,9 @@ class Metrics:
         self.closed_total.labels(reason[:40]).inc()
         self.open.dec()
 
-    # Called by the sink for a sample of the acknowledged records
+    # Called by the sink for each round the broker has
     def delivered(self, record: Record) -> None:
-        """Time from receiving the frame to the broker's acknowledgement."""
+        """Time from receiving its first frame to the broker's acknowledgement."""
         self.delivery.observe(max(0.0, time.time() - record.recv_ns / 1e9))
 
     def sink_stats(self, stats: dict[str, int]) -> None:

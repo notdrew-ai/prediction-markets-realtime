@@ -1,0 +1,109 @@
+{
+  "what": "CPU per frame of capture and per record of the normalizer, with a Kafka message for each frame (before) and for each round of reading (after): ADR 0025",
+  "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51369426294",
+  "code": {
+    "before": "c82fb18",
+    "after": "0c44658",
+    "benchmark": "e8a6793"
+  },
+  "how": "capture reads a stand-in for the market channel over TLS, 33 connections; the normalizer reads made-up records shaped like the live feed (7,900 markets, about 300,000 records). Both use librdkafka's built-in mock broker, at a steady rate, 30 and 20 seconds, three rounds of each",
+  "machine": "a GitHub-hosted runner, Intel Xeon 6975P-C, 4 CPUs",
+  "microseconds_of_cpu": [
+    {
+      "service": "capture",
+      "code": "before",
+      "a_second": 4500,
+      "whole_process": 15.0,
+      "python_thread": 8.9,
+      "rounds": [
+        14.4,
+        15.1,
+        15.4
+      ]
+    },
+    {
+      "service": "capture",
+      "code": "after",
+      "a_second": 4500,
+      "whole_process": 10.8,
+      "python_thread": 7.0,
+      "rounds": [
+        10.6,
+        10.5,
+        11.2
+      ]
+    },
+    {
+      "service": "capture",
+      "code": "before",
+      "a_second": 9000,
+      "whole_process": 12.0,
+      "python_thread": 7.4,
+      "rounds": [
+        12.2,
+        12.0,
+        11.7
+      ]
+    },
+    {
+      "service": "capture",
+      "code": "after",
+      "a_second": 9000,
+      "whole_process": 7.9,
+      "python_thread": 5.0,
+      "rounds": [
+        7.6,
+        8.2,
+        7.8
+      ]
+    },
+    {
+      "service": "normalizer",
+      "code": "before",
+      "a_second": 4500,
+      "whole_process": 17.3,
+      "python_thread": 14.7,
+      "rounds": [
+        17.0,
+        16.8,
+        18.1
+      ]
+    },
+    {
+      "service": "normalizer",
+      "code": "after",
+      "a_second": 4500,
+      "whole_process": 13.5,
+      "python_thread": 11.1,
+      "rounds": [
+        13.2,
+        13.5,
+        13.9
+      ]
+    },
+    {
+      "service": "normalizer",
+      "code": "before",
+      "a_second": 9000,
+      "whole_process": 16.6,
+      "python_thread": 14.5,
+      "rounds": [
+        17.0,
+        16.7,
+        16.2
+      ]
+    },
+    {
+      "service": "normalizer",
+      "code": "after",
+      "a_second": 9000,
+      "whole_process": 12.7,
+      "python_thread": 10.7,
+      "rounds": [
+        12.8,
+        13.0,
+        12.3
+      ]
+    }
+  ]
+}

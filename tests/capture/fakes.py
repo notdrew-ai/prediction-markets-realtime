@@ -87,14 +87,19 @@ class FakeMarketChannel:
 
 
 class FakeMessage:
+    """What a consumer gets for what a producer was given."""
+
     def __init__(self, sent: dict[str, Any]) -> None:
         self.sent = sent
 
-    def key(self) -> bytes:
-        return self.sent["key"]
+    def key(self) -> bytes | None:
+        return self.sent.get("key")
 
-    def headers(self) -> list[tuple[str, bytes]]:
-        return self.sent["headers"]
+    def value(self) -> bytes:
+        return self.sent["value"]
+
+    def headers(self) -> list[tuple[str, bytes]] | None:
+        return self.sent.get("headers")
 
 
 class FakeProducer:

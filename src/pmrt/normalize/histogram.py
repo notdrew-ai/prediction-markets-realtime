@@ -15,10 +15,10 @@ class LagHistogram:
         self.total = 0
         self.sum_ms = 0.0
 
-    def add(self, ms: float) -> None:
-        self.counts[bisect.bisect_left(self.BOUNDS, ms)] += 1
-        self.total += 1
-        self.sum_ms += ms
+    def add(self, ms: float, count: int = 1) -> None:
+        self.counts[bisect.bisect_left(self.BOUNDS, ms)] += count
+        self.total += count
+        self.sum_ms += ms * count
 
     def quantile(self, q: float) -> float | None:
         """The bucket bound below which ``q`` of the values fall (an upper estimate)."""

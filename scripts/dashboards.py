@@ -290,7 +290,8 @@ OVERVIEW = [
             Panel(
                 "Consumer lag",
                 [Q("pmrt:consumer_lag:records", "{{redpanda_group}}")],
-                "Records each consumer group still has to read (from Redpanda)",
+                "Messages each consumer group still has to read (from Redpanda). In the raw topic each one "
+                "holds what capture read in 10 ms",
             ),
             Panel(
                 "ClickHouse parts",

@@ -1,11 +1,13 @@
 """Where capture's records go: Redpanda in production, a list in tests.
 
-``KafkaSink`` uses confluent-kafka (librdkafka). ``acks=all`` with idempotence means a
-retried send can't duplicate or reorder records within a partition, and records are
-batched and compressed with zstd. ``send`` never blocks the WebSocket reader: when
-librdkafka's queue is full, records wait in an in-memory overflow, oldest first. Past
-``max_overflow_bytes`` a record is dropped and counted. Its number is already taken,
-so the drop shows up as a gap in the raw topic instead of disappearing.
+``KafkaSink`` uses confluent-kafka (librdkafka). What came in between two calls of
+``end_round`` leaves as one message (ADR 0025): handing over each frame by itself took up
+to a third of capture's CPU. ``acks=all`` with idempotence means a retried send can't
+duplicate or reorder messages within a partition, and they're batched and compressed
+with zstd. ``send`` never blocks the WebSocket reader: when librdkafka's queue is full,
+rounds wait in an in-memory overflow, oldest first. Past ``max_overflow_bytes`` a round is
+dropped and its records counted. Their numbers are already taken, so the drop shows up as
+a gap in the raw topic instead of disappearing.
 """
 
 from __future__ import annotations
@@ -14,15 +16,19 @@ import functools
 import logging
 from collections import deque
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
-from pmrt.capture.frames import DATA, Record
+from pmrt.capture.frames import ROUND, Record, pack
 
 log = logging.getLogger(__name__)
+ROUND_BYTES = 1 << 20  # a round this big leaves at once: snapshots are up to 905 KB each
 
 
 class Sink(Protocol):
     def send(self, record: Record) -> None: ...
+
+    def end_round(self) -> None:
+        """Everything read together has been sent."""
 
     def poll(self) -> None: ...
 
@@ -39,6 +45,9 @@ class MemorySink:
 
     def send(self, record: Record) -> None:
         self.records.append(record)
+
+    def end_round(self) -> None:
+        return None
 
     def poll(self) -> None:
         return None
@@ -58,6 +67,12 @@ class Producer(Protocol):  # the part of confluent_kafka.Producer this uses
     def flush(self, timeout: float = ...) -> int: ...
 
 
+class Packed(NamedTuple):
+    value: bytes
+    first: Record
+    records: int
+
+
 class KafkaSink:
     def __init__(
         self,
@@ -66,23 +81,19 @@ class KafkaSink:
         *,
         max_overflow_bytes: int = 512 << 20,
         on_delivery: Callable[[Record], None] | None = None,
-        on_delivery_every: int = 1,
     ) -> None:
-        """``on_delivery`` hears about the delivery of every ``on_delivery_every``-th record
-        (capture uses 16 for its delivery-time histogram: a busy capture sends ~18k records
-        a second, and a histogram update for each cost real CPU)."""
+        """``on_delivery`` hears about every round the broker has, with its first record."""
         self.producer = producer
         self.topic = topic
         self.max_overflow_bytes = max_overflow_bytes
         self.on_delivery = on_delivery
-        self.on_delivery_every = max(1, on_delivery_every)
-        self._key_bytes: dict[str, bytes] = {}  # conn -> encoded once
-        self._session_bytes: dict[str, bytes] = {}
-        self.overflow: deque[Record] = deque()
+        self.round: list[Record] = []  # what came in since the last end_round()
+        self.round_bytes = 0
+        self.overflow: deque[Packed] = deque()
+        self.overflow_records = 0
         self.overflow_bytes = 0
         self.max_overflow_seen = 0
-        self.sent = 0
-        self.produced = 0
+        self.sent = 0  # these four count records, not rounds
         self.delivered = 0
         self.failed = 0
         self.dropped = 0
@@ -124,16 +135,29 @@ class KafkaSink:
 
     def send(self, record: Record) -> None:
         self.sent += 1
-        if self.overflow or not self._produce(record):
-            self._queue(record)
+        self.round.append(record)
+        self.round_bytes += len(record.payload)
+        if self.round_bytes >= ROUND_BYTES:
+            self.end_round()
+
+    def end_round(self) -> None:
+        if not self.round:
+            return
+        packed = Packed(pack(self.round), self.round[0], len(self.round))
+        self.round, self.round_bytes = [], 0
+        if self.overflow or not self._produce(packed):
+            self._queue(packed)
             self._drain()
 
     def poll(self) -> None:
+        self.end_round()  # what waits for one, if capture reads without rounds (READ_PAUSE_MS=0)
         self.producer.poll(0)
         self._drain()
 
     def flush(self, timeout_s: float) -> int:
-        """Deliver everything possible within the timeout; returns what's still pending."""
+        """Deliver everything possible within the timeout; returns how many rounds are still
+        pending."""
+        self.end_round()
         self._drain()
         while self.overflow:
             self.producer.flush(min(timeout_s, 1.0))
@@ -151,68 +175,52 @@ class KafkaSink:
             "failed": self.failed,
             "dropped": self.dropped,
             "dropped_bytes": self.dropped_bytes,
-            "overflow_records": len(self.overflow),
+            "overflow_records": self.overflow_records,
             "overflow_bytes": self.overflow_bytes,
             "max_overflow_bytes_seen": self.max_overflow_seen,
         }
 
-    def _produce(self, record: Record) -> bool:
-        # The same headers as Record.headers(), with the per-connection and per-session
-        # parts encoded once instead of for every record.
-        key = self._key_bytes.get(record.conn)
-        if key is None:
-            key = self._key_bytes[record.conn] = record.conn.encode()
-        session = self._session_bytes.get(record.session)
-        if session is None:
-            if len(self._session_bytes) > 10_000:
-                self._session_bytes.clear()
-            session = self._session_bytes[record.session] = record.session.encode()
-        report: Callable[[Any, Any], None] = self._delivered
-        if self.on_delivery and self.produced % self.on_delivery_every == 0:
-            report = functools.partial(self._delivered, record=record)
+    def _produce(self, packed: Packed) -> bool:
         try:
             self.producer.produce(
                 self.topic,
-                key=key,
-                value=record.payload,
-                headers=[
-                    ("session", session),
-                    ("seq", b"%d" % record.seq),
-                    ("recv_ns", b"%d" % record.recv_ns),
-                    ("kind", b"data" if record.kind is DATA else record.kind.encode()),
-                ],
-                on_delivery=report,
+                value=packed.value,
+                headers=[(ROUND, b"%d" % packed.records)],
+                # Not the whole of it: librdkafka has its own copy until it's delivered
+                on_delivery=functools.partial(self._delivered, packed.first, packed.records),
             )
         except BufferError:
             return False
-        self.produced += 1
         return True
 
-    def _queue(self, record: Record) -> None:
-        size = len(record.payload)
+    def _queue(self, packed: Packed) -> None:
+        size = len(packed.value)
         if self.overflow_bytes + size > self.max_overflow_bytes:
-            self.dropped += 1
+            self.dropped += packed.records
             self.dropped_bytes += size
-            log.error("overflow full: dropped %s seq %s (%d bytes)", record.conn, record.seq, size)
+            log.error("overflow full: dropped %d records (%d bytes)", packed.records, size)
             return
-        self.overflow.append(record)
+        self.overflow.append(packed)
+        self.overflow_records += packed.records
         self.overflow_bytes += size
         self.max_overflow_seen = max(self.max_overflow_seen, self.overflow_bytes)
 
     def _drain(self) -> None:
         while self.overflow:
-            record = self.overflow[0]
-            if not self._produce(record):
+            packed = self.overflow[0]
+            if not self._produce(packed):
                 return
             self.overflow.popleft()
-            self.overflow_bytes -= len(record.payload)
+            self.overflow_records -= packed.records
+            self.overflow_bytes -= len(packed.value)
 
-    def _delivered(self, err: Any, msg: Any, record: Record | None = None) -> None:
+    def _delivered(self, first: Record, records: int, err: Any, _: Any) -> None:
         if err is not None:
-            self.failed += 1
-            seq = dict(msg.headers() or ()).get("seq", b"?").decode()
-            log.error("delivery failed for %s seq %s: %s", (msg.key() or b"?").decode(), seq, err)
+            self.failed += records
+            log.error(
+                "delivery failed for %d records, from %s seq %d on: %s", records, first.conn, first.seq, err
+            )
             return
-        self.delivered += 1
-        if record is not None and self.on_delivery:
-            self.on_delivery(record)
+        self.delivered += records
+        if self.on_delivery:
+            self.on_delivery(first)

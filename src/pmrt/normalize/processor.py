@@ -229,7 +229,7 @@ class Processor:
         kind: str,
         payload: bytes,
         recv_ns: int = 0,
-        position: str | tuple[bytes, bytes] | None = None,
+        position: str | tuple[str, int] | None = None,
     ) -> None:
         """One raw record. ``position`` names it in the raw topic (session and number, or
         the two joined by a colon); trades take their id from it."""
@@ -261,6 +261,12 @@ class Processor:
                 self._event(conn, event, recv_ms, position, i)
             else:
                 self.counts["non_object_events"] += 1
+
+    def unreadable(self, value: bytes, reason: str) -> None:
+        """A message of the raw topic that isn't what capture writes."""
+        self.counts["unreadable_messages"] += 1
+        if self.on_bad is not None:
+            self.on_bad("", value, reason)
 
     def finish(self) -> None:
         """Write the rows still open (end of a replay or a clean shutdown): each token's
@@ -383,7 +389,7 @@ class Processor:
         conn: str,
         event: dict[str, Any],
         recv_ms: int | None = None,
-        position: str | tuple[bytes, bytes] | None = None,
+        position: str | tuple[str, int] | None = None,
         index: int = 0,
     ) -> None:
         """One event; ``position`` and ``index`` say where it was received (trades' ids)."""
@@ -417,7 +423,7 @@ class Processor:
                 conn, event, derived.event_id(event.get("asset_id"), price, size, ts), recv_ms
             )
             if type(position) is tuple:
-                position = f"{position[0].decode()}:{position[1].decode()}"
+                position = f"{position[0]}:{position[1]}"
             where = f"{position}/{index}" if position else None
             self._emit("trade", derived.trade(event, price, size, ts, where))
             self._traded(str(event.get("asset_id")), price, size, ts)

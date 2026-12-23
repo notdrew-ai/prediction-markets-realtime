@@ -1,13 +1,14 @@
 # 0007. The raw topic: one partition, records numbered per session
 
-- **Status:** accepted
+- **Status:** accepted; a message holds a round of these records since
+  [0025](0025-rounds-as-messages.md)
 - **Date:** 2026-12-19
 
 ## Context
 Zero loss has to be provable, and a replay has to apply each token's updates in order.
 
 ## Decision
-- Every record carries its connection (the key), a session id (new on every connect) and
+- Every record carries its connection, a session id (new on every connect) and
   a number within the session. Capture's own events (connected, subscribed, closed with
   the reason) are numbered in the same sequence.
 - `pm.raw.v1` has **one partition**, so its order is capture's receive order across all
