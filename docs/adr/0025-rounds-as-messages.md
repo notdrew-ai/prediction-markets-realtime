@@ -1,6 +1,7 @@
 # 0025. What capture reads together travels as one message
 
-- **Status:** accepted; changes how [ADR 0007](0007-raw-topic.md)'s records travel, not the records
+- **Status:** accepted; changes how [ADR 0007](0007-raw-topic.md)'s records travel, not the records.
+  How much a message holds, and when it leaves: [ADR 0027](0027-five-on-the-way.md)
 - **Date:** 2026-12-23
 
 ## Context

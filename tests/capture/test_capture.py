@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from pmrt import measure
+from pmrt.capture import sinks
 from pmrt.capture.connection import Connection, operation_message, subscribe_message
 from pmrt.capture.frames import CONTROL, DATA, Session, pack, read
 from pmrt.capture.service import CaptureService, Markets, plan
@@ -274,10 +276,99 @@ def sent_by(producer: FakeProducer) -> list[list[int]]:
     return [[seq for *_, seq in read(FakeMessage(sent))] for sent in producer.delivered]
 
 
+class SlowProducer(FakeProducer):
+    """A broker that answers when it's told to, oldest message first."""
+
+    def __init__(self) -> None:
+        super().__init__(capacity=100)
+        self.answers = 0
+
+    def poll(self, timeout: float = 0) -> int:
+        answered, self.answers = self.queue[: self.answers], 0
+        del self.queue[: len(answered)]
+        for message in answered:
+            self.delivered.append(message)
+            message["on_delivery"](None, FakeMessage(message))
+        return len(answered)
+
+
+def test_records_wait_50_ms_for_others_to_travel_with(monkeypatch):
+    clock = SimpleNamespace(monotonic=lambda: clock.now, now=100.0)
+    monkeypatch.setattr(sinks, "time", clock)
+    producer = FakeProducer()
+    sink = KafkaSink(producer, "pm.raw.v1")
+    session = Session("c000")
+    for ms in (0, 20, 49):
+        clock.now = 100.0 + ms / 1000
+        sink.send(session.data(b"x"))
+        sink.end_round()
+    assert producer.queue == []
+    clock.now = 100.051
+    sink.end_round()
+    sink.poll()
+    assert sent_by(producer) == [[1, 2, 3]]
+
+
+def test_with_five_messages_on_their_way_the_next_one_grows_instead():
+    producer = SlowProducer()
+    sink = KafkaSink(producer, "pm.raw.v1", message_ms=0)
+    session = Session("c000")
+    for _ in range(8):
+        sink.send(session.data(b"x"))
+        sink.end_round()
+    assert len(producer.queue) == sink.stats()["messages_on_the_way"] == 5
+    assert sink.stats()["overflow_bytes"] == 0  # it isn't behind by a whole message yet
+    producer.answers = 1
+    sink.end_round()
+    assert len(producer.queue) == 5
+    producer.answers = 5
+    sink.poll()
+    assert sent_by(producer) == [[1], [2], [3], [4], [5], [6, 7, 8]]
+    assert sink.stats()["messages_on_the_way"] == 0
+
+
+def test_full_messages_wait_in_memory_for_a_slow_broker_and_keep_their_order():
+    producer = SlowProducer()
+    sink = KafkaSink(producer, "pm.raw.v1", message_ms=0)
+    session = Session("c000")
+    for _ in range(5):
+        sink.send(session.data(b"x"))
+        sink.end_round()
+    for _ in range(7):  # a resubscribe's snapshots: three of them fill a message
+        sink.send(session.data(b"x" * 900_000))
+    sink.end_round()
+    stats = sink.stats()
+    assert stats["overflow_records"] == 6 and stats["max_overflow_bytes_seen"] == stats["overflow_bytes"]
+    for _ in range(4):
+        producer.answers = 2
+        sink.end_round()
+    assert sent_by(producer) == [[1], [2], [3], [4], [5], [6, 7, 8], [9, 10, 11], [12]]
+    assert sink.stats()["overflow_bytes"] == 0 and sink.stats()["delivered"] == 12
+
+
+def test_flush_delivers_what_waits_and_says_what_it_couldnt():
+    producer = SlowProducer()
+    sink = KafkaSink(producer, "pm.raw.v1", message_ms=0)
+    session = Session("c000")
+    for _ in range(5):
+        sink.send(session.data(b"x"))
+        sink.end_round()
+    sink.send(session.data(b"x"))
+    assert sink.flush(0.01) == 6  # the last one only just became a message
+    answer = producer.poll
+
+    def one_by_one(timeout: float = 0) -> int:
+        producer.answers = 1
+        return answer(timeout)
+
+    producer.poll = one_by_one
+    assert sink.flush(5.0) == 0 and sink.stats()["delivered"] == 6
+
+
 def test_a_round_leaves_as_one_message():
     producer = FakeProducer()
     heard = []
-    sink = KafkaSink(producer, "pm.raw.v1", on_delivery=lambda first: heard.append(first.seq))
+    sink = KafkaSink(producer, "pm.raw.v1", message_ms=0, on_delivery=lambda first: heard.append(first.seq))
     a, b = Session("c000"), Session("c001")
     records = [a.control("connected"), b.data(b'{"n":1}', 5), a.data(b"", 7), b.data("\u00e9".encode(), 9)]
     for record in records:
@@ -294,32 +385,35 @@ def test_a_round_leaves_as_one_message():
     assert heard == [1] and sink.stats()["delivered"] == 4
 
 
-def test_big_frames_dont_wait_for_the_round_to_end():
+def test_a_full_message_doesnt_wait_for_the_round_to_end():
     producer = FakeProducer(capacity=10)
     sink = KafkaSink(producer, "pm.raw.v1")
     session = Session("c000")
-    for _ in range(3):
-        sink.send(session.data(b"x" * 600_000))  # a resubscribe's snapshots
-    sink.poll()
-    assert sent_by(producer) == [[1, 2], [3]]
+    for _ in range(4):
+        sink.send(session.data(b"x" * 900_000))  # a resubscribe's snapshots
+    assert len(producer.queue) == 1
+    assert sink.flush(1.0) == 0
+    assert sent_by(producer) == [[1, 2, 3], [4]]
 
 
 def test_kafka_sink_overflows_instead_of_blocking_and_keeps_order():
-    producer = FakeProducer(capacity=2)
+    producer = FakeProducer(capacity=2)  # the client's own queue is full first
+    producer.poll, deliver = lambda timeout=0: 0, producer.poll
     acked = []
-    sink = KafkaSink(producer, "pm.raw.v1", on_delivery=lambda first: acked.append(first.seq))
+    sink = KafkaSink(producer, "pm.raw.v1", message_ms=0, on_delivery=lambda first: acked.append(first.seq))
     session = Session("c000")
     for _ in range(5):  # rounds of two records
         sink.send(session.data(b"x" * 10))
         sink.send(session.data(b"x" * 10))
         sink.end_round()
-    assert sink.stats()["overflow_records"] == 6
+    assert sink.stats()["overflow_records"] == 2  # and the last two rounds are still together
     size = sink.stats()["overflow_bytes"]
-    sink.poll()  # delivers 2, then 2 more move from the overflow into the queue
-    sink.poll()
+    producer.poll = deliver
     assert sink.flush(1.0) == 0
-    assert sent_by(producer) == [[1, 2], [3, 4], [5, 6], [7, 8], [9, 10]]
-    assert sink.stats() == {
+    assert sent_by(producer) == [[1, 2], [3, 4], [5, 6], [7, 8, 9, 10]]
+    stats = sink.stats()
+    assert stats.pop("max_overflow_bytes_seen") >= size
+    assert stats == {
         "sent": 10,
         "delivered": 10,
         "failed": 0,
@@ -327,25 +421,25 @@ def test_kafka_sink_overflows_instead_of_blocking_and_keeps_order():
         "dropped_bytes": 0,
         "overflow_records": 0,
         "overflow_bytes": 0,
-        "max_overflow_bytes_seen": size,
+        "messages_on_the_way": 0,
     }
-    assert acked == [1, 3, 5, 7, 9]
+    assert acked == [1, 3, 5, 7]
 
 
 def test_kafka_sink_drops_past_its_limit_and_counts_failures(caplog):
     producer = FakeProducer(capacity=1)
+    producer.poll, deliver = lambda timeout=0: 0, producer.poll
     session = Session("c000")
-    size = len(pack([session.data(b"y" * 10)]))
-    sink = KafkaSink(producer, "pm.raw.v1", max_overflow_bytes=size)
-    for _ in range(4):
-        sink.send(session.data(b"y" * 10))
-        sink.end_round()
+    sink = KafkaSink(producer, "pm.raw.v1", max_overflow_bytes=3 << 20)
+    for _ in range(9):  # three full messages: one on its way, one that waits, one too many
+        sink.send(session.data(b"y" * 800_000))
     stats = sink.stats()
-    assert stats["dropped"] == 2 and stats["dropped_bytes"] == 2 * size  # 1 queued, 1 in overflow
+    assert stats["dropped"] == 3 and stats["dropped_bytes"] == stats["overflow_bytes"] > 2_400_000
     producer.fail_next = True
-    sink.flush(1.0)
-    assert sink.stats()["failed"] == 1 and sink.stats()["delivered"] == 1
-    assert "delivery failed for 1 records, from c000 seq 2 on: broker down" in caplog.text
+    producer.poll = deliver
+    assert sink.flush(1.0) == 0
+    assert sink.stats()["failed"] == 3 and sink.stats()["delivered"] == 3
+    assert "delivery failed for 3 records, from c000 seq 1 on: broker down" in caplog.text
 
 
 def test_a_message_that_isnt_a_whole_round_is_refused():

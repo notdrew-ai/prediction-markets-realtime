@@ -70,8 +70,9 @@ reconnects with backoff, so this means reconnecting keeps failing.
 
 ## CaptureOverflowing
 
-Capture can't hand records to Redpanda fast enough and is holding them in memory (up to
-512 MB, then it drops). Usually Redpanda is down, restarting or out of disk.
+Redpanda hasn't answered for the last five messages, and capture is holding the next ones in
+memory (up to 768 MB, some two minutes of a busy evening, then it drops). Usually Redpanda is
+down, restarting, out of disk or on a slow disk ([ADR 0027](adr/0027-five-on-the-way.md)).
 
 - `docker compose ps redpanda`, `docker compose logs --tail 100 redpanda`.
 - Watch `pmrt_capture_sink{stat="overflow_bytes"}`: it should fall to 0 once the broker is back.
