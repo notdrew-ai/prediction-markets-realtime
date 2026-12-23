@@ -80,6 +80,127 @@ def test_quarter_hour_books_for_active_and_quiet_tokens():
     assert sorted((row["asset_id"], row["at"]) for row in of(rows, "book_15m")) == [("a", q1), ("b", q1)]
 
 
+HOUR = derived.QUARTERS_AN_HOUR * derived.QUARTER_MS
+NS = 1_000_000  # nanoseconds in a millisecond
+
+
+def trade(asset, ts, price, size):
+    return orjson.dumps(
+        {
+            "event_type": "last_trade_price",
+            "asset_id": asset,
+            "market": "m",
+            "price": price,
+            "size": size,
+            "side": "BUY",
+            "timestamp": str(ts),
+        }
+    )
+
+
+def listed(*markets):
+    """Capture's record of its listing: (first token, second token, last trade price)."""
+    return orjson.dumps(
+        {
+            "event": "markets",
+            "markets": [
+                {"id": f"{a}/{b}", "tokens": [a, b], "last_trade_price": price} for a, b, price in markets
+            ],
+        }
+    )
+
+
+def test_an_hourly_row_for_every_token_with_its_trades_and_last_price():
+    rows, emit = collect()
+    p = Processor(emit, lateness_ms=5 * S)
+    t = HOUR - 60 * S
+    p.record("listing", CONTROL, listed(("quiet", "its other one", 0.33)), t * NS)
+    p.record("c0", DATA, snap("a", t), t * NS)
+    p.record("c0", DATA, snap("quiet", t), t * NS)
+    for ts, price, size in ((t + 1 * S, "0.41", "10"), (t + 2 * S, "0.42", "5")):
+        p.record("c0", DATA, trade("a", ts, price, size), ts * NS)
+    # The first trade of the next hour closes this one first, and counts in the next
+    p.record("c0", DATA, trade("a", HOUR + 1 * S, "0.44", "2"), (HOUR + 1 * S) * NS)
+    p.record("c0", DATA, trade("a", HOUR + 10 * S, "0.45", "1"), (HOUR + 10 * S) * NS)
+    a, quiet = sorted(of(rows, "liquidity_1h"), key=lambda r: r["asset_id"])
+    assert (a["asset_id"], a["at"], a["synced"]) == ("a", HOUR, True)
+    assert (a["last_trade"], a["last_trade_ts"]) == (420_000, t + 2 * S)
+    assert (a["trades"], a["volume"], a["volume_usd"]) == (2, 15.0, 6.2)
+    assert (a["mid"], a["spread"], a["bid_depth_1c"]) == (410_000, 20_000, 100.0)
+    # A token that didn't change or trade has one too, with the last price in the listing
+    assert (quiet["asset_id"], quiet["at"], quiet["trades"]) == ("quiet", HOUR, 0)
+    assert (quiet["last_trade"], quiet["last_trade_ts"]) == (330_000, None)
+    p.record("c0", DATA, trade("a", 2 * HOUR + 10 * S, "0.46", "1"), (2 * HOUR + 10 * S) * NS)
+    later = [r for r in of(rows, "liquidity_1h") if r["at"] == 2 * HOUR and r["asset_id"] == "a"]
+    assert [(r["last_trade"], r["trades"], r["volume"]) for r in later] == [(450_000, 2, 3.0)]
+    # Hourly rows are written on the hour only, books every quarter
+    assert {r["at"] % HOUR for r in of(rows, "liquidity_1h")} == {0}
+    assert len({r["at"] for r in of(rows, "book_15m") if r["asset_id"] == "a"}) == 5
+
+
+def test_an_hourly_row_says_when_the_connection_was_down():
+    def hour_row(closes_at=None, last_frame=HOUR - 5 * S):
+        rows, emit = collect()
+        p = Processor(emit, lateness_ms=5 * S)
+        p.record("c0", DATA, snap("a", HOUR - 300 * S), (HOUR - 300 * S) * NS)
+        p.record("c1", DATA, snap("b", HOUR - 300 * S), (HOUR - 300 * S) * NS)
+        p.record(
+            "c0",
+            DATA,
+            message(last_frame, change("a", 11, "BUY", "0.41", "7", "0.41", "0.42")),
+            last_frame * NS,
+        )
+        if closes_at is not None:
+            p.record("c0", CONTROL, orjson.dumps({"event": "closed", "reason": "1006"}), closes_at * NS)
+        for ts in (HOUR - 10 * S, HOUR + 6 * S):  # another connection moves the clock on
+            p.record("c1", DATA, trade("b", ts, "0.41", "1"), ts * NS)
+        synced = {r["asset_id"]: r["synced"] for r in of(rows, "liquidity_1h")}
+        assert synced["b"] is True
+        return synced["a"]
+
+    assert hour_row() is True
+    assert hour_row(closes_at=HOUR - 2 * S) is False  # down on the hour
+    assert hour_row(closes_at=HOUR + 2 * S) is True  # closed after it: the book was live
+    assert hour_row(last_frame=HOUR - 120 * S) is False  # silent for two minutes, and never closed
+
+
+def test_a_trade_is_the_last_one_for_both_of_the_markets_outcomes():
+    rows, emit = collect()
+    p = Processor(emit, lateness_ms=5 * S)
+    last = lambda: [(p.tracks[t].last_trade, p.tracks[t].last_trade_ts) for t in ("yes", "no")]  # noqa: E731
+    t = HOUR - 60 * S
+    # The snapshots' own number is the same for both outcomes, in either one's terms: not used
+    both = [{**snapshot(token), "last_trade_price": "0.58"} for token in ("yes", "no")]
+    p.record("c0", DATA, orjson.dumps(both), t * NS)
+    assert last() == [(None, None)] * 2
+    p.record("listing", CONTROL, listed(("yes", "no", 0.42)), t * NS)  # in the first outcome's terms
+    assert last() == [(420_000, None), (580_000, None)]
+    p.record("c0", DATA, trade("no", t + 1 * S, "0.6", "10"), (t + 1 * S) * NS)
+    assert last() == [(400_000, t + 1 * S), (600_000, t + 1 * S)]
+    p.record(
+        "listing", CONTROL, listed(("yes", "no", 0.42)), t * NS
+    )  # listed again: a trade seen counts more
+    assert last() == [(400_000, t + 1 * S), (600_000, t + 1 * S)]
+    # The next hour's first trade closes this hour for both; it counts for the token it was in
+    p.record("c0", DATA, trade("yes", HOUR + 1 * S, "0.3", "2"), (HOUR + 1 * S) * NS)
+    yes, no = sorted(of(rows, "liquidity_1h"), key=lambda r: r["asset_id"], reverse=True)
+    assert (yes["last_trade"], yes["trades"], no["last_trade"], no["trades"]) == (400_000, 0, 600_000, 1)
+    assert last() == [(300_000, HOUR + 1 * S), (700_000, HOUR + 1 * S)]
+
+
+def test_a_listed_price_waits_for_the_tokens_first_snapshot_and_goes_with_its_market():
+    p = Processor()
+    p.record(
+        "listing", CONTROL, listed(("yes", "no", 0.42), ("new", "none", None), ("x", "y", 0)), 1 * S * NS
+    )
+    for token in ("yes", "no", "new", "none", "x"):
+        p.record("c0", DATA, snap(token, 2 * S), 2 * S * NS)
+    prices = {token: track.last_trade for token, track in p.tracks.items()}
+    assert prices == {"yes": 420_000, "no": 580_000, "new": None, "none": None, "x": None}
+    p.record("c0", CONTROL, orjson.dumps({"event": "unsubscribe", "assets": ["yes", "no"]}), 3 * S * NS)
+    assert set(p.listed) == {"new", "none", "x", "y"}
+
+
 def test_ids_are_stable_across_a_replay():
     def run():
         rows, emit = collect()

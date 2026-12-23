@@ -24,9 +24,14 @@ def info(n, question=None):
     }
 
 
-def universe(markets):
+def universe(markets, prices=None):
     return measure.Universe(
-        tokens=[], token_category={}, token_market={}, market_slug={}, market_info=markets
+        tokens=[],
+        token_category={},
+        token_market={},
+        market_slug={},
+        market_info=markets,
+        last_price=prices or {},
     )
 
 
@@ -44,7 +49,7 @@ def test_the_first_listing_writes_every_market_in_batches_on_its_own_session():
     assert [len(p["markets"]) for p in written(sink)] == [BATCH, BATCH, 50]
     assert {r.kind for r in records} == {CONTROL} and {r.conn for r in records} == {LISTING}
     assert [r.seq for r in records] == [1, 2, 3]
-    assert written(sink)[0]["markets"][0] == {"id": "0", **info(0)}
+    assert written(sink)[0]["markets"][0] == {"id": "0", **info(0), "last_trade_price": None}
     assert listing.summary()["last_seq"] == 3
 
 
@@ -58,6 +63,24 @@ def test_later_listings_write_only_new_or_changed_markets():
     assert listing.record(universe({"1": info(1), "2": info(2, "Renamed?"), "3": info(3)})) == 2
     assert [m["id"] for m in written(sink)[-1]["markets"]] == ["2", "3"]
     assert listing.markets_written == 4
+
+
+def test_the_last_price_goes_along_but_a_new_one_writes_nothing():
+    sink = MemorySink()
+    listing = ListingRecorder(sink)
+    assert listing.record(universe({"1": info(1)}, {"1": 0.47})) == 1
+    assert written(sink)[-1]["markets"][0]["last_trade_price"] == 0.47
+    assert listing.record(universe({"1": info(1)}, {"1": 0.52})) == 0  # it changes on every listing
+
+
+def test_a_market_that_comes_back_is_written_again():
+    """The normalizer forgets a market when its tokens are unsubscribed."""
+    sink = MemorySink()
+    listing = ListingRecorder(sink)
+    listing.record(universe({"1": info(1), "2": info(2)}))
+    assert listing.record(universe({"1": info(1)})) == 0
+    assert listing.record(universe({"1": info(1), "2": info(2)})) == 1
+    assert [m["id"] for m in written(sink)[-1]["markets"]] == ["2"]
 
 
 def test_a_listing_without_names_writes_nothing():

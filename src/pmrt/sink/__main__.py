@@ -20,7 +20,7 @@ from pathlib import Path
 
 from prometheus_client import CollectorRegistry
 
-from pmrt.kafka import client_config
+from pmrt.kafka import client_config, ensure_topics
 from pmrt.metrics import serve
 from pmrt.normalize.derived import TOPICS
 from pmrt.sink.clickhouse import DLQ_TOPIC, ClickHouseHttp, Loader, SinkStats, apply_schema, run
@@ -76,6 +76,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     wait_for_clickhouse(clickhouse, lambda: stopping, stats)
     log.info("schema applied (%d statements)", apply_schema(clickhouse))
 
+    if changed := ensure_topics(args.brokers, TOPICS.values()):
+        log.info("created, or changed the retention of, %s", ", ".join(changed))
     consumer = Consumer(
         client_config(
             args.brokers,

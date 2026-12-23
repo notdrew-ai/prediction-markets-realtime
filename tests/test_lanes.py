@@ -26,6 +26,7 @@ def listing(n_markets: int) -> measure.Universe:
     out.token_category = dict.fromkeys(out.tokens, "Sports")
     out.market_slug = {m: f"slug-{m[-4:]}" for m in markets}
     out.market_info = {m: {"question": f"Q {m[-4:]}"} for m in markets}
+    out.last_price = dict.fromkeys(markets, 0.4)
     out.markets_listed = out.markets_used = n_markets
     return out
 
@@ -73,7 +74,7 @@ def test_the_lanes_split_a_listing_into_disjoint_halves_with_each_market_whole()
         for m in markets:  # both of a market's tokens, never one
             assert {f"t{int(m, 16)}a", f"t{int(m, 16)}b"} <= set(half.tokens)
         assert half.tokens == [t for t in whole.tokens if t in set(half.tokens)]  # still busiest first
-        assert set(half.market_info) == set(half.market_slug) == markets
+        assert set(half.market_info) == set(half.market_slug) == set(half.last_price) == markets
         assert set(half.token_volume) == set(half.token_category) == set(half.tokens)
         assert half.markets_used == len(markets)
         assert half.markets_listed == whole.markets_listed  # what the listing saw

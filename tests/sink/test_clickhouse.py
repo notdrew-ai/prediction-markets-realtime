@@ -80,8 +80,10 @@ def test_every_topic_has_a_table_in_the_schema():
         m.group(1) for s in schema_statements() if (m := re.match(r"CREATE TABLE IF NOT EXISTS (\S+)", s))
     }
     assert set(TABLE_FOR_TOPIC) == set(TOPICS.values())
-    assert set(TABLE_FOR_TOPIC.values()) == created
+    # One more is filled by ClickHouse itself, from books_15m
+    assert set(TABLE_FOR_TOPIC.values()) == created - {"pm.books_before_end"}
     assert TABLE_FOR_TOPIC["pm.books_15m.v1"] == "pm.books_15m"
+    assert TABLE_FOR_TOPIC["pm.liquidity_1h.v1"] == "pm.liquidity_1h"
 
 
 def test_rejected_rows_are_isolated_and_the_rest_stored():
@@ -176,6 +178,10 @@ def test_per_day_estimates_scale_by_rate_minute_or_boundary():
         "pm.books_15m", {"distinct_rows": 1_000, "distinct_times": 1, "storage": storage}, span_s=100
     )
     assert books["rows"] == 1_000 * 96
+    hourly = per_day(
+        "pm.liquidity_1h", {"distinct_rows": 1_000, "distinct_times": 1, "storage": storage}, span_s=100
+    )
+    assert hourly["rows"] == 1_000 * 24
     assert per_day("pm.gaps", {"distinct_rows": 0}, span_s=100) is None
 
 

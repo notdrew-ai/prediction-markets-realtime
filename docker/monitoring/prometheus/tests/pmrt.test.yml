@@ -350,6 +350,26 @@ tests:
               summary: The host's disk is more than 85% full
               runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#diskspace
 
+  - name: no hourly copy of the kept books for 6 hours warns; one an hour doesn't
+    interval: 5m
+    input_series:
+      - series: 'ClickHouseProfileEvents_RefreshableViewRefreshSuccess{job="clickhouse", instance="clickhouse:9363"}'
+        values: "0x11 1x11 2x11 3x90" # one an hour, then none
+    alert_rule_test:
+      - eval_time: 5h
+        alertname: BooksNotKept
+        exp_alerts: []
+      - eval_time: 9h30m
+        alertname: BooksNotKept
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: clickhouse
+              instance: clickhouse:9363
+            exp_annotations:
+              summary: "ClickHouse hasn't copied the books from before markets end for hours"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#booksnotkept
+
   - name: the watchdog always fires
     interval: 15s
     input_series: []

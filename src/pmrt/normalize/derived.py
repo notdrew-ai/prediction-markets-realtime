@@ -22,12 +22,14 @@ TOPICS = {
     "tob": "pm.tob.v1",
     "depth_1m": "pm.depth_1m.v1",
     "book_15m": "pm.books_15m.v1",
+    "liquidity_1h": "pm.liquidity_1h.v1",
     "gap": "pm.gaps.v1",
     "lifecycle": "pm.lifecycle.v1",
     "outcome": "pm.outcomes.v1",
 }
 MINUTE_MS = 60_000
 QUARTER_MS = 15 * MINUTE_MS
+QUARTERS_AN_HOUR = 4
 BOOK_LEVELS = 50  # levels per side kept in the 15-minute books
 CENT = SCALE // 100
 
@@ -121,40 +123,92 @@ def trade(
     }
 
 
-def _within(levels: dict[int, float], lo: int, hi: int) -> float:
-    return sum(size for price, size in levels.items() if lo <= price <= hi)
+def _near(levels: dict[int, float], mid: int, side: int) -> tuple[float, float, float, float]:
+    """Size within 1, 5 and 10 cents of the mid on one side (``side``: 1 below it, -1 above),
+    and the dollars within 5. One pass over the levels: this runs for every token that
+    changed, every minute."""
+    one = five = ten = dollars = 0.0
+    for price, size in levels.items():
+        away = (mid - price) * side
+        if 0 <= away <= 10 * CENT:
+            ten += size
+            if away <= 5 * CENT:
+                five += size
+                dollars += price * size
+                if away <= CENT:
+                    one += size
+    return one, five, ten, dollars / SCALE
 
 
-def depth(market: str, book: Book, minute: int) -> dict[str, Any]:
-    """The book at the end of a minute: best prices, spread and size near the mid."""
+def _liquidity(book: Book) -> dict[str, Any]:
+    """Best prices, spread and size near the mid; null where a side is empty."""
     bid, bid_size, ask, ask_size = top(book)
-    row: dict[str, Any] = {
-        "id": event_id("depth_1m", book.asset, minute),
-        "market": market,
-        "asset_id": book.asset,
-        "minute": minute,
+    mid = spread = None
+    bids = asks = (None, None, None, None)
+    if bid is not None and ask is not None:
+        mid, spread = (bid + ask) // 2, ask - bid
+        bids, asks = _near(book.bids, mid, 1), _near(book.asks, mid, -1)
+    return {
         "bid": bid,
         "bid_size": bid_size,
         "ask": ask,
         "ask_size": ask_size,
         "bid_levels": len(book.bids),
         "ask_levels": len(book.asks),
-        "mid": None,
-        "spread": None,
+        "mid": mid,
+        "spread": spread,
+        "bid_depth_1c": bids[0],
+        "ask_depth_1c": asks[0],
+        "bid_depth_5c": bids[1],
+        "ask_depth_5c": asks[1],
+        "bid_depth_10c": bids[2],
+        "ask_depth_10c": asks[2],
+        "bid_notional_5c": bids[3],
+        "ask_notional_5c": asks[3],
     }
-    for cents in (1, 5, 10):
-        row[f"bid_depth_{cents}c"] = None
-        row[f"ask_depth_{cents}c"] = None
-    row["bid_notional_5c"] = row["ask_notional_5c"] = None
-    if bid is not None and ask is not None:
-        mid = (bid + ask) // 2
-        row["mid"], row["spread"] = mid, ask - bid
-        for cents in (1, 5, 10):
-            row[f"bid_depth_{cents}c"] = _within(book.bids, mid - cents * CENT, mid)
-            row[f"ask_depth_{cents}c"] = _within(book.asks, mid, mid + cents * CENT)
-        row["bid_notional_5c"] = sum(p * s for p, s in book.bids.items() if p >= mid - 5 * CENT) / SCALE
-        row["ask_notional_5c"] = sum(p * s for p, s in book.asks.items() if p <= mid + 5 * CENT) / SCALE
-    return row
+
+
+def depth(market: str, book: Book, minute: int) -> dict[str, Any]:
+    """The book at the end of a minute: best prices, spread and size near the mid."""
+    return {
+        "id": event_id("depth_1m", book.asset, minute),
+        "market": market,
+        "asset_id": book.asset,
+        "minute": minute,
+        **_liquidity(book),
+    }
+
+
+def liquidity_1h(
+    market: str,
+    book: Book,
+    at: int,
+    *,
+    synced: bool,
+    last_trade: int | None,
+    last_trade_ts: int | None,
+    trades: int,
+    shares: float,
+    usd: float,
+) -> dict[str, Any]:
+    """The book on the hour, for every token, changed or not, plus the price its market last
+    traded at, in this token's terms, and this token's trades since the row before.
+    ``last_trade_ts`` is None while that price is still the listing's (no trade seen yet).
+    ``synced`` is false when the token's connection was down at ``at``, so the book may have
+    moved without us."""
+    return {
+        "id": event_id("liquidity_1h", book.asset, at),
+        "market": market,
+        "asset_id": book.asset,
+        "at": at,
+        "synced": synced,
+        **_liquidity(book),
+        "last_trade": last_trade,
+        "last_trade_ts": last_trade_ts,
+        "trades": trades,
+        "volume": round(shares, 6),
+        "volume_usd": round(usd, 6),
+    }
 
 
 def book_15m(market: str, book: Book, at: int) -> dict[str, Any]:

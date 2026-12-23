@@ -50,12 +50,14 @@ for topic in "${raw_topics[@]}"; do
     -c compression.type=producer >/dev/null
 done
 
-# Derived topics are keyed by market and kept 24 hours: ClickHouse is their store, and a
-# day covers a long sink outage (~10 GB at the measured rate). The dead-letter topic is
-# kept a week. Every lane's normalizer writes to the same ones.
-for topic in pm.trades.v1 pm.tob.v1 pm.depth_1m.v1 pm.books_15m.v1 pm.gaps.v1 pm.lifecycle.v1 pm.outcomes.v1; do
+# Derived topics are keyed by market and kept 12 hours: ClickHouse is their store, and
+# that covers a sink outage overnight. The dead-letter topic is kept a week. Every lane's
+# normalizer writes to the same ones.
+# (The normalizer and the sink check them when they start: src/pmrt/kafka.py.)
+for topic in pm.trades.v1 pm.tob.v1 pm.depth_1m.v1 pm.books_15m.v1 pm.liquidity_1h.v1 pm.gaps.v1 \
+  pm.lifecycle.v1 pm.outcomes.v1; do
   grep -qx "$topic" <<<"$existing" || rpk topic create "$topic" "${auth[@]}" -p 4 -r 1 \
-    -c retention.ms="${DERIVED_RETENTION_MS:-86400000}" -c max.message.bytes=4194304 \
+    -c retention.ms="${DERIVED_RETENTION_MS:-43200000}" -c max.message.bytes=4194304 \
     -c compression.type=producer >/dev/null
 done
 grep -qx pm.dlq.v1 <<<"$existing" || rpk topic create pm.dlq.v1 "${auth[@]}" -p 1 -r 1 \

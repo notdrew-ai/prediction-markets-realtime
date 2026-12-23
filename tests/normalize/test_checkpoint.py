@@ -15,11 +15,11 @@ from .test_books import change
 from .test_derived import message, snap
 
 S = 1_000
-Q = derived.QUARTER_MS
+Q = derived.QUARTERS_AN_HOUR * derived.QUARTER_MS  # a quarter-hour that is also on the hour
 
 
 def records():
-    """Two tokens over a quarter-hour boundary, a reconnect and a trade."""
+    """Two tokens over a quarter-hour boundary on the hour, a reconnect and a trade."""
     trade = orjson.dumps(
         {
             "event_type": "last_trade_price",
@@ -109,6 +109,46 @@ def test_the_file_round_trips_and_refuses_another_topic(tmp_path):
     assert checkpoint.load(tmp_path / "missing.gz", "pm.raw.v1") is None
     path.write_bytes(gzip.compress(b"{not json"))
     assert checkpoint.load(path, "pm.raw.v1") is None
+
+
+def test_the_hours_trades_and_the_last_trade_survive_a_restart():
+    pairs = [{"id": "1", "tokens": ["a", "b"], "last_trade_price": 0.4}, {"id": "2", "tokens": ["y", "x"]}]
+    p = Processor()
+    p.record("listing", CONTROL, orjson.dumps({"event": "markets", "markets": pairs}), (Q - 120 * S) * 10**6)
+    run(p, records()[:6])  # up to the trade in a, 20 s before the hour
+    rows: list = []
+    restored = Processor(lambda kind, row: rows.append((kind, row)))
+    restored.restore(orjson.loads(checkpoint.encode("pm.raw.v1", 6, p.state()))["state"])
+    assert (
+        restored.listed
+        == p.listed
+        == {
+            "a": ("b", 400_000),
+            "b": ("a", 600_000),
+            "x": ("y", None),
+            "y": ("x", None),
+        }
+    )
+    run(restored, records()[6:])
+    a, b = sorted((r for k, r in rows if k == "liquidity_1h"), key=lambda r: r["asset_id"])
+    assert (a["at"], a["last_trade"], a["last_trade_ts"]) == (Q, 410_000, Q - 20 * S)
+    assert (a["trades"], a["volume"], a["volume_usd"]) == (1, 3.0, 1.23)
+    assert (b["last_trade"], b["last_trade_ts"], b["trades"]) == (590_000, Q - 20 * S, 0)
+
+
+def test_a_state_without_trades_restores_and_an_older_normalizer_can_read_this_one():
+    """The deploy that added the hour's trades, and the rollback from it."""
+    p = Processor()
+    run(p, records()[:6])
+    state = orjson.loads(checkpoint.encode("pm.raw.v1", 6, p.state()))["state"]
+    trades = state.pop("trades")  # asset, last trade and its time, trades, shares, dollars
+    assert [row[:2] + row[3:] for row in trades] == [["a", 410_000, 1, 3.0, 1.23]]
+    assert state.pop("listed") == []
+    before = Processor()
+    before.restore(state)
+    assert before.tracks["a"].last_trade is None and before.tracks["a"].trades == 0
+    assert before.tracks["a"].quarter == p.tracks["a"].quarter  # so its next hourly row is due when it was
+    assert state["version"] == 2 and all(len(track) == 5 for track in state["tracks"])  # as it was
 
 
 def test_a_version_1_state_with_levels_as_lists_still_restores():
