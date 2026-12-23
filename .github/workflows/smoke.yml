@@ -220,7 +220,8 @@ jobs:
         # The steps above ran the services from the checkout; this starts them from
         # compose.yaml with LANES=2 and the "lanes" profile, as setup.sh and deploy.sh do,
         # and waits until both captures stream and both normalizers process records. Then
-        # everything stops and starts again, as in infra/vm/drill.sh, and must stream again.
+        # everything stops and starts again, as in infra/vm/drill.sh, and must stream again;
+        # and Docker itself restarts, as when the server reboots for an update.
         if: matrix.lanes == 2
         run: |
           set -a; source ./.env; set +a
@@ -255,6 +256,11 @@ jobs:
           echo "both lanes streaming $((SECONDS - restarted)) s after the restart began"
           echo "== where capture's time goes, as the Server workflow would ask the server"
           python3 infra/vm/profile.py capture 10
+          echo "== Docker restarts, and brings everything back by itself, in no order"
+          rebooted=$SECONDS
+          sudo systemctl restart docker
+          streaming
+          echo "both lanes streaming $((SECONDS - rebooted)) s after Docker began to restart"
           docker compose --profile lanes ps --format 'table {{.Service}}\t{{.Status}}'
           docker compose --profile lanes stop "${lanes[@]}"
 

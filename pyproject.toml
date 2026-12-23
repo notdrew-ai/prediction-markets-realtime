@@ -3,6 +3,8 @@ name = "prediction-markets-realtime"
 version = "0.1.0"
 description = "Real-time market data platform over Polymarket's public order-book WebSocket: capture, broker, stream processing, tick store, replay."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Andrew Asmar" }]
 requires-python = ">=3.12,<3.14"
 dependencies = [

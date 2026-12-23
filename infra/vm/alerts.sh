@@ -4,15 +4,15 @@
 # "Alerts to your phone"). Asks for whichever isn't set yet, tries it out, and saves it.
 # Both work as passwords, so neither is ever shown. From your PC, with -t so it can ask:
 #
-#   ssh -t -i ~/.ssh/pmrt_vps root@<server-ip> bash /opt/pmrt/infra/vm/alerts.sh
-#   ssh -t -i ~/.ssh/pmrt_vps root@<server-ip> bash /opt/pmrt/infra/vm/alerts.sh NTFY_TOPIC   # replace one
+#   ssh -t -i ~/.ssh/pmrt_vps pmrt@<server-ip> bash /opt/pmrt/infra/vm/alerts.sh
+#   ssh -t -i ~/.ssh/pmrt_vps pmrt@<server-ip> bash /opt/pmrt/infra/vm/alerts.sh NTFY_TOPIC   # replace one
 set -euo pipefail
 
 DIR=/opt/pmrt
 
 setting() { sed -n "s/^$1=//p" "$DIR/.env" | tail -n 1; }
 
-save() { # setting, value: replaces its line in .env, which stays readable by root only
+save() { # setting, value: replaces its line in .env, which only its owner can read
   local new
   new=$(umask 077 && mktemp "$DIR/.env.XXXXXX")
   { grep -v "^$1=" "$DIR/.env" || true; printf '%s=%s\n' "$1" "$2"; } >"$new"
@@ -64,7 +64,7 @@ ask() { # setting, what to paste, the pattern it must match, a command that trie
 }
 
 main() {
-  [[ $EUID -eq 0 ]] || { echo "Run this as root."; exit 1; }
+  [[ $(id -un) == $(stat -c %U /opt/pmrt) ]] || { echo "Run this as $(stat -c %U /opt/pmrt)."; exit 1; }
   [[ -f $DIR/.env ]] || { echo "No $DIR/.env: run setup.sh first."; exit 1; }
   replace=${1:-} changed=false
   case $replace in

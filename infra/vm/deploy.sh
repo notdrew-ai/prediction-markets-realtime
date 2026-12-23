@@ -3,7 +3,7 @@
 #   deploy.sh             # the latest main
 #   deploy.sh <commit>    # roll back: the commit's full 40-character hash
 # The "Server" workflow runs it once you approve (infra/README.md). From your PC instead:
-#   ssh -i ~/.ssh/pmrt_vps root@<server-ip> bash /opt/pmrt/infra/vm/deploy.sh
+#   ssh -i ~/.ssh/pmrt_vps pmrt@<server-ip> bash /opt/pmrt/infra/vm/deploy.sh
 #
 # Rebuilds and restarts only the services whose image or settings changed.
 # Capture reconnects from its saved market list and the normalizer resumes from
@@ -12,9 +12,10 @@ set -euo pipefail
 
 main() {
   local want=${1:-}
+  [[ $(id -un) == $(stat -c %U /opt/pmrt) ]] || { echo "Run this as $(stat -c %U /opt/pmrt)."; exit 1; }
   cd /opt/pmrt
   [[ -f .env ]] || { echo "No .env: run setup.sh first."; exit 1; }
-  exec 9>/run/lock/pmrt-deploy.lock
+  exec 9<. # the checkout is its own lock: one deploy, drill or change of owner at a time
   flock -n 9 || { echo "Another deploy is running."; exit 1; }
   if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
     echo "/opt/pmrt has local changes, so nothing was deployed."
@@ -27,9 +28,12 @@ main() {
       echo "Not a commit of main (give its full hash), so nothing was deployed."
       exit 1
     fi
-    # An older commit without this script's companions couldn't be left again from Actions
-    if ! git cat-file -e "$want:infra/vm/remote.sh" 2>/dev/null; then
-      echo "That commit is older than infra/vm/remote.sh: go back to it from your PC, by hand."
+    # A commit whose scripts can't answer Actions (or not as this account: those before
+    # harden.sh want root) couldn't be left again from there
+    local needs=infra/vm/harden.sh
+    [[ $EUID -ne 0 ]] || needs=infra/vm/remote.sh
+    if ! git cat-file -e "$want:$needs" 2>/dev/null; then
+      echo "That commit is older than $needs: go back to it from your PC, by hand."
       exit 1
     fi
   fi

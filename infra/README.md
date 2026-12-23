@@ -3,7 +3,7 @@
 The platform runs on one Contabo Cloud VPS 6 in US Central (6 vCPUs, 12 GB of memory, a
 200 GB SSD, Ubuntu 24.04) with Docker Compose, for $11.95 a month, month to month
 ([ADR 0016](../docs/adr/0016-paid-vps.md)). Every service port is bound to 127.0.0.1,
-the firewall lets in SSH only, and SSH takes keys only.
+the firewall lets in SSH only, and SSH takes keys only, for an account that isn't root.
 
 ## 1. Order it
 
@@ -29,20 +29,44 @@ ssh -t -i ~/.ssh/pmrt_vps root@<server-ip> \
   'bash <(curl -fsSL https://raw.githubusercontent.com/notdrew-ai/prediction-markets-realtime/main/infra/vm/setup.sh)'
 ```
 
-It turns off password logins (only once root has a key), turns on the firewall (SSH
+It turns off password logins (after checking that root has a key), turns on the firewall (SSH
 only), installs Docker from Docker's repository and chrony for the clock, adds 2 GB of
 swap, clones the code to `/opt/pmrt`, writes `/opt/pmrt/.env` with new random passwords
-(root only, never printed), asks where alerts go ([below](#alerts-to-your-phone); Enter
-three times skips a question), starts the stack with monitoring and checks that capture is
+(readable by its owner only, never printed), asks where alerts go
+([below](#alerts-to-your-phone); Enter three times skips a question), makes the account
+that runs it all, `pmrt`, starts the stack with monitoring and checks that capture is
 streaming. It's safe to run again.
+
+## 4. Turn root logins off (`vm/harden.sh`)
+
+`pmrt` has your SSH key, sudo and Docker, and owns `/opt/pmrt`
+([ADR 0023](../docs/adr/0023-own-account.md)). Log in as it once to finish:
+
+```bash
+ssh -i ~/.ssh/pmrt_vps pmrt@<server-ip> bash /opt/pmrt/infra/vm/harden.sh
+```
+
+That login proves the new account works before the script turns root's logins off, so it
+can't lock you out. Add `undo` at the end to let root in by key again. If SSH itself ever
+breaks, the provider's console still takes root's password.
+
+A server set up before `harden.sh` existed runs everything as root: run the same command as
+`root@` first (it makes the account and hands it the platform, without a restart), then as
+`pmrt@`.
+
+**Security updates** install themselves every day, and `status` (step 6) shows the last run.
+Two things stay yours to time, because each costs some data: `sudo reboot` when `status` says
+an update waits for one, and `sudo apt-get update && sudo apt-get upgrade` now and then for
+Docker, which comes from Docker's own repository. The stack starts again by itself after
+both, which the smoke test proves by restarting Docker.
 
 ## Two lanes
 
 On a host whose cores are slow, give each stage two cores ([ADR 0017](../docs/adr/0017-lanes.md)):
-add `LANES=2` to `/opt/pmrt/.env`, then deploy (step 5). The setup and deploy scripts start
+add `LANES=2` to `/opt/pmrt/.env`, then deploy (step 6). The setup and deploy scripts start
 lane 1's services whenever `.env` says `LANES=2`.
 
-## 4. Let GitHub Actions deploy, with your approval (once)
+## 5. Let GitHub Actions deploy, with your approval (once)
 
 The [`Server` workflow](../.github/workflows/server.yml) can ask the server for `status`,
 `deploy`, `rollback`, `drill`, `measure` or `profile`, and nothing else, and each run waits
@@ -55,13 +79,13 @@ until you approve it ([ADR 0018](../docs/adr/0018-approved-deploys.md)).
    clipboard without showing it:
 
    ```powershell
-   ssh -i $HOME\.ssh\pmrt_vps root@<server-ip> "bash /opt/pmrt/infra/vm/deploy.sh >&2 && bash /opt/pmrt/infra/vm/add-actions-key.sh" | Set-Clipboard
+   ssh -i $HOME\.ssh\pmrt_vps pmrt@<server-ip> "bash /opt/pmrt/infra/vm/deploy.sh >&2 && bash /opt/pmrt/infra/vm/add-actions-key.sh" | Set-Clipboard
    ```
 
 3. Back in the `production` environment: Add environment secret, name `HOST_ACCESS`, paste.
    Paste it nowhere else. Running step 2 again makes a new key and turns the old one off.
 
-## 5. Deploy changes, or roll back (`vm/deploy.sh`)
+## 6. Deploy changes, or roll back (`vm/deploy.sh`)
 
 Actions → **Server** → Run workflow, pick `deploy`, then approve the run (the GitHub app
 sends a notification). It moves `/opt/pmrt` to the latest `main` and restarts what changed.
@@ -77,8 +101,8 @@ service's name shows where it spends its time right now.
 From your PC instead, for example if GitHub is down:
 
 ```bash
-ssh -i ~/.ssh/pmrt_vps root@<server-ip> bash /opt/pmrt/infra/vm/deploy.sh            # the latest main
-ssh -i ~/.ssh/pmrt_vps root@<server-ip> bash /opt/pmrt/infra/vm/deploy.sh <commit>   # roll back
+ssh -i ~/.ssh/pmrt_vps pmrt@<server-ip> bash /opt/pmrt/infra/vm/deploy.sh            # the latest main
+ssh -i ~/.ssh/pmrt_vps pmrt@<server-ip> bash /opt/pmrt/infra/vm/deploy.sh <commit>   # roll back
 ```
 
 ## Alerts to your phone
@@ -96,7 +120,7 @@ free.
 3. **Tell the server.** Copy the check's ping URL, then:
 
    ```powershell
-   ssh -t -i $HOME\.ssh\pmrt_vps root@<server-ip> "bash /opt/pmrt/infra/vm/alerts.sh"
+   ssh -t -i $HOME\.ssh\pmrt_vps pmrt@<server-ip> "bash /opt/pmrt/infra/vm/alerts.sh"
    ```
 
    It asks for whichever of the two isn't set, tries it out, and saves it in `.env` without
@@ -107,7 +131,7 @@ free.
 ## Dashboards
 
 Grafana, Prometheus and Alertmanager listen on 127.0.0.1 only. Reach Grafana through an
-SSH tunnel: `ssh -i ~/.ssh/pmrt_vps -L 3000:127.0.0.1:3000 root@<server-ip>`, then open
+SSH tunnel: `ssh -i ~/.ssh/pmrt_vps -L 3000:127.0.0.1:3000 pmrt@<server-ip>`, then open
 http://localhost:3000 (user `admin`; the password is `GRAFANA_ADMIN_PASSWORD` in
 `/opt/pmrt/.env`).
 
