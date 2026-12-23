@@ -83,6 +83,8 @@ would fill a core again, so the feed's peaks can still push it to its limit.
 - Changing the lane count moves about half the markets to another lane. Their books
   rebuild from fresh snapshots, so change it rarely, and stop the lane-1 services by hand
   when going back to one lane.
-- The chaos test still runs one lane. Every lane runs the same code with the same failure
-  handling, but two lanes failing together isn't tested yet: a two-lane chaos run is a
-  follow-up.
+- The chaos test runs two lanes, like the server. It breaks one lane at a time, and the other
+  must keep going; then every lane at once. Each lane's raw topic, the tables across both,
+  and each lane's alerts, firing and resolved on the phone, must come out right. It found two
+  alerts that mixed the lanes up: one lane's capture being down held back the other lane's
+  alerts, and made its own normalizer look behind.

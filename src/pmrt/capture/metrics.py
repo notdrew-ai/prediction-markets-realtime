@@ -7,7 +7,6 @@ overflow size, reconnects by reason, and how long each connection has been silen
 from __future__ import annotations
 
 import time
-from typing import Any
 
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
 
@@ -20,9 +19,8 @@ NAMESPACE = "pmrt_capture"
 class Metrics:
     def __init__(self, registry: CollectorRegistry | None = None) -> None:
         self.registry = registry or CollectorRegistry()
-        self._per_conn: dict[str, list[Any]] = {}  # conn -> [frames child, last_frame child, last set]
         r = self.registry
-        self.frames = Counter(
+        self.frames_total = Counter(
             "frames", "Frames received from Polymarket", ["conn"], namespace=NAMESPACE, registry=r
         )
         self.bytes = Counter("bytes", "Bytes of frames received", namespace=NAMESPACE, registry=r)
@@ -61,19 +59,11 @@ class Metrics:
     def serve(self, port: int, addr: str = "0.0.0.0") -> None:  # noqa: S104 (inside the container network)
         serve(self.registry, port, addr)
 
-    # Events, called by connections
-    def frame(self, conn: str, size: int) -> None:
-        """Called for every frame (~18k a second when busy), so the per-connection metrics
-        are looked up once, and the last-frame time is set at most once a second."""
-        children = self._per_conn.get(conn)
-        if children is None:
-            children = self._per_conn[conn] = [self.frames.labels(conn), self.last_frame.labels(conn), 0.0]
-        children[0].inc()
+    # Events, called by the service (frames once a second per connection, not for each)
+    def frames(self, conn: str, count: int, size: int, last_ns: int) -> None:
+        self.frames_total.labels(conn).inc(count)
         self.bytes.inc(size)
-        now = time.monotonic()
-        if now - children[2] >= 1.0:
-            children[1].set(time.time())
-            children[2] = now
+        self.last_frame.labels(conn).set(last_ns / 1e9)
 
     def opened(self, conn: str) -> None:
         self.opened_total.inc()
@@ -83,10 +73,10 @@ class Metrics:
         self.closed_total.labels(reason[:40]).inc()
         self.open.dec()
 
-    # Called by the sink for every acknowledged record
-    def delivered(self, record: Record, ok: bool) -> None:
-        if ok:  # time from receiving the frame to the broker's acknowledgement
-            self.delivery.observe(max(0.0, time.time() - record.recv_ns / 1e9))
+    # Called by the sink for a sample of the acknowledged records
+    def delivered(self, record: Record) -> None:
+        """Time from receiving the frame to the broker's acknowledgement."""
+        self.delivery.observe(max(0.0, time.time() - record.recv_ns / 1e9))
 
     def sink_stats(self, stats: dict[str, int]) -> None:
         for name, value in stats.items():

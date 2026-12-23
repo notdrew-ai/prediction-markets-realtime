@@ -117,8 +117,11 @@ groups:
 
   - name: pmrt-normalizer
     rules:
-      - alert: NormalizerBehind
-        expr: pmrt:normalizer_behind:seconds > 120 and on () pmrt:capture_frames:rate1m > 0
+      - alert: NormalizerBehind # per lane; only while that lane's capture gets frames
+        expr: |
+          timestamp(pmrt_normalizer_newest_received_timestamp_seconds)
+            - pmrt_normalizer_newest_received_timestamp_seconds > 120
+            and on (lane) sum by (lane) (rate(pmrt_capture_frames_total[1m])) > 0
         for: 5m
         labels:
           severity: warning
@@ -126,7 +129,10 @@ groups:
           summary: "The normalizer is more than 2 minutes behind capture"
           runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#normalizerbehind
       - alert: NormalizerBehind
-        expr: pmrt:normalizer_behind:seconds > 900 and on () pmrt:capture_frames:rate1m > 0
+        expr: |
+          timestamp(pmrt_normalizer_newest_received_timestamp_seconds)
+            - pmrt_normalizer_newest_received_timestamp_seconds > 900
+            and on (lane) sum by (lane) (rate(pmrt_capture_frames_total[1m])) > 0
         for: 5m
         labels:
           severity: critical
