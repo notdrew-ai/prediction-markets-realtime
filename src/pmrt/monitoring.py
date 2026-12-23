@@ -1,23 +1,23 @@
 """Checks that the monitoring itself works, against a live Prometheus (the chaos test).
 
     python -m pmrt.monitoring metrics --out out/monitoring-metrics.json
-    python -m pmrt.monitoring alerts --start 1766100000 --end 1766102400 \\
+    python -m pmrt.monitoring alerts --start 1766100000 --end 1766102400 --lanes 2 \\
         --alert-log out/alerts.jsonl --out out/monitoring-alerts.json
 
 ``metrics`` (while everything runs): every target answers, every metric the rules and
 dashboards use exists, and every recording rule produces series. A metric renamed by a
 ClickHouse or Redpanda upgrade would otherwise leave an alert silently empty.
 
-``alerts`` (after the run): the alerts the chaos test's failures should cause fired, the
-ones that would mean lost or bad data didn't, and the ClickHouse outage reached the alert
-log both firing and resolved. Every alert in the rules must be in exactly one of
-REQUIRED, ALLOWED and FORBIDDEN, so a new alert can't skip this test.
+``alerts`` (after the run): the alerts the chaos test's failures should cause fired, in
+every lane, the ones that would mean lost or bad data didn't, and each service that was
+down reached the alert log both firing and resolved. Every alert in the rules must be in
+exactly one of REQUIRED, ALLOWED and FORBIDDEN, so a new alert can't skip this test.
 
 ``phone`` (after the chaos test): the alerts reached the phone channel too. The chaos test
-sends them to a throwaway ntfy topic, and this reads the topic back: the ClickHouse
-outage must be there, firing and resolved, just as a phone would have shown it.
+sends them to a throwaway ntfy topic, and this reads the topic back: each service that was
+down must be there, firing and resolved, just as a phone would have shown it.
 
-    NTFY_TOPIC=... python -m pmrt.monitoring phone --start 1766100000
+    NTFY_TOPIC=... python -m pmrt.monitoring phone --start 1766100000 --lanes 2
 
 ``heartbeat`` (after the chaos test): the Watchdog reached the outside check every minute
 while everything else was breaking, so a silence there means the monitoring itself, or
@@ -58,14 +58,30 @@ RULES = Path("docker/monitoring/prometheus/rules/pmrt.yml")
 DASHBOARDS = Path("docker/monitoring/grafana/dashboards")
 
 # What the chaos test's failures must cause: ClickHouse down for 3 minutes (the target is
-# down, inserts fail), the network cut and the capture kill (gaps on many connections at
-# once). Watchdog proves rules are evaluated end to end.
-REQUIRED: dict[str, dict[str, str]] = {
-    "TargetDown": {"job": "clickhouse"},
-    "SinkInsertsFailing": {},
-    "SourceGaps": {},
-    "Watchdog": {},
-}
+# down, inserts fail), every lane's capture and normalizer down at once for two and a half
+# (their targets, and gaps on many connections at once). Watchdog proves rules are
+# evaluated end to end.
+REQUIRED = {"TargetDown", "SinkInsertsFailing", "SourceGaps", "Watchdog"}
+
+
+def targets_down(lanes: int) -> list[dict[str, str]]:
+    """The targets the chaos test takes down for longer than TargetDown waits."""
+    return [
+        {"job": "clickhouse"},
+        *({"job": job, "lane": str(lane)} for lane in range(lanes) for job in ("capture", "normalizer")),
+    ]
+
+
+def required(lanes: int) -> list[tuple[str, dict[str, str]]]:
+    """The alerts that must fire, with the labels they must have: per lane where they are."""
+    return [
+        *(("TargetDown", target) for target in targets_down(lanes)),
+        *(("SourceGaps", {"lane": str(lane)}) for lane in range(lanes)),
+        ("SinkInsertsFailing", {}),
+        ("Watchdog", {}),
+    ]
+
+
 # Can fire during the test without anything being wrong: services killed on purpose,
 # reconnects, catch-up after a restart, and the runner's own disk.
 ALLOWED = {
@@ -143,7 +159,7 @@ def referenced(rules: list[dict[str, Any]], exprs: list[str]) -> tuple[set[str],
 
 def unclassified(rules: list[dict[str, Any]]) -> set[str]:
     alerts = {r["alert"] for r in rules if "alert" in r}
-    classes = [set(REQUIRED), ALLOWED, FORBIDDEN]
+    classes = [REQUIRED, ALLOWED, FORBIDDEN]
     twice = {a for a in alerts if sum(a in c for c in classes) > 1}
     return (alerts - set().union(*classes)) | twice
 
@@ -212,15 +228,16 @@ def fired(base: str, start: float, end: float, step: int = 15) -> list[dict[str,
     return out
 
 
-def judge(alerts: list[dict[str, Any]], log: list[dict[str, Any]]) -> dict[str, Any]:
+def judge(alerts: list[dict[str, Any]], log: list[dict[str, Any]], lanes: int = 1) -> dict[str, Any]:
     """Compare what fired (and what reached the alert log) with the expectations above."""
+
+    def has(labels: dict[str, str], want: dict[str, str]) -> bool:
+        return all(labels.get(k) == v for k, v in want.items())
+
     missing = [
         {"alertname": name, **want}
-        for name, want in REQUIRED.items()
-        if not any(
-            a["labels"].get("alertname") == name and all(a["labels"].get(k) == v for k, v in want.items())
-            for a in alerts
-        )
+        for name, want in required(lanes)
+        if not any(a["labels"].get("alertname") == name and has(a["labels"], want) for a in alerts)
     ]
     bad = [
         a
@@ -228,20 +245,18 @@ def judge(alerts: list[dict[str, Any]], log: list[dict[str, Any]]) -> dict[str, 
         if a["labels"].get("alertname") in FORBIDDEN
         or FORBIDDEN_SEVERITIES.get(a["labels"].get("alertname", "")) == a["labels"].get("severity")
     ]
-    known = set(REQUIRED) | ALLOWED | FORBIDDEN
+    known = REQUIRED | ALLOWED | FORBIDDEN
     unknown = [a for a in alerts if a["labels"].get("alertname") not in known]
 
-    def logged(status: str) -> bool:
-        return any(
+    delivery = {
+        f"{' '.join(target.values())} {status}": any(
             r.get("alertname") == "TargetDown"
-            and (r.get("labels") or {}).get("job") == "clickhouse"
             and r.get("status") == status
+            and has(r.get("labels") or {}, target)
             for r in log
         )
-
-    delivery = {
-        "clickhouse_firing_logged": logged("firing"),
-        "clickhouse_resolved_logged": logged("resolved"),
+        for target in targets_down(lanes)
+        for status in ("firing", "resolved")
     }
     by_name: dict[str, int] = {}
     for a in alerts:
@@ -275,24 +290,31 @@ def ntfy_messages(base: str, topic: str, since: float) -> list[dict[str, Any]]:
     return [e for e in events if e.get("event") == "message"]
 
 
-def judge_phone(messages: list[dict[str, Any]]) -> dict[str, Any]:
-    """The ClickHouse outage must have reached the phone, firing and resolved. Titles are
-    counted; the messages themselves aren't reported."""
+def judge_phone(messages: list[dict[str, Any]], lanes: int = 1) -> dict[str, Any]:
+    """Each service that was down must have reached the phone, firing and resolved. Titles
+    are counted; the messages themselves aren't reported."""
 
-    def arrived(title: str) -> bool:
-        return any(m.get("title") == title and "job=clickhouse" in (m.get("message") or "") for m in messages)
+    def arrived(title: str, target: dict[str, str]) -> bool:
+        wanted = [f"{k}={v}" for k, v in target.items()]
+        return any(
+            m.get("title") == title and all(re.search(rf"\b{w}\b", m.get("message") or "") for w in wanted)
+            for m in messages
+        )
 
     titles: dict[str, int] = {}
     for m in messages:
         titles[m.get("title") or "?"] = titles.get(m.get("title") or "?", 0) + 1
-    report = {
+    delivery = {
+        f"{' '.join(target.values())} {status}": arrived(title, target)
+        for target in targets_down(lanes)
+        for status, title in (("firing", "Critical: TargetDown"), ("resolved", "Resolved: TargetDown"))
+    }
+    return {
         "messages": len(messages),
         "titles": dict(sorted(titles.items())),
-        "clickhouse_firing_on_phone": arrived("Critical: TargetDown"),
-        "clickhouse_resolved_on_phone": arrived("Resolved: TargetDown"),
+        "delivery": delivery,
+        "ok": all(delivery.values()),
     }
-    report["ok"] = report["clickhouse_firing_on_phone"] and report["clickhouse_resolved_on_phone"]
-    return report
 
 
 # --- the dead man's switch: what reached the outside check ----------------------------------
@@ -464,6 +486,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--end", type=float, help="unix time the test ended (alerts, heartbeat)")
     parser.add_argument("--alert-log", type=Path, default=Path("out/alerts.jsonl"))
     parser.add_argument("--check-log", type=Path, default=Path("out/heartbeats.txt"))
+    parser.add_argument("--lanes", type=int, default=1, help="alerts, phone: how many lanes ran")
     parser.add_argument("--out", type=Path)
     parser.add_argument(
         "--external-only", action="store_true", help="metrics: only Redpanda, ClickHouse, host, monitoring"
@@ -483,7 +506,7 @@ def main(argv: list[str] | None = None) -> int:
         if not topic or args.start is None:
             parser.error("phone needs NTFY_TOPIC in the environment and --start")
         report = judge_phone(
-            ntfy_messages(os.environ.get("NTFY_URL") or "https://ntfy.sh", topic, args.start)
+            ntfy_messages(os.environ.get("NTFY_URL") or "https://ntfy.sh", topic, args.start), args.lanes
         )
     elif args.phase == "heartbeat":
         if args.start is None or args.end is None:
@@ -498,7 +521,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         if args.start is None or args.end is None:
             parser.error("alerts needs --start and --end")
-        report = judge(fired(args.prometheus, args.start, args.end), read_log(args.alert_log))
+        report = judge(fired(args.prometheus, args.start, args.end), read_log(args.alert_log), args.lanes)
     text = json.dumps(report, indent=2, sort_keys=True)
     print(text)
     if args.out:

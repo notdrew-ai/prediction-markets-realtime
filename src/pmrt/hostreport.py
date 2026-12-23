@@ -23,7 +23,10 @@ from typing import Any
 PROMETHEUS = "http://prometheus:9090"  # its name on compose's network
 STEP_S = 60
 BUSIEST = 15  # minutes
-LAG = "pmrt_normalizer_receive_to_processed_seconds"
+STAGES = {  # how long after capture received a frame: histograms
+    "acknowledged_by_the_broker": "pmrt_capture_delivery_seconds",
+    "processed_by_the_normalizer": "pmrt_normalizer_receive_to_processed_seconds",
+}
 
 Get = Callable[[str, dict[str, Any]], Any]  # an API path and its parameters -> the answer
 Series = dict[str, dict[int, float]]  # a label -> unix time -> value
@@ -127,7 +130,9 @@ def report(get: Get, start: int, end: int) -> dict[str, Any]:
             "host, busy": spread(busy.get("all", {}), 2),
             "host, all the CPU time it was given": spread(given.get("all", {}), 2),
         },
-        "normalizer_lag_seconds": _lag(window),
+        "seconds_after_capture_received_it": {
+            stage: _delay(window, metric) for stage, metric in STAGES.items()
+        },
         "gaps": {
             "recorded": _whole(window.total('sum(increase(pmrt_normalizer_rows_total{kind="gap"}[$]))')),
             "updates_missed": _whole(
@@ -187,15 +192,15 @@ def _peak(frames: Series, cores: Series, busy: Series, peak: tuple[int, int]) ->
     }
 
 
-def _lag(window: Window) -> dict[str, Any]:
-    """Capture receiving a frame to the normalizer having processed it, per lane."""
+def _delay(window: Window, metric: str) -> dict[str, Any]:
+    """The usual and the slow ends of one stage's delay, per lane."""
 
     def quantile(q: float, over: str) -> str:
-        return f"histogram_quantile({q}, sum by (lane, le) (rate({LAG}_bucket[{over}])))"
+        return f"histogram_quantile({q}, sum by (lane, le) (rate({metric}_bucket[{over}])))"
 
     p50, p99 = window.total(quantile(0.5, "$"), "lane"), window.total(quantile(0.99, "$"), "lane")
-    in_time = f'sum by (lane) (increase({LAG}_bucket{{le=~"5|5.0"}}[$]))'
-    late = window.total(f"1 - {in_time} / sum by (lane) (increase({LAG}_count[$]))", "lane")
+    in_time = f'sum by (lane) (increase({metric}_bucket{{le=~"5|5.0"}}[$]))'
+    late = window.total(f"1 - {in_time} / sum by (lane) (increase({metric}_count[$]))", "lane")
     worst = window.series(quantile(0.99, "5m"), "lane")
     return {
         f"lane {lane}": {
