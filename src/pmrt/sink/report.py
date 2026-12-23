@@ -44,8 +44,9 @@ TIME_COLUMN = {
     "pm.depth_1m": "minute",
     "pm.books_15m": "at",
     "pm.liquidity_1h": "at",
+    "pm.coverage_1m": "minute",
 }
-TIMES_A_DAY = {"pm.depth_1m": 1_440, "pm.books_15m": 96, "pm.liquidity_1h": 24}
+TIMES_A_DAY = {"pm.depth_1m": 1_440, "pm.books_15m": 96, "pm.liquidity_1h": 24, "pm.coverage_1m": 1_440}
 # What makes a row the same row: the sorting key, which is also what the id is made of.
 IDENTITY = {
     "pm.trades": "id",
@@ -53,6 +54,7 @@ IDENTITY = {
     "pm.depth_1m": "(asset_id, minute)",
     "pm.books_15m": "(asset_id, at)",
     "pm.liquidity_1h": "(asset_id, at)",
+    "pm.coverage_1m": "(lane, minute)",
     "pm.gaps": "id",
     "pm.lifecycle": "id",
     "pm.outcomes": "asset_id",
