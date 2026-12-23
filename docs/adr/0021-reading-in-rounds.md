@@ -5,14 +5,22 @@
 
 ## Context
 Capture parses nothing: it stamps each frame, numbers it and hands it to the broker. Yet on the
-host it costs about 190 µs of CPU a frame, so a lane fills its core at about 5,000 frames a
-second ([ADR 0017](0017-lanes.md)). The whole feed reached 12,000 on an ordinary Tuesday
+server it cost 140 to 190 µs of CPU a frame, so a lane could fill its core at about 5,000 frames
+a second ([ADR 0017](0017-lanes.md)). The whole feed reached 12,000 on an ordinary Tuesday
 evening ([51204986589](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51204986589)),
-6,000 for each of two lanes. That time went on moving frames, one at a time:
+6,000 for each of two lanes.
 
-- The WebSocket library woke a task for every message, and did its framing in Python.
-- Every frame woke the process, then librdkafka's thread, with a few system calls each.
-- Every frame updated Prometheus counters, which take a lock.
+A profile of the running server that evening
+([51218579147](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51218579147),
+[saved](../../measurements/2026-12-23-host-profile-capture.txt)) says where 138 µs a frame went,
+at 4,818 frames a second. Nearly all of it was moving frames, one at a time:
+
+- **35%, the WebSocket library and its TLS reads:** it wakes a task for every message, and does
+  its framing in Python.
+- **31%, the event loop:** every frame woke the process, with a few system calls each.
+- **15%, handing records to the Kafka client,** whose thread every frame woke too.
+- **5%, metrics:** every frame updated Prometheus counters, which take a lock.
+- **6%, our own code,** the stamp and the number.
 
 ## Decision
 - **picows reads the sockets.** It does the framing in C and calls a function for each frame,
