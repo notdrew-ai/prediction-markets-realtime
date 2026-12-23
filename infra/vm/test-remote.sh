@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests the server's scripts end to end, for a throwaway machine only (CI): the key that
-# add-actions-key.sh makes can ask for status, deploy, rollback and drill, over a real sshd
-# and sudo, and can't do anything else (ADR 0018); and alerts.sh asks for its settings
+# add-actions-key.sh makes can ask for what remote.sh lists, over a real sshd and sudo, and
+# can't do anything else (ADR 0018); and alerts.sh asks for its settings
 # without showing them. Docker is a stand-in that notes its calls, and stand_in.py poses as
 # ntfy and the check outside the server.
 #
@@ -64,6 +64,8 @@ main() {
 echo "\$(date +%s) \$*" >>$WORK/docker-calls
 case "\$*" in
   *--health) echo '{"ntfy": {"sent": 2, "failed": 0, "dropped": 0}, "heartbeat": {"sent": 9, "failed": 0}}' ;;
+  *"pmrt.hostreport --start 2026-12-23T00:00Z --hours 5") echo '{"frames_a_second": {}}' ;;
+  *py-spy*) printf '%s\n' "run (a.py:1);read (b.py:7) 30" "run (a.py:1);read (b.py:8) 10" ;;
   *"ps --services --status running") printf '%s\n' alertlog capture sink ;;
   *"ps -q "*) echo 0123456789ab ;;
   inspect*) cat $WORK/started ;;
@@ -94,6 +96,15 @@ EOF
   check "rollback goes to an earlier commit" 0 "-> ${first:0:7}" ask "rollback $first"
   check "the checkout is at that commit" 0 "$first" git -C /opt/pmrt rev-parse HEAD
 
+  echo "== Numbers"
+  check "measure asks for the platform's own report" 0 "frames_a_second" ask "measure 2026-12-23T00:00Z 5"
+  python3 "$REPO/infra/vm/stand_in.py" serve 9118 "$WORK/docker-calls" & # lane 1's capture, for its metrics
+  metrics=$!
+  sleep 1
+  check "profile adds up what py-spy saw" 0 "100.0%  read (b.py)" ask "profile capture-lane1"
+  check "and says what a frame cost" 0 "50 us of CPU a frame" ask "profile capture-lane1"
+  kill "$metrics"
+
   echo "== Where alerts go"
   check "a drill stops nothing until both are set" refused "nothing was stopped" ask drill
   # Typed in: nothing, not a topic, a topic; then a URL the check doesn't know, and the right one
@@ -120,6 +131,8 @@ EOF
   echo "== What it can't"
   check "rollback to a commit that isn't on main" refused "Not a commit of main" ask "rollback $stray"
   check "rollback to a short hash" refused "40-character" ask "rollback ${first:0:7}"
+  check "measure with a command after it" refused "Measure takes" ask "measure 2026-12-23T00:00Z 5; id"
+  check "a profile of something else" refused "Not allowed" ask "profile redpanda"
   check "another command" refused "Not allowed" ask "cat /opt/pmrt/.env"
   check "a command after an allowed one" refused "Not allowed" ask "status; id"
   # shellcheck disable=SC2016 # meant literally: the server must not expand it either

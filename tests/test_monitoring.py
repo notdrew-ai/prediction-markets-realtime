@@ -536,15 +536,26 @@ def test_phone_check_reads_the_topic_back_and_wants_the_outage_both_ways():
         messages = monitoring.ntfy_messages(url, "pmrt-chaos-1", 1766100000.4)
     finally:
         server.shutdown()
-    report = monitoring.judge_phone(messages)
+    report = monitoring.judge_phone(messages, lanes=0)
     assert report == {
         "messages": 2,
         "titles": {"Critical: TargetDown": 1, "Resolved: TargetDown": 1},
-        "clickhouse_firing_on_phone": True,
-        "clickhouse_resolved_on_phone": True,
+        "delivery": {"clickhouse firing": True, "clickhouse resolved": True},
         "ok": True,
     }
-    assert not monitoring.judge_phone(messages[:1])["ok"]  # never resolved on the phone
+    assert not monitoring.judge_phone(messages[:1], lanes=0)["ok"]  # never resolved on the phone
+
+
+def test_phone_check_wants_each_lanes_outage():
+    def message(title, labels):
+        return {"title": title, "message": f"it has not answered Prometheus for a minute\n{labels}"}
+
+    down = ["instance=clickhouse:9363 job=clickhouse"]
+    down += [f"instance=x job={job} lane={lane}" for lane in "01" for job in ("capture", "normalizer")]
+    messages = [message(f"{status}: TargetDown", d) for d in down for status in ("Critical", "Resolved")]
+    assert monitoring.judge_phone(messages, lanes=2)["ok"]
+    missing = monitoring.judge_phone(messages[:-1], lanes=2)["delivery"]
+    assert [k for k, arrived in missing.items() if not arrived] == ["normalizer 1 resolved"]
 
 
 # --- judging the chaos test -------------------------------------------------------------
@@ -554,15 +565,21 @@ def fired(name: str, **labels: str) -> dict:
     return {"labels": {"alertname": name, **labels}, "first": 1.0, "last": 2.0, "samples": 2}
 
 
+def lane_down(lane: str) -> list[dict]:
+    return [fired("TargetDown", job=job, lane=lane, severity="critical") for job in ("capture", "normalizer")]
+
+
 ALL_REQUIRED = [
     fired("TargetDown", job="clickhouse", severity="critical"),
     fired("SinkInsertsFailing", severity="warning"),
-    fired("SourceGaps", severity="warning"),
     fired("Watchdog", severity="none"),
+    fired("SourceGaps", lane="0", severity="warning"),
+    *lane_down("0"),
 ]
 LOG = [
-    {"alertname": "TargetDown", "labels": {"job": "clickhouse"}, "status": "firing"},
-    {"alertname": "TargetDown", "labels": {"job": "clickhouse"}, "status": "resolved"},
+    {"alertname": a["labels"]["alertname"], "labels": a["labels"], "status": status}
+    for status in ("firing", "resolved")
+    for a in (*ALL_REQUIRED, *lane_down("1"))
 ]
 
 
@@ -571,12 +588,26 @@ def test_judge_passes_when_the_expected_alerts_fire_and_arrive():
     assert report["ok"], report
 
 
+def test_judge_wants_every_lanes_alerts_with_two_lanes():
+    both = [*ALL_REQUIRED, *lane_down("1"), fired("SourceGaps", lane="1", severity="warning")]
+    assert monitoring.judge(both, LOG, lanes=2)["ok"]
+    report = monitoring.judge(ALL_REQUIRED, LOG, lanes=2)
+    assert report["required_missing"] == [
+        {"alertname": "TargetDown", "job": "capture", "lane": "1"},
+        {"alertname": "TargetDown", "job": "normalizer", "lane": "1"},
+        {"alertname": "SourceGaps", "lane": "1"},
+    ]
+    quiet = [r for r in LOG if (r["labels"].get("lane"), r["status"]) != ("1", "resolved")]
+    assert not monitoring.judge(both, quiet, lanes=2)["ok"]  # lane 1 never logged as resolved
+
+
 def test_judge_fails_on_a_missing_forbidden_or_unknown_alert_or_no_delivery():
     assert not monitoring.judge(ALL_REQUIRED[1:], LOG)["ok"]  # ClickHouse's TargetDown missing
     assert not monitoring.judge([*ALL_REQUIRED, fired("CaptureDroppingRecords")], LOG)["ok"]
     assert not monitoring.judge([*ALL_REQUIRED, fired("NormalizerBehind", severity="critical")], LOG)["ok"]
     assert not monitoring.judge([*ALL_REQUIRED, fired("SomethingNew")], LOG)["ok"]
-    assert not monitoring.judge(ALL_REQUIRED, LOG[:1])["ok"]  # never logged as resolved
+    firing_only = [r for r in LOG if r["status"] == "firing"]
+    assert not monitoring.judge(ALL_REQUIRED, firing_only)["ok"]  # never logged as resolved
 
 
 def test_every_alert_links_to_a_runbook_section():

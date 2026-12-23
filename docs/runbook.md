@@ -100,8 +100,9 @@ aren't being subscribed. Usually Polymarket's Gamma API is failing.
 
 ## NormalizerBehind
 
-The newest record the normalizer has processed was received by capture more than 2 minutes
-ago (warning) or 15 minutes ago (critical), while capture is streaming.
+The newest record a lane's normalizer has processed was received by capture more than 2
+minutes ago (warning) or 15 minutes ago (critical), while that lane's capture is streaming
+(the `lane` label says which).
 
 - CPU: each lane's normalizer is one process on one core; `pmrt:process_cpu:cores` near
   1.0 for a lane means it's at its limit (the feed peaks near 18k records a second; on two
