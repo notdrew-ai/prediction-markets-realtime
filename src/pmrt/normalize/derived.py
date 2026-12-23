@@ -28,6 +28,9 @@ TOPICS = {
     "lifecycle": "pm.lifecycle.v1",
     "outcome": "pm.outcomes.v1",
 }
+# The rows that sum up a minute, a quarter hour or an hour. They come by the thousand, right
+# after it's over, and no one is waiting for them.
+ROLLUPS = frozenset({"depth_1m", "book_15m", "liquidity_1h", "coverage_1m"})
 MINUTE_MS = 60_000
 QUARTER_MS = 15 * MINUTE_MS
 QUARTERS_AN_HOUR = 4

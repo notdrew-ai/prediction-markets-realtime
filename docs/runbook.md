@@ -109,6 +109,10 @@ minutes ago (warning) or 15 minutes ago (critical), while that lane's capture is
   shared cores it keeps up to about 15-16k, on the VPS's slower cores about 8k a lane). More
   lanes (ADR 0017) spread the work, if the host has cores to spare.
 - Right after a restart it's expected for a few minutes: it resumes from its checkpoint.
+- A slow broker doesn't show here: the normalizer goes on without waiting for it
+  ([ADR 0026](adr/0026-commit-when-delivered.md)). It shows in
+  `pmrt:normalizer_receive_to_delivered_seconds:p99`. Rows the broker hasn't taken after a minute
+  stop the service, which starts again from its checkpoint.
 - Raw records are kept 6 hours: behind for longer than that would lose data.
 
 ## NormalizerStalled

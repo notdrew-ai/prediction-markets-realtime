@@ -81,6 +81,11 @@ class NormalizerCollector(Collector):
             n.lag_ms,
         )
         yield histogram(
+            "pmrt_normalizer_receive_to_delivered_seconds",
+            "Capture's receive time to the broker having every row of that second",
+            n.delivered_ms,
+        )
+        yield histogram(
             "pmrt_normalizer_source_lag_seconds",
             "Polymarket's event time to capture receiving it (price changes)",
             p.source_lag,

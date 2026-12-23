@@ -107,6 +107,7 @@ def test_normalizer_metrics_come_from_its_own_counts(tmp_path):
     assert [s.labels["le"] for s in buckets][-1] == "+Inf"
     assert [s.value for s in buckets] == sorted(s.value for s in buckets) and buckets[-1].value == 3
     assert got["pmrt_normalizer_receive_to_processed_seconds_count"][0].value == 3
+    assert got["pmrt_normalizer_receive_to_delivered_seconds_count"][0].value == 3
     # Source lag: the one price change, received at its own timestamp (the 5 ms bucket)
     lag = got["pmrt_normalizer_source_lag_seconds_bucket"]
     assert lag[0].labels["le"] == "0.005" and lag[0].value == 1

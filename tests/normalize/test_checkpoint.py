@@ -196,10 +196,15 @@ class ResumingConsumer:
 
 
 class NullProducer:
-    def produce(self, topic, **kwargs) -> None:
-        pass
+    def __init__(self) -> None:
+        self.answers: list = []
+
+    def produce(self, topic, on_delivery, **kwargs) -> None:
+        self.answers.append(on_delivery)
 
     def flush(self, timeout=0) -> int:
+        while self.answers:
+            self.answers.pop()(None, None)
         return 0
 
 

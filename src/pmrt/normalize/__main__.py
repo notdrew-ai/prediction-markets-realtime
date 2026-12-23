@@ -80,6 +80,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 
+    def committed(error: object, _: object) -> None:
+        if error is not None:  # the next commit covers it
+            log.warning("a commit of the raw offsets failed: %s", error)
+
     if changed := ensure_topics(args.brokers, TOPICS.values()):
         log.info("created, or changed the retention of, %s", ", ".join(changed))
     consumer = Consumer(
@@ -88,30 +92,34 @@ def main(argv: Sequence[str] | None = None) -> int:
             **{
                 "group.id": args.group,
                 "enable.auto.commit": False,
+                "on_commit": committed,
                 "fetch.wait.max.ms": 100,
                 "max.partition.fetch.bytes": 16 << 20,  # one partition: bigger fetches to catch up
             },
         )
     )
-    producer = Producer(
-        client_config(
-            args.brokers,
-            **{
-                "client.id": "pmrt-normalizer",
-                "acks": "all",
-                "enable.idempotence": True,
-                "compression.type": "zstd",
-                "linger.ms": 50,
-                "message.max.bytes": 4 << 20,
-                "queue.buffering.max.messages": 1_000_000,
-                "delivery.report.only.error": True,  # the service only needs to hear of failures
-            },
+
+    def producer(**settings: object) -> Producer:
+        return Producer(
+            client_config(
+                args.brokers,
+                **{
+                    "client.id": "pmrt-normalizer",
+                    "acks": "all",
+                    "enable.idempotence": True,
+                    "compression.type": "zstd",
+                    "message.max.bytes": 4 << 20,
+                    "queue.buffering.max.messages": 1_000_000,
+                    "queue.buffering.max.kbytes": 256 << 10,  # 256 MB; when it's full, processing waits
+                },
+                **settings,
+            )
         )
-    )
 
     normalizer = Normalizer(
         consumer,
-        producer,
+        producer(**{"linger.ms": 50}),
+        rollups=producer(**{"linger.ms": 1000, "batch.size": 4 << 20}),  # fewer, larger requests
         raw_topic=args.topic,
         lane=args.lane,
         checkpoint_path=args.checkpoint_path,
@@ -150,6 +158,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "resumed_from_offset": normalizer.resumed_from,
         "checkpoint_saves": list(normalizer.saves)[-5:],
         "receive_to_processed_ms_at_most": normalizer.lag_ms.summary(),
+        "receive_to_delivered_ms_at_most": normalizer.delivered_ms.summary(),
         "source_event_to_receive_ms_at_most": normalizer.processor.source_lag.summary(),
         "derived_json_bytes": dict(sorted(normalizer.json_bytes.items())),
         **normalizer.processor.summary(),

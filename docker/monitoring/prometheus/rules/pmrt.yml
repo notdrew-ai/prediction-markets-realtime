@@ -22,6 +22,9 @@ groups:
         expr: histogram_quantile(0.99, sum by (le) (rate(pmrt_capture_delivery_seconds_bucket[5m])))
       - record: pmrt:normalizer_receive_to_processed_seconds:p99
         expr: histogram_quantile(0.99, sum by (le) (rate(pmrt_normalizer_receive_to_processed_seconds_bucket[5m])))
+      # The same, until the broker has every row made of that second's records
+      - record: pmrt:normalizer_receive_to_delivered_seconds:p99
+        expr: histogram_quantile(0.99, sum by (le) (rate(pmrt_normalizer_receive_to_delivered_seconds_bucket[5m])))
       # Polymarket's own lag: its event time to capture receiving the event (price changes)
       - record: pmrt:source_lag_seconds:p50
         expr: histogram_quantile(0.5, sum by (le) (rate(pmrt_normalizer_source_lag_seconds_bucket[5m])))

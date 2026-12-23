@@ -34,6 +34,7 @@ FEWEST = 5  # ... if there are at least this many of them
 STAGES = {  # how long after capture received a frame: histograms
     "acknowledged_by_the_broker": "pmrt_capture_delivery_seconds",
     "processed_by_the_normalizer": "pmrt_normalizer_receive_to_processed_seconds",
+    "with_all_its_rows_in_the_broker": "pmrt_normalizer_receive_to_delivered_seconds",
 }
 
 PRODUCE = 'redpanda_kafka_request_latency_seconds_{}{{redpanda_request="produce"}}'  # the broker's own
@@ -234,9 +235,14 @@ def _disk(window: Window) -> dict[str, Any]:
 def _after_the_quarter(window: Window, busy: dict[int, float]) -> dict[str, list[float | None]]:
     """The usual value in each of the 15 minutes from one quarter hour to the next. The first
     of them has the rows that are written every quarter hour."""
-    behind = window.series(_quantile(0.99, STAGES["processed_by_the_normalizer"], "1m"), "lane")
+    stages = {"seconds behind": "processed_by_the_normalizer"}
+    stages["seconds until its rows are in the broker"] = "with_all_its_rows_in_the_broker"
     measured = {
-        **{f"lane {lane}, seconds behind, p99": values for lane, values in sorted(behind.items())},
+        **{
+            f"lane {lane}, {name}, p99": values
+            for name, stage in stages.items()
+            for lane, values in sorted(window.series(_quantile(0.99, STAGES[stage], "1m"), "lane").items())
+        },
         "broker, seconds to answer, p99": window.series(_answers(0.99, "1m")).get("all", {}),
         "disk, flushes a second": window.series("sum(rate(node_disk_flush_requests_total[1m]))").get(
             "all", {}

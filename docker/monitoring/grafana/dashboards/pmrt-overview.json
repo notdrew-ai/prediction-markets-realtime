@@ -923,7 +923,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "Seconds between capture receiving a record and the normalizer processing it",
+      "description": "Seconds between capture receiving a record and the normalizer processing it, and until the broker has every row made of that second's records",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -985,6 +985,15 @@
           "expr": "pmrt:normalizer_receive_to_processed_seconds:p99",
           "legendFormat": "p99 receive to processed",
           "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "pmrt:normalizer_receive_to_delivered_seconds:p99",
+          "legendFormat": "p99 receive to its rows delivered",
+          "refId": "C"
         }
       ],
       "title": "Behind capture",
