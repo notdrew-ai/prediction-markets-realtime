@@ -6,19 +6,17 @@
 
 ## Context
 Once a second the normalizer stopped, waited until the broker had every row it had published, and
-then committed the raw offsets behind them. A checkpoint waited the same way. While the broker is
-quick, that costs milliseconds.
+then committed the raw offsets behind them. A checkpoint waited the same way.
 
-The broker isn't always quick: it answers a request once its rows are on the disk. And one request
-holds the rows of one partition. The derived topics have 36 partitions, and a producer that never
-repeats or reorders a row has at most five requests on their way. So one such wait can take several
-of the broker's answers, one after the other.
-
-It takes the most right after a full hour or a quarter hour, when the normalizer writes the book of
-every token. Four of the five worst moments of the server's first evening and night came then, with
-the normalizers up to 29 s behind
-([evening](../../measurements/2026-12-22-host-evening.json),
-[night](../../measurements/2026-12-23-host-night.json)).
+On the server's first night the normalizers fell up to 29 s behind for a moment
+([measured](../../measurements/2026-12-23-host-night.json)), and this wait was the first suspect. It
+wasn't the cause: the broker answered 99% of its requests within 18 ms that night
+([51406145636](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51406145636)).
+But looking for it showed what the wait would do on a slow disk. The broker answers a request once
+it's on the disk, and each request holds the rows of one partition. There are 36 partitions, and a
+producer that never repeats or reorders a row has at most five requests on their way. So one wait can
+take several answers, one after the other, and nothing is processed meanwhile. It takes the most right
+after a full hour, when the normalizer writes the book of every token.
 
 ## Decision
 - **What's published in a second is a stretch.** It counts the rows the broker hasn't answered for.
@@ -30,16 +28,29 @@ the normalizers up to 29 s behind
 - **The rollups have a producer of their own,** which sends once a second, up to 4 MB a request.
   Trades and prices have five requests of their own, and don't queue behind thousands of books.
 - **The delay is measured to the end:** from capture receiving a record to the broker having every
-  row of that second (`pmrt_normalizer_receive_to_delivered_seconds`). Otherwise the wait would only
-  have moved to where nothing shows it.
+  row of that second (`pmrt_normalizer_receive_to_delivered_seconds`).
 - **A row the broker refuses stops the service,** and so does one it hasn't taken after 60 s. After
   an error nothing more is committed or saved, since the state may hold half a round. The service
   starts again from its last checkpoint.
 - **A clean stop still waits** for everything, then commits and saves.
 
+The rollups' producer and the new number came second. The first version of this had one producer, and
+it looked perfect in the only number there was, the delay until a record is processed. But its rows
+reached the broker later than before. This is how soon 99% of them did, at 4,500 records a second and
+through a full hour, against a stand-in for the broker that answers every request after the same time
+([51403326570](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51403326570),
+the first of its two rounds):
+
+| The broker answers after 500 ms | Before | Not waiting | Not waiting, and two producers |
+| --- | --- | --- | --- |
+| A record is processed | 3.2 s | 0.24 s | 0.24 s |
+| Its trades and prices are in the broker | 5.5 s | 7.1 s | 2.0 s |
+| Every row of its second is | 7.0 s | 10.9 s | 3.1 s |
+
+With answers after 60 ms, trades and prices are in the broker within 0.38 s instead of 0.63. The
+rollups come later than before, 1.4 s instead of 0.8, since they wait for each other on purpose.
+
 ## Alternatives
-- **Not waiting, with one producer:** tried first. The normalizer looked up to date, but the rows
-  reached the broker later than before.
 - **Committing less often:** fewer waits, each as long as the broker is slow.
 - **A producer for each topic:** nine clients, each with its own threads, for topics that mostly have
   little to send.
