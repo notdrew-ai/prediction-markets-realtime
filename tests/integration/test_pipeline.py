@@ -22,6 +22,7 @@ import pytest
 
 from pmrt import lanes
 from pmrt.capture.frames import Session
+from pmrt.capture.sinks import KafkaSink
 from pmrt.kafka import DERIVED_CONFIG, client_config, ensure_topics
 from pmrt.normalize import derived
 from pmrt.normalize.book import Book
@@ -146,20 +147,20 @@ def write_raw(topic: str, t0: int, ids: dict[str, str]) -> int:
         "end": "2026-12-31T00:00:00Z",
         "last_trade_price": 0.4,
     }
-    record = Session("listing").control("markets", markets=[market])
-    producer.produce(topic, key=b"listing", value=record.payload, headers=record.headers())
-    count = 1
+    sink = KafkaSink(producer, topic)
+    sink.send(Session("listing").control("markets", markets=[market]))
     for conn, payloads in frames.items():
         session = Session(conn)
         records = [session.control("connected"), session.control("subscribed", tokens=2)]
         records += [
             session.data(p, recv_ns=(t0 + 2_000 + i * 30_000) * 1_000_000) for i, p in enumerate(payloads)
         ]
-        for record in records:
-            producer.produce(topic, key=conn.encode(), value=record.payload, headers=record.headers())
-            count += 1
-    assert producer.flush(30) == 0
-    return count
+        for n, record in enumerate(records):
+            sink.send(record)
+            if n % 3 == 2:  # rounds of three records, across connections
+                sink.end_round()
+    assert sink.flush(30) == 0
+    return sink.stats()["delivered"]
 
 
 class Recording(Normalizer):

@@ -6,14 +6,16 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
+
 from pmrt import measure
 from pmrt.capture.connection import Connection, operation_message, subscribe_message
-from pmrt.capture.frames import CONTROL, DATA, Session, parse_headers
+from pmrt.capture.frames import CONTROL, DATA, Session, pack, read
 from pmrt.capture.service import CaptureService, Markets, plan
 from pmrt.capture.sinks import KafkaSink, MemorySink
 from pmrt.verify_raw import Check, compare
 
-from .fakes import FakeMarketChannel, FakeProducer
+from .fakes import FakeMarketChannel, FakeMessage, FakeProducer
 
 FAST = {"backoff_s": (0.05, 0.1), "heartbeat_s": 0.05, "pong_timeout_s": 5.0}
 
@@ -45,8 +47,7 @@ def test_session_numbers_data_and_control_records_in_one_sequence():
     assert (a.kind, b.kind) == (CONTROL, DATA)
     assert b.recv_ns == 7 and c.recv_ns == 42
     assert session.data_records == 2
-    headers = parse_headers(b.headers())
-    assert headers == {"session": session.id, "seq": "2", "recv_ns": "7", "kind": "data"}
+    assert {r.session for r in (a, b, c)} == {session.id}
 
 
 def test_protocol_messages():
@@ -268,44 +269,104 @@ def test_a_pong_counts_as_hearing_from_a_quiet_connection():
 # --- the sink ------------------------------------------------------------------------
 
 
+def sent_by(producer: FakeProducer) -> list[list[int]]:
+    """The numbers of the records in each message the broker has."""
+    return [[seq for *_, seq in read(FakeMessage(sent))] for sent in producer.delivered]
+
+
+def test_a_round_leaves_as_one_message():
+    producer = FakeProducer()
+    heard = []
+    sink = KafkaSink(producer, "pm.raw.v1", on_delivery=lambda first: heard.append(first.seq))
+    a, b = Session("c000"), Session("c001")
+    records = [a.control("connected"), b.data(b'{"n":1}', 5), a.data(b"", 7), b.data("\u00e9".encode(), 9)]
+    for record in records:
+        sink.send(record)
+    assert producer.queue == []  # nothing leaves before the round is over
+    sink.end_round()
+    sink.end_round()  # nothing came in since
+    sink.poll()
+    [message] = producer.delivered
+    assert message["headers"] == [("records", b"4")] and "key" not in message
+    assert read(FakeMessage(message)) == [
+        (r.conn, r.kind, r.payload, r.recv_ns, r.session, r.seq) for r in records
+    ]
+    assert heard == [1] and sink.stats()["delivered"] == 4
+
+
+def test_big_frames_dont_wait_for_the_round_to_end():
+    producer = FakeProducer(capacity=10)
+    sink = KafkaSink(producer, "pm.raw.v1")
+    session = Session("c000")
+    for _ in range(3):
+        sink.send(session.data(b"x" * 600_000))  # a resubscribe's snapshots
+    sink.poll()
+    assert sent_by(producer) == [[1, 2], [3]]
+
+
 def test_kafka_sink_overflows_instead_of_blocking_and_keeps_order():
     producer = FakeProducer(capacity=2)
     acked = []
-    sink = KafkaSink(producer, "pm.raw.v1", on_delivery=lambda r: acked.append(r.seq), on_delivery_every=2)
+    sink = KafkaSink(producer, "pm.raw.v1", on_delivery=lambda first: acked.append(first.seq))
     session = Session("c000")
-    for i in range(5):
-        sink.send(session.data(b"x" * 10, recv_ns=i))
-    assert sink.stats()["overflow_records"] == 3
+    for _ in range(5):  # rounds of two records
+        sink.send(session.data(b"x" * 10))
+        sink.send(session.data(b"x" * 10))
+        sink.end_round()
+    assert sink.stats()["overflow_records"] == 6
+    size = sink.stats()["overflow_bytes"]
     sink.poll()  # delivers 2, then 2 more move from the overflow into the queue
     sink.poll()
     assert sink.flush(1.0) == 0
-    assert [int(parse_headers(m["headers"])["seq"]) for m in producer.delivered] == [1, 2, 3, 4, 5]
+    assert sent_by(producer) == [[1, 2], [3, 4], [5, 6], [7, 8], [9, 10]]
     assert sink.stats() == {
-        "sent": 5,
-        "delivered": 5,
+        "sent": 10,
+        "delivered": 10,
         "failed": 0,
         "dropped": 0,
         "dropped_bytes": 0,
         "overflow_records": 0,
         "overflow_bytes": 0,
-        "max_overflow_bytes_seen": 30,
+        "max_overflow_bytes_seen": size,
     }
-    assert acked == [1, 3, 5]  # a sample: every second one
-    assert producer.delivered[0]["key"] == b"c000"
+    assert acked == [1, 3, 5, 7, 9]
 
 
 def test_kafka_sink_drops_past_its_limit_and_counts_failures(caplog):
     producer = FakeProducer(capacity=1)
-    sink = KafkaSink(producer, "pm.raw.v1", max_overflow_bytes=15)
     session = Session("c000")
+    size = len(pack([session.data(b"y" * 10)]))
+    sink = KafkaSink(producer, "pm.raw.v1", max_overflow_bytes=size)
     for _ in range(4):
         sink.send(session.data(b"y" * 10))
+        sink.end_round()
     stats = sink.stats()
-    assert stats["dropped"] == 2 and stats["dropped_bytes"] == 20  # 1 queued, 1 in overflow
+    assert stats["dropped"] == 2 and stats["dropped_bytes"] == 2 * size  # 1 queued, 1 in overflow
     producer.fail_next = True
     sink.flush(1.0)
     assert sink.stats()["failed"] == 1 and sink.stats()["delivered"] == 1
-    assert "delivery failed for c000 seq 1: broker down" in caplog.text
+    assert "delivery failed for 1 records, from c000 seq 2 on: broker down" in caplog.text
+
+
+def test_a_message_that_isnt_a_whole_round_is_refused():
+    session = Session("c000")
+    whole = pack([session.data(b"abc"), session.data(b"defg")])
+    headers = [("records", b"2")]
+    assert [payload for _, _, payload, *_ in read(FakeMessage({"value": whole, "headers": headers}))] == [
+        b"abc",
+        b"defg",
+    ]
+    for broken in (whole[:-1], whole + b"x", whole[:20], b"", b"{}", b"\xff" * 60):
+        with pytest.raises(ValueError, match="round"):
+            read(FakeMessage({"value": broken, "headers": headers}))
+    # A record by itself, as they were before: with its number in the headers
+    headers = [("session", b"s1"), ("seq", b"3"), ("recv_ns", b"11"), ("kind", b"data")]
+    assert read(FakeMessage({"key": b"c000", "value": b"{}", "headers": headers})) == [
+        ("c000", DATA, b"{}", 11, "s1", 3)
+    ]
+    for unusable in (None, headers[:3]):
+        with pytest.raises(ValueError, match="header"):
+            read(FakeMessage({"key": b"c000", "value": b"{}", "headers": unusable}))
 
 
 # --- the service ---------------------------------------------------------------------
@@ -372,14 +433,17 @@ def records_for(session: Session, n: int):
     return [session.data(b"{}") for _ in range(n)]
 
 
+def message(*records) -> FakeMessage:
+    return FakeMessage({"value": pack(records), "headers": [("records", b"%d" % len(records))]})
+
+
 def test_verifier_finds_gaps_repeats_and_compares_with_capture():
     check = Check()
     good, bad = Session("c000"), Session("c001")
-    for r in records_for(good, 3):
-        check.add(r.conn.encode(), r.payload, parse_headers(r.headers()))
-    bad_records = records_for(bad, 5)
-    for r in [bad_records[0], bad_records[1], bad_records[1], bad_records[3], bad_records[4]]:
-        check.add(r.conn.encode(), r.payload, parse_headers(r.headers()))  # 2 repeated, 3 missing
+    first, *others = records_for(good, 3)
+    b = records_for(bad, 5)
+    check.message(message(first, b[0], b[1]))
+    check.message(message(b[1], *others, b[3], b[4]))  # 2 repeated, 3 missing
     summary = check.summary(
         {
             "sessions": [
@@ -404,7 +468,11 @@ def test_verifier_finds_gaps_repeats_and_compares_with_capture():
 def test_verifier_counts_a_clean_run_as_zero_loss():
     check = Check()
     session = Session("c000")
-    for r in records_for(session, 4):
-        check.add(r.conn.encode(), r.payload, parse_headers(r.headers()))
+    records = records_for(session, 4)
+    check.message(message(*records[:3]))
+    check.message(message(records[3]))
     result = compare(check, [{"session": session.id, "last_seq": 4}])
     assert result["records_lost_between_capture_and_broker"] == 0
+    assert check.summary()["messages"] == 2 and check.summary()["unreadable_messages"] == 0
+    check.message(FakeMessage({"value": b"something else", "headers": [("records", b"1")]}))
+    assert check.summary()["unreadable_messages"] == 1

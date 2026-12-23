@@ -1,7 +1,8 @@
 """Feeding raw-topic messages to a ``Processor``: the one path the service and every check share.
 
-``feed`` turns one Kafka message into ``Processor.record``'s arguments, including the
-record's position (session and number), which trades take their id from. ``replay``
+``feed`` hands ``Processor.record`` each record of one Kafka message (a round of what
+capture read together, ADR 0025), with its position (session and number), which trades
+take their id from. ``replay``
 reads the raw topic from the start to the end offset seen when it began, so a check run
 after the services stop derives exactly what they derived.
 
@@ -17,31 +18,23 @@ import os
 import time
 from typing import Any
 
+from pmrt.capture.frames import read
 from pmrt.kafka import client_config
 from pmrt.normalize.processor import Processor
 
 
-def feed(processor: Processor, msg: Any) -> int:
-    """Process one message; returns when capture received it (nanoseconds, 0 if unknown)."""
-    session = seq = kind = b""
-    received = 0
-    for key, value in msg.headers() or ():
-        if key == "session":
-            session = value
-        elif key == "seq":
-            seq = value
-        elif key == "kind":
-            kind = value
-        elif key == "recv_ns" and value:
-            received = int(value)
-    processor.record(
-        (msg.key() or b"").decode(),
-        kind.decode() if kind else "",
-        msg.value() or b"",
-        received,
-        (session, seq) if session and seq else None,
-    )
-    return received
+def feed(processor: Processor, msg: Any) -> tuple[int, int]:
+    """Process one message; returns how many records it held, and when capture received the
+    last of them (nanoseconds; 0 if there were none)."""
+    try:
+        records = read(msg)
+    except ValueError as exc:
+        processor.unreadable(msg.value() or b"", str(exc))
+        return 0, 0
+    process, received = processor.record, 0
+    for conn, kind, payload, received, session, seq in records:
+        process(conn, kind, payload, received, (session, seq))
+    return len(records), received
 
 
 def single_partition(consumer: Any, topic: str) -> int:
@@ -81,11 +74,10 @@ def replay(brokers: str, topic: str, processor: Processor, timeout_s: float = 18
         deadline = time.monotonic() + timeout_s
         done = False
         while not done and time.monotonic() < deadline:
-            for msg in consumer.consume(num_messages=5000, timeout=1.0):
+            for msg in consumer.consume(num_messages=500, timeout=1.0):
                 if msg.error() or msg.offset() >= end:
                     continue  # an error event, or newer than the end seen at the start
-                feed(processor, msg)
-                records += 1
+                records += feed(processor, msg)[0]
                 done = msg.offset() + 1 >= end
         if not done:
             raise TimeoutError(f"{topic} not read to offset {end} in {timeout_s} s")

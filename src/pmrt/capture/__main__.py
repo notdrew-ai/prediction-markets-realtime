@@ -115,7 +115,6 @@ def make_sink(args: argparse.Namespace, metrics: Metrics) -> Sink:
         password=env("KAFKA_SASL_PASSWORD"),
         mechanism=env("KAFKA_SASL_MECHANISM", "SCRAM-SHA-256") or "SCRAM-SHA-256",
         on_delivery=metrics.delivered,
-        on_delivery_every=16,  # the delivery-time histogram samples 1 record in 16
     )
 
 

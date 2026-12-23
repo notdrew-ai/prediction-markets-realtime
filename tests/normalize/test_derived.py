@@ -342,7 +342,7 @@ def test_trade_ids_follow_the_raw_record_not_the_content():
         ]
         * 2
     )
-    p.record("c0", DATA, fill, position=(b"s1", b"7"))  # as the raw topic's headers have it, or as text
+    p.record("c0", DATA, fill, position=("s1", 7))  # as the raw topic has it, or as text
     trades = of(rows, "trade")
     assert len({t["id"] for t in trades}) == 2  # same content, two places in the frame
     assert trades[0]["id"] == derived.trade(orjson.loads(fill)[0], 500_000, 5.0, 1000, "s1:7/0")["id"]

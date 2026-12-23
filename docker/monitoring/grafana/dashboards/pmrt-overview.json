@@ -1709,7 +1709,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "Records each consumer group still has to read (from Redpanda)",
+      "description": "Messages each consumer group still has to read (from Redpanda). In the raw topic each one holds what capture read in 10 ms",
       "fieldConfig": {
         "defaults": {
           "color": {

@@ -45,7 +45,7 @@ def topic():
     name = f"test.raw.{uuid.uuid4().hex[:8]}"
     client = admin()  # keep a reference: the futures fail if the client is collected
     futures = client.create_topics(
-        [NewTopic(name, num_partitions=4, replication_factor=1, config={"max.message.bytes": "4194304"})]
+        [NewTopic(name, num_partitions=1, replication_factor=1, config={"max.message.bytes": "4194304"})]
     )
     futures[name].result(timeout=30)
     yield name

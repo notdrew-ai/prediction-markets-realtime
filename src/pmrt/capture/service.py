@@ -16,7 +16,8 @@ the connections' last token lists too (``cached_plan``), it opens the same conne
 with the same tokens, so a restart moves none of them. After every listing it applies,
 it reports the listing and the plan (``on_planned``), so they can be saved together.
 
-All connections share one thread, which sleeps ``pause_s`` between rounds of reading.
+All connections share one thread, which sleeps ``pause_s`` between rounds of reading, and
+the sink sends each round on as one message.
 Handled one at a time, as it arrives, every frame wakes this process and librdkafka's
 thread and costs a few system calls; the frames of 10 ms share them (ADR 0021).
 """
@@ -281,3 +282,4 @@ class CaptureService:
         while self.pause_s:
             time.sleep(self.pause_s)
             await asyncio.sleep(0)  # one round: every socket with data, every timer due
+            self.sink.end_round()

@@ -9,7 +9,7 @@ import orjson
 import pytest
 
 from pmrt import kafka
-from pmrt.capture.frames import DATA
+from pmrt.capture.frames import DATA, Record, pack
 from pmrt.normalize import derived
 from pmrt.normalize.service import Normalizer
 
@@ -20,23 +20,24 @@ S = 1_000
 
 
 class Raw:
-    def __init__(self, conn: str, payload: bytes, recv_ms: int, offset: int, kind: str = DATA) -> None:
-        self._key, self._value, self._offset = conn.encode(), payload, offset
-        self._headers = [
-            ("session", b"s1"),
-            ("seq", str(offset + 1).encode()),
-            ("kind", kind.encode()),
-            ("recv_ns", str(recv_ms * 1_000_000).encode()),
+    """A message of the raw topic: a round of records, here usually of one."""
+
+    def __init__(self, conn: str, payload: bytes, recv_ms: int, offset: int, *more: tuple) -> None:
+        frames = [(conn, payload, recv_ms), *more]
+        self._offset = offset
+        self._records = [
+            Record(conn, "s1", offset + 1 + n, recv_ms * 1_000_000, DATA, payload)
+            for n, (conn, payload, recv_ms) in enumerate(frames)
         ]
 
-    def key(self) -> bytes:
-        return self._key
+    def key(self) -> None:
+        return None
 
     def value(self) -> bytes:
-        return self._value
+        return pack(self._records)
 
     def headers(self):
-        return self._headers
+        return [("records", b"%d" % len(self._records))]
 
     def partition(self) -> int:
         return 3
@@ -146,6 +147,33 @@ def test_unreadable_frames_go_to_the_dead_letter_topic_with_their_offset():
     assert headers["source"] == b"normalizer" and headers["conn"] == b"c4"
     assert headers["raw"] == b"pm.raw.v1/3/41"
     assert normalizer.dead_letters == 1
+
+
+def test_a_round_gives_the_rows_its_frames_would_one_by_one():
+    update = message(2 * S, change("a", 11, "BUY", "0.41", "7", "0.41", "0.42"))
+    frames = [("c0", snap("a", 1 * S), 1 * S), ("c0", update, 2 * S), ("c4", b"{not json", 2 * S)]
+    frames += [("c0", trade(3 * S), 3 * S), ("c0", trade(3 * S), 3 * S)]  # two fills alike
+    alone, together = FakeProducer(), FakeProducer()
+    one_by_one, _ = run([Raw(*frame, n) for n, frame in enumerate(frames)], alone)
+    normalizer, consumer = run([Raw(*frames[0], 0, *frames[1:])], together)
+
+    def rows(producer: FakeProducer) -> list[tuple]:
+        return [(r["topic"], r["value"]) for r in producer.delivered]
+
+    assert rows(together) == rows(alone) and len({value for _, value in rows(together)}) == len(rows(alone))
+    assert normalizer.records == one_by_one.records == 5
+    assert normalizer.lag_ms.total == 5 and normalizer.processed == {3: 1}  # one message further
+    assert [o.offset for o in consumer.offsets] == [1]
+
+
+def test_a_message_capture_didnt_write_goes_to_the_dead_letter_topic():
+    producer = FakeProducer()
+    strange = Raw("c0", b"", 1 * S, 7)
+    strange.value = lambda: b"something else entirely, and longer than a header"
+    normalizer, _ = run([strange, Raw("c0", trade(3 * S), 3 * S, 8)], producer)
+    [dead] = [row for row in producer.delivered if row["topic"] == "pm.dlq.v1"]
+    assert dead["value"] == strange.value() and b"round" in dict(dead["headers"])["reason"]
+    assert normalizer.records == 1 and normalizer.processed == {3: 9}
 
 
 def test_a_full_producer_queue_is_drained_then_the_row_is_sent_once():

@@ -64,9 +64,9 @@ class Normalizer:
         self.dead_letters = 0
         self.json_bytes: dict[str, int] = {}  # published bytes per kind, to size the derived data
         self.last_record_at: float | None = None  # monotonic time of the newest raw record
-        self._current: tuple[int, int] = (-1, -1)  # partition, offset of the record being processed
+        self._current: tuple[int, int] = (-1, -1)  # partition, offset of the message being processed
         self.lag_ms = LagHistogram()  # capture's receive time to this record being processed
-        self.processed: dict[int, int] = {}  # partition -> next offset after the last record processed
+        self.processed: dict[int, int] = {}  # partition -> next offset after the last message processed
         self.checkpoint_path = checkpoint_path
         self.checkpoint_every_s = checkpoint_every_s
         self.last_saved = time.monotonic()
@@ -96,9 +96,9 @@ class Normalizer:
         try:
             while not should_stop():
                 # consume() waits until its batch is full or the timeout passes, so the timeout
-                # bounds the wait: at most 100 ms (5,000 records took ~300 ms to arrive at 16k a
-                # second with the old 0.5 s timeout), and batches stay large when it's busy.
-                for msg in self.consumer.consume(num_messages=5_000, timeout=0.1):
+                # bounds the wait. 100 rounds are a second of the stream: catching up, it still
+                # stops, commits and saves in time.
+                for msg in self.consumer.consume(num_messages=100, timeout=0.1):
                     if msg.error():
                         log.warning("consumer error: %s", msg.error())
                         continue
@@ -139,11 +139,11 @@ class Normalizer:
 
     def handle(self, msg: Any) -> None:
         partition, offset = self._current = msg.partition(), msg.offset()
-        received = feed(self.processor, msg)
+        records, received = feed(self.processor, msg)
         if received:
-            self.lag_ms.add((time.time_ns() - received) / 1e6)
+            self.lag_ms.add((time.time_ns() - received) / 1e6, records)
         self.processed[partition] = offset + 1
-        self.records += 1
+        self.records += records
         self.last_record_at = time.monotonic()
 
     def checkpoint(self, *, save: bool = False) -> None:
