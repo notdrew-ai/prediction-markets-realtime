@@ -15,12 +15,16 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - name: Get both versions
         run: |
-          git fetch -q origin main capture/leaner normalize/leaner
-          git worktree add -q /tmp/before origin/main
-          git worktree add -q /tmp/after origin/capture/leaner
-          # Both changes together: the normalizer's files on top of capture's
-          git -C /tmp/after checkout -q origin/normalize/leaner -- src/pmrt/normalize
+          git fetch -q origin coverage/daily normalize/steady
+          git worktree add -q /tmp/before origin/coverage/daily
+          git worktree add -q /tmp/after origin/normalize/steady
           (cd /tmp/before && uv sync -q --frozen && git log -1 --format='before: %h %s')
-          (cd /tmp/after && uv sync -q --frozen && git log -1 --format='after: %h, with src/pmrt/normalize of normalize/leaner')
-          git rev-parse origin/normalize/leaner
-      - run: bash bench/run.sh /tmp/before /tmp/after
+          (cd /tmp/after && uv sync -q --frozen && git log -1 --format='after: %h %s')
+      - name: The longest pause when a minute, a quarter hour or an hour ends
+        run: |
+          mkdir -p /tmp/bench
+          echo "CPU: $(lscpu | sed -n 's/^Model name: *//p') x $(nproc)"
+          /tmp/after/.venv/bin/python bench/norm_data.py 7900 60000
+          for round in 1 2 3; do
+            for v in before after; do /tmp/$v/.venv/bin/python bench/pause.py /tmp/$v/src "$v"; done
+          done
