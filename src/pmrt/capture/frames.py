@@ -22,7 +22,7 @@ DATA = "data"
 CONTROL = "control"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True, eq=False)  # one per frame: a frozen one takes three times as long to make
 class Record:
     conn: str  # stable connection name, e.g. "c007"; the message key, so one partition
     session: str  # new for every WebSocket session (every connect)

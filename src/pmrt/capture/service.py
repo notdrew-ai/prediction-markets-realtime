@@ -15,6 +15,10 @@ without waiting for a new one, and lists again at once (see ``universe_cache``).
 the connections' last token lists too (``cached_plan``), it opens the same connections
 with the same tokens, so a restart moves none of them. After every listing it applies,
 it reports the listing and the plan (``on_planned``), so they can be saved together.
+
+All connections share one thread, which sleeps ``pause_s`` between rounds of reading.
+Handled one at a time, as it arrives, every frame wakes this process and librdkafka's
+thread and costs a few system calls; the frames of 10 ms share them (ADR 0021).
 """
 
 from __future__ import annotations
@@ -25,10 +29,10 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 from pmrt import measure
-from pmrt.capture.connection import WS_URL, Connection, Events
+from pmrt.capture.connection import WS_URL, Connection
 from pmrt.capture.sinks import Sink
 
 log = logging.getLogger(__name__)
@@ -60,6 +64,17 @@ def plan(markets: Markets, max_tokens: int) -> list[list[str]]:
 UniverseFetcher = Callable[[], measure.Universe]
 
 
+class Events(Protocol):
+    """What the service reports, for metrics."""
+
+    def frames(self, conn: str, count: int, size: int, last_ns: int) -> None:
+        """Frames and bytes a connection received since the last report (one a second)."""
+
+    def opened(self, conn: str) -> None: ...
+
+    def closed(self, conn: str, reason: str) -> None: ...
+
+
 class CaptureService:
     def __init__(
         self,
@@ -70,6 +85,7 @@ class CaptureService:
         refresh_s: float = 300.0,
         stagger_s: float = 0.5,
         poll_s: float = 0.05,
+        pause_s: float = 0.01,
         url: str = WS_URL,
         events: Events | None = None,
         on_stats: Callable[[dict[str, int]], None] | None = None,
@@ -91,6 +107,7 @@ class CaptureService:
         self.refresh_s = refresh_s
         self.stagger_s = stagger_s
         self.poll_s = poll_s
+        self.pause_s = pause_s
         self.url = url
         self.events = events
         self.on_stats = on_stats
@@ -101,6 +118,7 @@ class CaptureService:
         self.market_conn: dict[str, Connection] = {}
         self.markets = Markets()
         self.tasks: list[asyncio.Task[None]] = []
+        self.reported: dict[str, tuple[int, int]] = {}  # conn -> frames and bytes in the metrics
         self.refreshes = 0
         self.started_at = 0.0
         self.started_from_cache = False
@@ -118,6 +136,7 @@ class CaptureService:
         shards = self._resumable(self.cached_plan) if self.started_from_cache else None
         self.resumed_plan = shards is not None
         poller = asyncio.create_task(self._poll(stop))
+        pacer = asyncio.create_task(self._pace())
         try:
             for tokens in shards if shards is not None else plan(markets, self.max_tokens):
                 if stop.is_set():
@@ -135,18 +154,19 @@ class CaptureService:
         finally:
             stop.set()
             await asyncio.gather(*self.tasks, return_exceptions=True)
-            poller.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await poller
+            for task in (poller, pacer):
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
 
-    async def apply(self, markets: Markets, stop: asyncio.Event) -> dict[str, int]:
+    def apply(self, markets: Markets, stop: asyncio.Event) -> dict[str, int]:
         """Subscribe new markets and unsubscribe closed ones on the open connections."""
         gone = [m for m in self.markets.tokens if m not in markets.tokens]
         new = [m for m in markets.tokens if m not in self.markets.tokens]
         for market in gone:
             conn = self.market_conn.pop(market, None)
             if conn is not None:
-                await conn.remove(self.markets.tokens[market])
+                conn.remove(self.markets.tokens[market])
         created = 0
         for market in new:
             tokens = markets.tokens[market]
@@ -155,7 +175,7 @@ class CaptureService:
                 conn = self._start(tokens, stop)
                 created += 1
             else:
-                await conn.add(tokens)
+                conn.add(tokens)
             self.market_conn[market] = conn
         self.markets = markets
         self._report_plan()
@@ -167,7 +187,8 @@ class CaptureService:
             tokens,
             self.sink,
             url=self.url,
-            events=self.events,
+            on_open=self.events.opened if self.events else None,
+            on_close=self.events.closed if self.events else None,
             **self.connection_kwargs,
         )
         self.connections.append(conn)
@@ -225,7 +246,7 @@ class CaptureService:
             if not markets.tokens:
                 log.warning("universe refresh returned no markets; keeping the current one")
                 continue
-            change = await self.apply(markets, stop)
+            change = self.apply(markets, stop)
             self._planned(universe)
             self.refreshes += 1
             log.info("universe refreshed: %s", change)
@@ -236,9 +257,27 @@ class CaptureService:
         while True:
             self.sink.poll()
             now = time.monotonic()
-            if self.on_stats and now - last_stats >= 1.0:
-                self.on_stats(self.sink.stats())
+            if now - last_stats >= 1.0:
+                if self.on_stats:
+                    self.on_stats(self.sink.stats())
+                self._report_frames()
                 last_stats = now
             if stop.is_set() and all(t.done() for t in self.tasks):
                 return
             await asyncio.sleep(self.poll_s)
+
+    def _report_frames(self) -> None:
+        if self.events is None:
+            return
+        for conn in self.connections:
+            frames, size = self.reported.get(conn.name, (0, 0))
+            if conn.frames != frames:
+                self.events.frames(conn.name, conn.frames - frames, conn.bytes - size, conn.last_frame_ns)
+                self.reported[conn.name] = conn.frames, conn.bytes
+
+    async def _pace(self) -> None:
+        """Between rounds of the event loop, sleep: on purpose without giving the loop back,
+        so that frames pile up in the sockets and the next round reads them together."""
+        while self.pause_s:
+            time.sleep(self.pause_s)
+            await asyncio.sleep(0)  # one round: every socket with data, every timer due

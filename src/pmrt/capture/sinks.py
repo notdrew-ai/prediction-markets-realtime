@@ -10,12 +10,13 @@ so the drop shows up as a gap in the raw topic instead of disappearing.
 
 from __future__ import annotations
 
+import functools
 import logging
 from collections import deque
 from collections.abc import Callable
 from typing import Any, Protocol
 
-from pmrt.capture.frames import Record
+from pmrt.capture.frames import DATA, Record
 
 log = logging.getLogger(__name__)
 
@@ -64,12 +65,12 @@ class KafkaSink:
         topic: str,
         *,
         max_overflow_bytes: int = 512 << 20,
-        on_delivery: Callable[[Record, bool], None] | None = None,
+        on_delivery: Callable[[Record], None] | None = None,
         on_delivery_every: int = 1,
     ) -> None:
-        """``on_delivery`` hears about every ``on_delivery_every``-th delivery and every
-        failure (capture uses 16 for its delivery-time histogram: a busy capture sends
-        ~18k records a second, and a histogram update for each cost real CPU)."""
+        """``on_delivery`` hears about the delivery of every ``on_delivery_every``-th record
+        (capture uses 16 for its delivery-time histogram: a busy capture sends ~18k records
+        a second, and a histogram update for each cost real CPU)."""
         self.producer = producer
         self.topic = topic
         self.max_overflow_bytes = max_overflow_bytes
@@ -81,6 +82,7 @@ class KafkaSink:
         self.overflow_bytes = 0
         self.max_overflow_seen = 0
         self.sent = 0
+        self.produced = 0
         self.delivered = 0
         self.failed = 0
         self.dropped = 0
@@ -165,6 +167,9 @@ class KafkaSink:
             if len(self._session_bytes) > 10_000:
                 self._session_bytes.clear()
             session = self._session_bytes[record.session] = record.session.encode()
+        report: Callable[[Any, Any], None] = self._delivered
+        if self.on_delivery and self.produced % self.on_delivery_every == 0:
+            report = functools.partial(self._delivered, record=record)
         try:
             self.producer.produce(
                 self.topic,
@@ -174,12 +179,13 @@ class KafkaSink:
                     ("session", session),
                     ("seq", b"%d" % record.seq),
                     ("recv_ns", b"%d" % record.recv_ns),
-                    ("kind", record.kind.encode()),
+                    ("kind", b"data" if record.kind is DATA else record.kind.encode()),
                 ],
-                on_delivery=lambda err, msg, record=record: self._delivered(err, msg, record),
+                on_delivery=report,
             )
         except BufferError:
             return False
+        self.produced += 1
         return True
 
     def _queue(self, record: Record) -> None:
@@ -201,13 +207,12 @@ class KafkaSink:
             self.overflow.popleft()
             self.overflow_bytes -= len(record.payload)
 
-    def _delivered(self, err: Any, msg: Any, record: Record) -> None:
+    def _delivered(self, err: Any, msg: Any, record: Record | None = None) -> None:
         if err is not None:
             self.failed += 1
-            log.error("delivery failed for %s seq %s: %s", record.conn, record.seq, err)
-            if self.on_delivery:
-                self.on_delivery(record, False)
+            seq = dict(msg.headers() or ()).get("seq", b"?").decode()
+            log.error("delivery failed for %s seq %s: %s", (msg.key() or b"?").decode(), seq, err)
             return
         self.delivered += 1
-        if self.on_delivery and self.delivered % self.on_delivery_every == 0:
-            self.on_delivery(record, True)
+        if record is not None and self.on_delivery:
+            self.on_delivery(record)

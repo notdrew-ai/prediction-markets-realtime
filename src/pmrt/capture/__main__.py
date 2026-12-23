@@ -79,6 +79,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--summary-out", type=Path, default=None)
     parser.add_argument("--ws-url", default=env("WS_URL", WS_URL))
     parser.add_argument("--flush-timeout-s", type=float, default=60.0)
+    parser.add_argument(
+        "--pause-ms",
+        type=float,
+        default=float(env("READ_PAUSE_MS", "10") or 10),
+        help="how long frames pile up between reads (0: read each as it arrives)",
+    )
     parser.add_argument("--log-level", default=env("LOG_LEVEL", "INFO"))
     args = parser.parse_args(argv)
     try:
@@ -224,6 +230,7 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
         fetch,
         max_tokens=args.tokens_per_connection,
         refresh_s=args.refresh_s,
+        pause_s=args.pause_ms / 1000,
         url=args.ws_url,
         events=metrics,
         on_stats=metrics.sink_stats,
@@ -250,6 +257,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
         stream=sys.stdout,
     )
+    logging.getLogger("picows").setLevel(logging.WARNING)  # two lines per connection otherwise
     summary = run_loop(amain(args))
     if args.summary_out:
         args.summary_out.parent.mkdir(parents=True, exist_ok=True)
