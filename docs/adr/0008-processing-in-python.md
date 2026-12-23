@@ -18,8 +18,11 @@ off in the service (on in the check tool). Capture doesn't parse at all.
 - A second round took another 19% off the whole service, on the same machine: 31.6 to 25.6 µs
   a record at 4,500 a second, 29.7 to 24.1 at 9,000
   ([51205257590](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51205257590),
-  [summary](../../measurements/2026-12-23-normalizer-cpu.json)). Much of
-  what was left was waiting for memory: tens of thousands of books don't fit in a CPU's cache.
+  [summary](../../measurements/2026-12-23-normalizer-cpu.json)). On the server, where a record
+  cost 126 µs at 5,079 a second
+  ([51221223921](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51221223921),
+  [its profile](../../measurements/2026-12-23-host-profile-normalizer.txt)), no single step stood
+  out. Much of it was waiting for memory: tens of thousands of books don't fit in a CPU's cache.
   So a token's book and its bookkeeping are one object now, looked up once per change; the
   usual case of each step is written in place; and `best_bid_ask` frames, one in six, which
   only a diagnostic reads, are counted without being parsed.
