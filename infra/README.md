@@ -95,8 +95,9 @@ checkpoint, so a deploy costs seconds of data, recorded as gaps.
 To roll back, pick `rollback` and give the full hash of the commit of `main` to go back to.
 To see how the server is doing, pick `status`. For numbers to quote, `measure` with a start and
 a number of hours, such as `2026-12-23T00:00Z 5`, gives the load, each process's CPU, how far
-behind the normalizers ran, and what went wrong (`python -m pmrt.hostreport`). `profile` with a
-service's name shows where it spends its time right now. `data` counts what's stored: how
+behind the normalizers ran, how fast the broker and the disk answered, and what went wrong
+(`python -m pmrt.hostreport`). `profile` with a service's name shows where it spends its time
+right now, and in which threads. `data` counts what's stored: how
 complete each of the last days is, and how many resolved markets the analysis can use.
 
 From your PC instead, for example if GitHub is down:
