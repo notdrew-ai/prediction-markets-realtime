@@ -243,9 +243,9 @@ def least(values: dict[int, float]) -> dict[str, Any]:
 
 
 def _rhythm(window: Window, *, every_s: int, step_s: int) -> dict[str, list[float | None]]:
-    """The usual value at each step of a rhythm. Every quarter hour each book is written. Every
-    five minutes other customers' scheduled jobs start, and take their share of a machine that a
-    small server shares with them: it shows as less CPU time given."""
+    """The usual value at each step of a rhythm. Every quarter hour each book is written. And a
+    small server shares its machine with other customers': if their scheduled jobs, which like to
+    start at every fifth minute, take time from it, the host is given less CPU time then."""
     if (window.end - window.start) // step_s > MOST_POINTS:
         return {}
     over = f"{max(2 * LOOK_S, step_s)}s"  # a rate needs two looks
