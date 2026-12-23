@@ -28,7 +28,7 @@ STEP_S = 60
 LOOK_S = 15  # how often Prometheus looks at the host
 MOST_POINTS = 10_000  # in one answer; Prometheus gives at most 11,000
 BUSIEST = 15  # minutes
-QUARTER = 15  # minutes: every book is written each quarter hour, all of them within half a minute
+MINUTE_S = 60
 BAND = 1000  # frames a second: minutes this close in load are looked at together ...
 FEWEST = 5  # ... if there are at least this many of them
 STAGES = {  # how long after capture received a frame: histograms
@@ -144,9 +144,11 @@ def report(get: Get, start: int, end: int) -> dict[str, Any]:
         "seconds_after_capture_received_it": {
             stage: _delay(window, metric) for stage, metric in STAGES.items()
         },
+        "least_cpu_time_the_host_was_given": least(given.get("all", {})),
         "the_broker": _broker(window),
         "the_disk": _disk(window),
-        "the_usual_minute_after_a_quarter_hour": _after_the_quarter(window, busy.get("all", {})),
+        "the_usual_minute_after_a_quarter_hour": _rhythm(window, every_s=15 * MINUTE_S, step_s=MINUTE_S),
+        "the_usual_five_minutes_by_15_seconds": _rhythm(window, every_s=5 * MINUTE_S, step_s=LOOK_S),
         "gaps": {
             "recorded": _whole(window.total('sum(increase(pmrt_normalizer_rows_total{kind="gap"}[$]))')),
             "updates_missed": _whole(
@@ -232,32 +234,64 @@ def _disk(window: Window) -> dict[str, Any]:
     }
 
 
-def _after_the_quarter(window: Window, busy: dict[int, float]) -> dict[str, list[float | None]]:
-    """The usual value in each of the 15 minutes from one quarter hour to the next. The first
-    of them has the rows that are written every quarter hour."""
-    stages = {"seconds behind": "processed_by_the_normalizer"}
-    stages["seconds until its rows are in the broker"] = "with_all_its_rows_in_the_broker"
+def least(values: dict[int, float]) -> dict[str, Any]:
+    """The lowest value there was, and when, next to the lowest twentieth."""
+    if not values:
+        return {}
+    at = min(values, key=lambda t: values[t])
+    p5 = sorted(values.values())[int(len(values) * 0.05)]
+    return {"p5": round(p5, 2), "min": round(values[at], 2), "min_at": utc(at)}
+
+
+def _rhythm(window: Window, *, every_s: int, step_s: int) -> dict[str, list[float | None]]:
+    """The usual value at each step of a rhythm. Every quarter hour each book is written. And a
+    small server shares its machine with other customers': if their scheduled jobs, which like to
+    start at every fifth minute, take time from it, the host is given less CPU time then."""
+    if (window.end - window.start) // step_s > MOST_POINTS:
+        return {}
+    over = f"{max(2 * LOOK_S, step_s)}s"  # a rate needs two looks
+
+    def at_each_step(expr: str, label: str = "") -> Series:
+        return window.series(expr.replace("$over", over), label, step_s)
+
+    closed = "sum(increase(pmrt_capture_closes_total[$over]))"
     measured = {
-        **{
-            f"lane {lane}, {name}, p99": values
-            for name, stage in stages.items()
-            for lane, values in sorted(window.series(_quantile(0.99, STAGES[stage], "1m"), "lane").items())
-        },
-        "broker, seconds to answer, p99": window.series(_answers(0.99, "1m")).get("all", {}),
-        "disk, flushes a second": window.series("sum(rate(node_disk_flush_requests_total[1m]))").get(
+        "frames a second": at_each_step("sum(rate(pmrt_capture_frames_total[$over]))").get("all", {}),
+        "host, cores given": at_each_step("sum(rate(node_cpu_seconds_total[$over]))").get("all", {}),
+        "host, cores busy": at_each_step('sum(rate(node_cpu_seconds_total{mode!="idle"}[$over]))').get(
             "all", {}
         ),
-        "host, cores busy": busy,
+        "host, share of the time something waited for a CPU": at_each_step(
+            "sum(rate(node_pressure_cpu_waiting_seconds_total[$over]))"
+        ).get("all", {}),
+        **{
+            f"lane {lane}, {what}, p99": values
+            for what, stage in (
+                ("seconds behind", "processed_by_the_normalizer"),
+                ("seconds until its rows are in the broker", "with_all_its_rows_in_the_broker"),
+            )
+            for lane, values in sorted(at_each_step(_quantile(0.99, STAGES[stage], over), "lane").items())
+        },
+        "broker, seconds to answer, p99": at_each_step(_answers(0.99, over)).get("all", {}),
     }
-    return {name: by_minute(values) for name, values in measured.items() if values}
+    usual = {name: by_step(values, every_s, step_s) for name, values in measured.items() if values}
+    closes = at_each_step(closed).get("all", {})
+    if step_s >= MINUTE_S and closes:  # they're too rare to have a usual minute
+        usual["connections closed, all of them"] = by_step(closes, every_s, step_s, sum)
+    return usual
 
 
-def by_minute(values: dict[int, float]) -> list[float | None]:
-    """The median of each minute after a quarter hour. A value stands at the end of its minute."""
-    minutes: list[list[float]] = [[] for _ in range(QUARTER)]
+def by_step(
+    values: dict[int, float],
+    every_s: int,
+    step_s: int,
+    of: Callable[[list[float]], float] = median,
+) -> list[float | None]:
+    """One value (the median) for each step of a rhythm. A value stands at the end of its step."""
+    steps: list[list[float]] = [[] for _ in range(every_s // step_s)]
     for t, value in values.items():
-        minutes[(t // 60 - 1) % QUARTER].append(value)
-    return [round(median(found), 2) if found else None for found in minutes]
+        steps[(t - step_s) % every_s // step_s].append(value)
+    return [round(of(found), 2) if found else None for found in steps]
 
 
 def _closes(window: Window) -> list[dict[str, Any]]:
