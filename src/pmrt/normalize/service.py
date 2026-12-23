@@ -129,9 +129,9 @@ class Normalizer:
         last_commit = time.monotonic()
         while not should_stop():
             # consume() waits until its batch is full or the timeout passes, so the timeout
-            # bounds the wait. 100 rounds are a second of the stream: catching up, it still
+            # bounds the wait. 20 messages are a second of the stream: catching up, it still
             # stops, commits and saves in time.
-            for msg in self.consumer.consume(num_messages=100, timeout=0.1):
+            for msg in self.consumer.consume(num_messages=20, timeout=0.1):
                 if msg.error():
                     log.warning("consumer error: %s", msg.error())
                     continue

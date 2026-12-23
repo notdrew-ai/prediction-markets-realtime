@@ -1,19 +1,22 @@
 """Where capture's records go: Redpanda in production, a list in tests.
 
-``KafkaSink`` uses confluent-kafka (librdkafka). What came in between two calls of
-``end_round`` leaves as one message (ADR 0025): handing over each frame by itself took up
-to a third of capture's CPU. ``acks=all`` with idempotence means a retried send can't
-duplicate or reorder messages within a partition, and they're batched and compressed
-with zstd. ``send`` never blocks the WebSocket reader: when librdkafka's queue is full,
-rounds wait in an in-memory overflow, oldest first. Past ``max_overflow_bytes`` a round is
-dropped and its records counted. Their numbers are already taken, so the drop shows up as
-a gap in the raw topic instead of disappearing.
+``KafkaSink`` uses confluent-kafka (librdkafka). What came in over 50 ms leaves as one
+message, compressed with zstd (ADR 0025): handing over each frame by itself took up to a
+third of capture's CPU. ``acks=all`` with idempotence means a retried send can't duplicate or
+reorder messages within a partition. At most five messages are on their way at a time, and
+while the broker is slow the next one gets bigger instead (ADR 0027).
+
+``send`` never blocks the WebSocket reader: messages that can't leave yet wait in memory,
+oldest first. Past ``max_overflow_bytes`` a message is dropped and its records counted.
+Their numbers are already taken, so the drop shows up as a gap in the raw topic instead of
+disappearing.
 """
 
 from __future__ import annotations
 
 import functools
 import logging
+import time
 from collections import deque
 from collections.abc import Callable
 from typing import Any, NamedTuple, Protocol
@@ -21,14 +24,19 @@ from typing import Any, NamedTuple, Protocol
 from pmrt.capture.frames import ROUND, Record, pack
 
 log = logging.getLogger(__name__)
-ROUND_BYTES = 1 << 20  # a round this big leaves at once: snapshots are up to 905 KB each
+MESSAGE_MS = 50  # how long the first record of a message waits for others
+MESSAGE_BYTES = 2 << 20  # at this size it's full: a snapshot is up to 905 KB, and the broker takes 4 MB
+# Messages the broker hasn't answered for yet. librdkafka sends at most five of one partition
+# at a time. A sixth would wait in its queue, and its thread spins on that, using up to a whole
+# core, until an answer comes (ADR 0027).
+ON_THE_WAY = 5
 
 
 class Sink(Protocol):
     def send(self, record: Record) -> None: ...
 
     def end_round(self) -> None:
-        """Everything read together has been sent."""
+        """Everything read together has been sent: a good moment for a message to leave."""
 
     def poll(self) -> None: ...
 
@@ -79,21 +87,25 @@ class KafkaSink:
         producer: Producer,
         topic: str,
         *,
-        max_overflow_bytes: int = 512 << 20,
+        message_ms: float = MESSAGE_MS,
+        max_overflow_bytes: int = 768 << 20,
         on_delivery: Callable[[Record], None] | None = None,
     ) -> None:
-        """``on_delivery`` hears about every round the broker has, with its first record."""
+        """``on_delivery`` hears about every message the broker has, with its first record."""
         self.producer = producer
         self.topic = topic
+        self.message_ms = message_ms
         self.max_overflow_bytes = max_overflow_bytes
         self.on_delivery = on_delivery
-        self.round: list[Record] = []  # what came in since the last end_round()
-        self.round_bytes = 0
-        self.overflow: deque[Packed] = deque()
+        self.next: list[Record] = []  # what the next message holds so far
+        self.next_bytes = 0
+        self.next_since = 0.0  # when the first of it came in, on the monotonic clock
+        self.on_the_way = 0  # messages the broker hasn't answered for
+        self.overflow: deque[Packed] = deque()  # messages that wait for their turn
         self.overflow_records = 0
         self.overflow_bytes = 0
         self.max_overflow_seen = 0
-        self.sent = 0  # these four count records, not rounds
+        self.sent = 0  # these four count records, not messages
         self.delivered = 0
         self.failed = 0
         self.dropped = 0
@@ -118,11 +130,8 @@ class KafkaSink:
             "acks": "all",
             "enable.idempotence": True,
             "compression.type": "zstd",
-            "linger.ms": 50,
-            "batch.size": 1 << 20,
-            "message.max.bytes": 4 << 20,  # a resubscribe snapshot frame reached 905 KB
-            "queue.buffering.max.kbytes": 256 << 10,  # 256 MB inside librdkafka
-            "queue.buffering.max.messages": 1_000_000,
+            "linger.ms": 0,  # the records did their waiting here
+            "message.max.bytes": 4 << 20,
         }
         if username:
             config |= {
@@ -135,38 +144,37 @@ class KafkaSink:
 
     def send(self, record: Record) -> None:
         self.sent += 1
-        self.round.append(record)
-        self.round_bytes += len(record.payload)
-        if self.round_bytes >= ROUND_BYTES:
-            self.end_round()
+        if not self.next:
+            self.next_since = time.monotonic()
+        self.next.append(record)
+        self.next_bytes += len(record.payload)
+        if self.next_bytes >= MESSAGE_BYTES:
+            self._pack()
+            self._drain()
 
     def end_round(self) -> None:
-        if not self.round:
-            return
-        packed = Packed(pack(self.round), self.round[0], len(self.round))
-        self.round, self.round_bytes = [], 0
-        if self.overflow or not self._produce(packed):
-            self._queue(packed)
-            self._drain()
+        if self.on_the_way:
+            self.producer.poll(0)  # each of the broker's answers makes room for a message
+        room = self.on_the_way < ON_THE_WAY and not self.overflow
+        if self.next and room and (time.monotonic() - self.next_since) * 1000 >= self.message_ms:
+            self._pack()
+        self._drain()
 
     def poll(self) -> None:
-        self.end_round()  # what waits for one, if capture reads without rounds (READ_PAUSE_MS=0)
-        self.producer.poll(0)
-        self._drain()
+        self.end_round()
 
     def flush(self, timeout_s: float) -> int:
-        """Deliver everything possible within the timeout; returns how many rounds are still
+        """Deliver everything possible within the timeout; returns how many messages are still
         pending."""
-        self.end_round()
-        self._drain()
-        while self.overflow:
-            self.producer.flush(min(timeout_s, 1.0))
-            before = len(self.overflow)
+        until = time.monotonic() + timeout_s
+        if self.next:
+            self._pack()
+        while True:
             self._drain()
-            if len(self.overflow) == before:
-                break
-        pending = self.producer.flush(timeout_s)
-        return pending + len(self.overflow)
+            left = until - time.monotonic()
+            if left <= 0 or not (self.on_the_way or self.overflow):
+                return self.on_the_way + len(self.overflow)
+            self.producer.poll(min(left, 0.1))
 
     def stats(self) -> dict[str, int]:
         return {
@@ -177,6 +185,7 @@ class KafkaSink:
             "dropped_bytes": self.dropped_bytes,
             "overflow_records": self.overflow_records,
             "overflow_bytes": self.overflow_bytes,
+            "messages_on_the_way": self.on_the_way,
             "max_overflow_bytes_seen": self.max_overflow_seen,
         }
 
@@ -191,9 +200,13 @@ class KafkaSink:
             )
         except BufferError:
             return False
+        self.on_the_way += 1  # before the answer: that only comes from poll()
         return True
 
-    def _queue(self, packed: Packed) -> None:
+    def _pack(self) -> None:
+        """What came in becomes a message, behind the ones that still wait for their turn."""
+        packed = Packed(pack(self.next), self.next[0], len(self.next))
+        self.next, self.next_bytes = [], 0
         size = len(packed.value)
         if self.overflow_bytes + size > self.max_overflow_bytes:
             self.dropped += packed.records
@@ -203,18 +216,17 @@ class KafkaSink:
         self.overflow.append(packed)
         self.overflow_records += packed.records
         self.overflow_bytes += size
-        self.max_overflow_seen = max(self.max_overflow_seen, self.overflow_bytes)
 
     def _drain(self) -> None:
-        while self.overflow:
-            packed = self.overflow[0]
-            if not self._produce(packed):
-                return
-            self.overflow.popleft()
+        """Send what waits, oldest first, while there's room on the way."""
+        while self.overflow and self.on_the_way < ON_THE_WAY and self._produce(self.overflow[0]):
+            packed = self.overflow.popleft()
             self.overflow_records -= packed.records
             self.overflow_bytes -= len(packed.value)
+        self.max_overflow_seen = max(self.max_overflow_seen, self.overflow_bytes)
 
     def _delivered(self, first: Record, records: int, err: Any, _: Any) -> None:
+        self.on_the_way -= 1
         if err is not None:
             self.failed += records
             log.error(

@@ -6,8 +6,8 @@ platform, not at the source. Capture's own events (connected, subscribed, closed
 are numbered in the same sequence as ``control`` records, so the raw topic also says
 when each connection was down.
 
-What capture reads together travels together (ADR 0025): one message to the broker holds
-a round of records, in the order they were read. ``pack`` writes it and ``read`` takes it
+Records travel together (ADR 0025): one message to the broker holds a round of them, some
+50 ms of what came in, in the order it was read. ``pack`` writes it and ``read`` takes it
 apart, for the normalizer and for every check.
 """
 

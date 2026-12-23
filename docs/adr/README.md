@@ -31,3 +31,4 @@ costs, and the measurement behind it. Numbers link to the run they come from.
 | [0024](0024-backups.md) | The tables kept for good are backed up every day, off the server, and each backup is restored and compared before it counts |
 | [0025](0025-rounds-as-messages.md) | What capture reads together travels to the normalizer as one message |
 | [0026](0026-commit-when-delivered.md) | The normalizer goes on while the broker takes its rows in, and commits once it has them |
+| [0027](0027-five-on-the-way.md) | Capture has at most five messages on their way to the broker, and larger ones while it's slow |

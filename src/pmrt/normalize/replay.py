@@ -1,8 +1,8 @@
 """Feeding raw-topic messages to a ``Processor``: the one path the service and every check share.
 
-``feed`` hands ``Processor.record`` each record of one Kafka message (a round of what
-capture read together, ADR 0025), with its position (session and number), which trades
-take their id from. ``replay``
+``feed`` hands ``Processor.record`` each record of one Kafka message (some 50 ms of what
+capture read, ADR 0025), with its position (session and number), which trades take their id
+from. ``replay``
 reads the raw topic from the start to the end offset seen when it began, so a check run
 after the services stop derives exactly what they derived.
 
