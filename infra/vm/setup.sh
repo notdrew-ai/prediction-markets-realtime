@@ -7,15 +7,17 @@
 # It is safe to run again: each step checks before it changes anything.
 #
 #   1. packages, and the clock from Ubuntu's NTP pool through chrony
-#   2. SSH keys only (once root has a key, so it can't lock you out), and a firewall
-#      that lets in SSH and nothing else
+#   2. SSH keys only, and a firewall that lets in SSH and nothing else. Without a key for
+#      root it stops here, so it can't lock you out
 #   3. Docker Engine and the compose plugin from Docker's apt repository, logging with
 #      the "local" driver, which rotates (100 MB per container)
 #   4. a 2 GB swap file, so a memory spike slows the box instead of killing a service
 #   5. the code in /opt/pmrt, cloned over HTTPS (the repo is public)
-#   6. /opt/pmrt/.env with new random passwords, readable by root only, never printed,
+#   6. /opt/pmrt/.env with new random passwords, readable by its owner only, never printed,
 #      and, if you have them, your ntfy topic and the outside check's URL (vm/alerts.sh)
-#   7. the stack with the monitoring profile, then a check that capture is streaming
+#   7. an account for the platform, pmrt, so it doesn't run as root, and security updates
+#      that install themselves (vm/harden.sh, which ends with a step for you)
+#   8. the stack with the monitoring profile, then a check that capture is streaming
 #
 # Every port in compose.yaml is bound to 127.0.0.1, so the firewall is a second layer:
 # reach the dashboards through an SSH tunnel.
@@ -28,6 +30,7 @@ export DEBIAN_FRONTEND=noninteractive
 APT=(apt-get -q -o DPkg::Lock::Timeout=600)
 
 step() { printf '\n== %s\n' "$*"; }
+as_owner() { runuser -u "$(stat -c %U "$DIR")" -- "$@"; } # root's at first, then pmrt's
 
 main() {
   [[ $EUID -eq 0 ]] || { echo "Run this as root."; exit 1; }
@@ -41,21 +44,20 @@ main() {
   systemctl enable --now chrony >/dev/null
 
   step "2. SSH keys only, and a firewall"
-  if grep -qsE '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9-]+) ' /root/.ssh/authorized_keys; then
-    # sshd keeps the first value it reads for each setting, and reads sshd_config.d in
-    # name order, so 00- wins over the image's own files (50-cloud-init.conf and others)
-    local conf=/etc/ssh/sshd_config.d/00-pmrt.conf
-    if [[ ! -f $conf ]]; then
-      printf '%s\n' "PasswordAuthentication no" "KbdInteractiveAuthentication no" \
-        "PermitRootLogin prohibit-password" >"$conf"
-      sshd -t
-      systemctl reload ssh 2>/dev/null || systemctl restart ssh
-    fi
-    echo "SSH: keys only."
-  else
-    echo "Root has no SSH key yet, so password logins stay on. Add your key"
-    echo "(infra/README.md, step 2) and run this again."
+  if ! grep -qsE '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9-]+) ' /root/.ssh/authorized_keys; then
+    echo "Root has no SSH key yet. Add yours (infra/README.md, step 2), then run this again."
+    exit 1
   fi
+  # sshd keeps the first value it reads for each setting, and reads sshd_config.d in
+  # name order, so 00- wins over the image's own files (50-cloud-init.conf and others)
+  local conf=/etc/ssh/sshd_config.d/00-pmrt.conf
+  if [[ ! -f $conf ]]; then # harden.sh closes root's logins in it later
+    printf '%s\n' "PasswordAuthentication no" "KbdInteractiveAuthentication no" \
+      "PermitRootLogin prohibit-password" >"$conf"
+    sshd -t
+    systemctl reload ssh 2>/dev/null || systemctl restart ssh
+  fi
+  echo "SSH: keys only."
   ufw allow OpenSSH >/dev/null
   ufw --force enable >/dev/null
   ufw status | sed -n 1p
@@ -105,7 +107,7 @@ EOF
 
   step "5. Code in $DIR"
   [[ -d $DIR/.git ]] || git clone -q "https://github.com/$REPO.git" "$DIR"
-  git -C "$DIR" log -1 --format='At %h: %s'
+  as_owner git -C "$DIR" log -1 --format='At %h: %s'
 
   step "6. Passwords in $DIR/.env"
   if [[ ! -f $DIR/.env ]]; then
@@ -128,13 +130,16 @@ EOF
       echo "Making the passwords failed."
       exit 1
     fi
-    echo "New passwords written, readable by root only."
+    echo "New passwords written, readable by the owner of $DIR only."
   else
     echo "Kept the existing .env."
   fi
-  if [[ -f $DIR/infra/vm/alerts.sh ]]; then bash "$DIR/infra/vm/alerts.sh"; fi # not in an older checkout
+  as_owner bash "$DIR/infra/vm/alerts.sh"
 
-  step "7. Start"
+  step "7. An account of its own"
+  bash "$DIR/infra/vm/harden.sh"
+
+  step "8. Start"
   cd "$DIR"
   local lanes
   lanes=$(sed -n 's/^LANES=\([0-9]*\)$/\1/p' .env | tail -n 1)
@@ -144,8 +149,8 @@ EOF
     2) profiles+=(--profile lanes) ports+=(9118) ;;
     *) echo "LANES in .env must be 1 or 2, not ${lanes}"; exit 1 ;;
   esac
-  docker compose "${profiles[@]}" up -d --build --wait --wait-timeout 900
-  docker compose "${profiles[@]}" ps --format 'table {{.Service}}\t{{.Status}}'
+  as_owner docker compose "${profiles[@]}" up -d --build --wait --wait-timeout 900
+  as_owner docker compose "${profiles[@]}" ps --format 'table {{.Service}}\t{{.Status}}'
 
   step "Check: capture is streaming (${lanes:-1} lane(s))"
   # Capture lists the markets (about a minute), then opens its connections.
@@ -169,8 +174,10 @@ EOF
   step "Done"
   df -h / | awk 'NR == 2 {print "Disk: " $4 " free of " $2}'
   chronyc tracking | grep -E '^(Reference ID|System time)'
-  echo "Dashboards: ssh -L 3000:127.0.0.1:3000 root@<server-ip>, then http://localhost:3000"
+  echo "Dashboards: ssh -L 3000:127.0.0.1:3000 pmrt@<server-ip>, then http://localhost:3000"
   echo "(user admin; password: grep GRAFANA_ADMIN_PASSWORD $DIR/.env)"
+  echo "Last step, from your PC: turn root logins off (infra/README.md, step 4):"
+  echo "  ssh -i ~/.ssh/pmrt_vps pmrt@<server-ip> bash $DIR/infra/vm/harden.sh"
 }
 
 # The whole file is read before main runs, so nothing that reads standard input

@@ -18,6 +18,7 @@ set -euo pipefail
 
 DIR=/opt/pmrt
 PROMETHEUS=http://127.0.0.1:9090
+UPDATES_RAN=/var/lib/apt/periodic/unattended-upgrades-stamp # apt touches it after each run
 
 # Run a script to the end even if the connection drops halfway, and show its output: a
 # deploy cut off in the middle could leave services stopped.
@@ -39,6 +40,18 @@ ask() { # a label and a PromQL expression: one line per series it returns
       + ": \(.value[1] | tonumber * 1000 | round / 1000)"'
 }
 
+access() { # who runs this, who can log in, and whether updates install themselves
+  local sshd root passwords updates=off ran=never reboot=no
+  sshd=$(sudo -n sshd -T -C user=root,host=x,addr=192.0.2.1)
+  root=$(awk '$1 == "permitrootlogin" {print $2 ~ /password/ ? "by key" : $2}' <<<"$sshd")
+  passwords=$(awk '$1 == "passwordauthentication" {print $2}' <<<"$sshd")
+  [[ $(apt-config shell on APT::Periodic::Unattended-Upgrade) == "on='1'" ]] && updates=on
+  if [[ -e $UPDATES_RAN ]]; then ran=$(date -u -r "$UPDATES_RAN" '+%F %H:%M UTC'); fi
+  if [[ -e /run/reboot-required ]]; then reboot=yes; fi
+  echo "Runs as: $(id -un). Root logins: $root, password logins: $passwords"
+  echo "Automatic security updates: $updates, last run $ran. Waiting for a reboot: $reboot"
+}
+
 phone() { # what the alert log has sent since it started: counts only
   docker compose --profile monitoring exec -T alertlog python -m pmrt.alertlog --health 2>/dev/null |
     jq -r '"Sent to the phone: " + (if .ntfy then "\(.ntfy.sent), \(.ntfy.failed + .ntfy.dropped) failed" else "off (no NTFY_TOPIC)" end),
@@ -51,6 +64,7 @@ status() {
   echo "Commit: $(git log -1 --format='%h, %cs: %s')"
   echo "Server: $(uptime -p), load$(uptime | sed 's/.*load average://')"
   df -h / | awk 'NR == 2 {print "Disk: " $3 " of " $2 " used (" $5 ")"}'
+  access
   docker compose --profile monitoring --profile lanes ps --format 'table {{.Service}}\t{{.Status}}'
   phone
   if ! curl -fsS -m 5 -o /dev/null "$PROMETHEUS/-/ready"; then
@@ -68,7 +82,7 @@ status() {
 }
 
 main() {
-  [[ $EUID -eq 0 ]] || { echo "Run this as root."; exit 1; }
+  [[ $(id -un) == $(stat -c %U /opt/pmrt) ]] || { echo "Run this as $(stat -c %U /opt/pmrt)."; exit 1; }
   local request=${1:-} commit start hours
   case $request in
     status) status ;;

@@ -4,7 +4,7 @@
 # waits for the all-clear. Prints how long each took, never the topic or a message.
 #
 # Started by the Server workflow (`drill`), or from your PC:
-#   ssh -i ~/.ssh/pmrt_vps root@<server-ip> bash /opt/pmrt/infra/vm/drill.sh
+#   ssh -i ~/.ssh/pmrt_vps pmrt@<server-ip> bash /opt/pmrt/infra/vm/drill.sh
 # It costs about 8 minutes of data, recorded as gaps. Whatever goes wrong, it starts the
 # stack again before it ends.
 set -euo pipefail
@@ -49,6 +49,7 @@ start_again() {
 }
 
 main() {
+  [[ $(id -un) == $(stat -c %U /opt/pmrt) ]] || { echo "Run this as $(stat -c %U /opt/pmrt)."; exit 1; }
   cd /opt/pmrt
   local stopped started at beats rang=false cleared=false
   topic=$(setting NTFY_TOPIC) ntfy=$(setting NTFY_URL)
@@ -57,7 +58,7 @@ main() {
     echo "NTFY_TOPIC and HEARTBEAT_URL must be set first (infra/README.md), so nothing was stopped."
     exit 1
   fi
-  exec 9>/run/lock/pmrt-deploy.lock
+  exec 9<. # the same lock as deploy.sh
   flock -n 9 || { echo "A deploy is running, so nothing was stopped."; exit 1; }
   beats=$("${COMPOSE[@]}" exec -T alertlog python -m pmrt.alertlog --health 2>/dev/null |
     jq '.heartbeat.sent // 0' || true)

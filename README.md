@@ -135,3 +135,7 @@ uv run pytest           # unit tests, with a local fake of the market channel
 uv run ruff check . && uv run ruff format --check .
 uv run python scripts/dashboards.py   # regenerate the Grafana dashboards after editing them
 ```
+
+## License
+
+[MIT](LICENSE), for the code. The market data is Polymarket's, under its own terms.

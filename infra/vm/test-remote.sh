@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Tests the server's scripts end to end, for a throwaway machine only (CI): the key that
 # add-actions-key.sh makes can ask for what remote.sh lists, over a real sshd and sudo, and
-# can't do anything else (ADR 0018); and alerts.sh asks for its settings
-# without showing them. Docker is a stand-in that notes its calls, and stand_in.py poses as
-# ntfy and the check outside the server.
+# can't do anything else (ADR 0018); alerts.sh asks for its settings without showing them;
+# and harden.sh moves it all from root to pmrt, then shuts root out (ADR 0023). Docker is a
+# stand-in that notes its calls, and stand_in.py poses as ntfy and the check outside.
 #
 #   sudo infra/vm/test-remote.sh    # needs openssh-server; changes the machine
 set -euo pipefail
@@ -30,20 +30,29 @@ check() { # description, wanted exit (0, or "refused" for any other), text the o
 
 ask() { HOST_ACCESS=$(cat "$WORK/secret") timeout 60 "$REPO/infra/ask-server.sh" "$1"; }
 
-raw_ssh() { # the Actions key without ask-server.sh, for what a stolen key could try
-  timeout 60 ssh -F none -i "$WORK/key" -p "$PORT" -o IdentitiesOnly=yes -o BatchMode=yes \
+ssh_with() { # a private key's file, then what ssh takes
+  local key=$1
+  shift
+  timeout 120 ssh -F none -i "$key" -p "$PORT" -o IdentitiesOnly=yes -o BatchMode=yes \
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$@"
 }
+raw_ssh() { ssh_with "$WORK/key" "$@"; } # the Actions key without ask-server.sh, as if stolen
+admin_ssh() { ssh_with "$WORK/admin" "$@"; } # the key on your PC
 
 main() {
   [[ $EUID -eq 0 ]] || { echo "Run this as root."; exit 1; }
   [[ ! -e /opt/pmrt ]] || { echo "/opt/pmrt exists: this is for a throwaway machine."; exit 1; }
 
   # A checkout like the server's: /opt/pmrt, cloned from an origin whose main has two more commits
-  git config --global --add safe.directory '*'
+  chmod 755 "$WORK" # the platform's own account reads some of it; what's secret has its own mode
+  git config --system --add safe.directory '*'
   git clone -q "$REPO" "$WORK/source"
   local git=(git -C "$WORK/source" -c user.name=test -c user.email=test@example.com)
   "${git[@]}" checkout -q -B main
+  "${git[@]}" rm -q infra/vm/harden.sh
+  "${git[@]}" commit -q -m "from before harden.sh"
+  older=$("${git[@]}" rev-parse HEAD)
+  "${git[@]}" revert --no-edit HEAD >/dev/null
   "${git[@]}" commit -q --allow-empty -m "first"
   first=$("${git[@]}" rev-parse HEAD)
   git clone -q --bare "$WORK/source" "$WORK/origin.git"
@@ -72,13 +81,13 @@ case "\$*" in
 esac
 EOF
   chmod +x /usr/local/sbin/docker
-  touch "$WORK/docker-calls"
+  touch "$WORK/docker-calls" && chmod 666 "$WORK/docker-calls"
   python3 "$REPO/infra/vm/stand_in.py" serve "${WEB##*:}" "$WORK/docker-calls" &
   web=$!
 
   ssh-keygen -A >/dev/null
   mkdir -p /run/sshd
-  /usr/sbin/sshd -p "$PORT" -o PidFile="$WORK/sshd.pid" -o PasswordAuthentication=no
+  /usr/sbin/sshd -p "$PORT" -o PidFile="$WORK/sshd.pid"
   trap 'kill "$web" "$(cat "$WORK/sshd.pid")"' EXIT
 
   export SSH_CONNECTION="127.0.0.1 50000 127.0.0.1 $PORT"
@@ -116,7 +125,7 @@ EOF
   check "it never showed either" refused "" grep -E "the-topic|ping/" "$WORK/typed"
   check "the topic is in .env" 0 "NTFY_TOPIC=the-topic" cat /opt/pmrt/.env
   check "the URL is in .env" 0 "HEARTBEAT_URL=$WEB/ping/right" cat /opt/pmrt/.env
-  check "which only root can read" 0 "600 root" stat -c "%a %U" /opt/pmrt/.env
+  check "which only its owner can read" 0 "600 root" stat -c "%a %U" /opt/pmrt/.env
   check "the alert log restarted to read them" 0 "up -d alertlog" cat "$WORK/docker-calls"
 
   echo "== The drill"
@@ -153,8 +162,52 @@ EOF
   cp "$WORK/secret" "$WORK/old"
   bash /opt/pmrt/infra/vm/add-actions-key.sh >"$WORK/secret"
   check "the new key works" 0 "first" ask status
+  cp "$WORK/secret" "$WORK/new"
   cp "$WORK/old" "$WORK/secret"
   check "the old key doesn't" refused "Permission denied" ask status
+  cp "$WORK/new" "$WORK/secret"
+
+  echo "== From root to an account of its own"
+  # What a fresh Ubuntu server has and a CI machine may not
+  getent group docker >/dev/null || groupadd docker
+  [[ -d /run/systemd/system ]] || ln -sf /bin/true /usr/local/sbin/systemctl
+  ssh-keygen -q -t ed25519 -N '' -f "$WORK/admin"
+  install -d -m 0700 /root/.ssh
+  cat "$WORK/admin.pub" >>/root/.ssh/authorized_keys
+  local harden=(bash /opt/pmrt/infra/vm/harden.sh)
+  check "before: root logs in with the PC's key" 0 "root" admin_ssh root@127.0.0.1 id -un
+  exec 8</opt/pmrt && flock 8
+  check "not during a deploy" refused "A deploy is running" admin_ssh root@127.0.0.1 "${harden[@]}"
+  exec 8<&-
+  # The server's key was made before scripts named the account: no "-u root" in it
+  sed -i 's/ -u root / /' /home/pmrt-actions/.ssh/authorized_keys
+  check "step 1, as root" 0 "The account pmrt runs /opt/pmrt now" admin_ssh root@127.0.0.1 "${harden[@]}"
+  check "a second time changes nothing" 0 "The account pmrt runs" admin_ssh root@127.0.0.1 "${harden[@]}"
+  check "the PC's key opens the new account" 0 "pmrt" admin_ssh pmrt@127.0.0.1 id -un
+  check "it has the checkout and its passwords" 0 "600 pmrt" stat -c "%a %U" /opt/pmrt/.env
+  check "root is told to leave deploys to it" refused "Run this as pmrt" bash /opt/pmrt/infra/vm/deploy.sh
+  check "GitHub's secret still works, now as pmrt" 0 "Runs as: pmrt. Root logins: by key" ask status
+  check "sudo allows that one script, as pmrt only" 0 "(pmrt) NOPASSWD: /opt/pmrt/infra/vm/remote.sh" \
+    sudo -l -U pmrt-actions
+  check "step 2, as pmrt" 0 "Root can't log in" admin_ssh pmrt@127.0.0.1 "${harden[@]}"
+  kill -HUP "$(cat "$WORK/sshd.pid")" # the machine's own sshd was reloaded, and this is another
+  sleep 1
+  check "after: root's key opens nothing" refused "Permission denied" admin_ssh root@127.0.0.1 id -un
+  check "and passwords aren't asked for" refused "(publickey)" \
+    ssh_with /dev/null -o PubkeyAuthentication=no -o LogLevel=INFO pmrt@127.0.0.1 id -un
+  check "the new account still opens" 0 "pmrt" admin_ssh pmrt@127.0.0.1 id -un
+  check "the status says so" 0 "Root logins: no, password logins: no" ask status
+  check "and that updates install themselves" 0 "Automatic security updates: on" ask status
+  check "a deploy still works" 0 "Deploying ${first:0:7}" ask deploy
+  check "a rollback too" 0 "-> ${first:0:7}" ask "rollback $first"
+  check "but not to scripts that only root can run" refused "older than infra/vm/harden.sh" ask "rollback $older"
+  admin_ssh pmrt@127.0.0.1 bash /opt/pmrt/infra/vm/add-actions-key.sh >"$WORK/secret"
+  check "pmrt can make a new key for GitHub" 0 "Runs as: pmrt" ask status
+  check "undo, as pmrt" 0 "Root can log in" admin_ssh pmrt@127.0.0.1 "${harden[@]}" undo
+  kill -HUP "$(cat "$WORK/sshd.pid")"
+  sleep 1
+  check "root's key works again" 0 "root" admin_ssh root@127.0.0.1 id -un
+  check "and passwords still don't" 0 "Root logins: by key, password logins: no" ask status
 
   ((failures == 0)) || { echo "$failures failed"; exit 1; }
   echo "All passed."

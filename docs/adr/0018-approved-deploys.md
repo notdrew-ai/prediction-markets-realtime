@@ -23,7 +23,8 @@ a number about the server can link to a run.
   whatever the client asks for, and gives it no terminal, tunnel or file copy. sudo lets the
   account run that script and nothing more, and the script matches the request exactly.
 - **A rollback has to name a commit of `main`,** so the worst a leaked key could do is move
-  the server between versions that were already merged.
+  the server between versions that were already merged. It can't go back past the scripts
+  that let Actions ask for the next deploy.
 - **The server's identity is pinned** in the same secret, so a run can't be tricked into
   talking to another machine.
 - **The log is public,** so the script prints no address, no setting from `.env` and none of
@@ -42,7 +43,7 @@ command after an allowed one and a commit that isn't on `main` are all refused.
   merge would deploy itself.
 
 ## Consequences
-- Whoever can merge to `main` and approve a run can run code as root on the server. That's
-  one person, as before.
+- Whoever can merge to `main` and approve a run can run code on the server, as an account
+  with sudo ([ADR 0023](0023-own-account.md); as root before it). That's one person, as before.
 - Each deploy now leaves a record: the commit, who approved it and what happened.
 - SSH from the PC still works, for what this can't do.
