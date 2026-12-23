@@ -79,6 +79,7 @@ case "\$*" in
   *py-spy*) printf '%s\n' "run (a.py:1);read (b.py:7) 30" "run (a.py:1);read (b.py:8) 10" ;;
   *"ps --services --status running") printf '%s\n' alertlog capture sink ;;
   *"ps -q "*) echo 0123456789ab ;;
+  *State.Pid*) cat $WORK/metrics.pid ;;
   inspect*) cat $WORK/started ;;
 esac
 EOF
@@ -111,9 +112,11 @@ EOF
   check "measure asks for the platform's own report" 0 "frames_a_second" ask "measure 2026-12-23T00:00Z 5"
   python3 "$REPO/infra/vm/stand_in.py" serve 9118 "$WORK/docker-calls" & # lane 1's capture, for its metrics
   metrics=$!
+  echo "$metrics" >"$WORK/metrics.pid" # the "container" whose threads the profile looks at
   sleep 1
   check "profile adds up what py-spy saw" 0 "100.0%  read (b.py)" ask "profile capture-lane1"
   check "and says what a frame cost" 0 "50 us of CPU a frame" ask "profile capture-lane1"
+  check "and which threads used it" 0 "Cores by thread: " ask "profile capture-lane1"
   kill "$metrics"
   check "data asks ClickHouse how complete each day is" 0 "How complete each day (UTC) is" ask data
   check "and shows what it answers" 0 "asked: SELECT" ask data

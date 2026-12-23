@@ -3,10 +3,10 @@
     python -m pmrt.hostreport --start 2026-12-23T00:00Z --hours 5
 
 How many frames came in and when most of them did, how much CPU each process used, how far
-the normalizers ran behind, how both grow with the load, and what went wrong: gaps, closed
-connections, alerts. The
-Server workflow asks the host for it (``measure`` in infra/vm/remote.sh), so a number in the
-README or an ADR comes with a run anyone can open. Rates, times and counts, no market data.
+the normalizers ran behind, how both grow with the load, how fast the broker and the disk
+answered, and what went wrong: gaps, closed connections, alerts. The Server workflow asks the
+host for it (``measure`` in infra/vm/remote.sh), so a number in the README or an ADR comes with
+a run anyone can open. Rates, times and counts, no market data.
 """
 
 from __future__ import annotations
@@ -28,12 +28,15 @@ STEP_S = 60
 LOOK_S = 15  # how often Prometheus looks at the host
 MOST_POINTS = 10_000  # in one answer; Prometheus gives at most 11,000
 BUSIEST = 15  # minutes
+QUARTER = 15  # minutes: every book is written each quarter hour, all of them within half a minute
 BAND = 1000  # frames a second: minutes this close in load are looked at together ...
 FEWEST = 5  # ... if there are at least this many of them
 STAGES = {  # how long after capture received a frame: histograms
     "acknowledged_by_the_broker": "pmrt_capture_delivery_seconds",
     "processed_by_the_normalizer": "pmrt_normalizer_receive_to_processed_seconds",
 }
+
+PRODUCE = 'redpanda_kafka_request_latency_seconds_{}{{redpanda_request="produce"}}'  # the broker's own
 
 Get = Callable[[str, dict[str, Any]], Any]  # an API path and its parameters -> the answer
 Series = dict[str, dict[int, float]]  # a label -> unix time -> value
@@ -140,6 +143,9 @@ def report(get: Get, start: int, end: int) -> dict[str, Any]:
         "seconds_after_capture_received_it": {
             stage: _delay(window, metric) for stage, metric in STAGES.items()
         },
+        "the_broker": _broker(window),
+        "the_disk": _disk(window),
+        "the_usual_minute_after_a_quarter_hour": _after_the_quarter(window, busy.get("all", {})),
         "gaps": {
             "recorded": _whole(window.total('sum(increase(pmrt_normalizer_rows_total{kind="gap"}[$]))')),
             "updates_missed": _whole(
@@ -179,6 +185,73 @@ def report(get: Get, start: int, end: int) -> dict[str, Any]:
         "host": bands(everything, {"cores busy": busy.get("all", {})})
     }
     return out
+
+
+def _answers(q: float, over: str) -> str:
+    return f"histogram_quantile({q}, sum by (le) (rate({PRODUCE.format('bucket')}[{over}])))"
+
+
+def _broker(window: Window) -> dict[str, Any]:
+    """How many requests with rows or frames the broker got (each holds one partition's), and
+    how long it took to answer them: once they're on the disk."""
+    worst = window.series(_answers(0.99, "5m")).get("all", {})
+    return {
+        "requests_a_second": spread(
+            window.series(f"sum(rate({PRODUCE.format('count')}[1m]))").get("all", {})
+        ),
+        "seconds_to_answer": {
+            name: round(value, 3)
+            for name, q in (("p50", 0.5), ("p90", 0.9), ("p99", 0.99))
+            for value in window.total(_answers(q, "$")).values()
+        }
+        | {
+            "p99_of_the_worst_5_minutes": spread(worst, 2).get("max"),
+            "worst_at": spread(worst, 2).get("max_at"),
+        },
+    }
+
+
+def _disk(window: Window) -> dict[str, Any]:
+    """What was asked of the disk, and how long it took over a flush: the broker answers a
+    request when the disk says that its data would survive a power cut."""
+
+    def usual(expr: str, digits: int = 0) -> dict[str, Any]:
+        return spread(window.series(expr).get("all", {}), digits)
+
+    flushes = "sum(rate(node_disk_flush_requests_total[1m]))"
+    return {
+        "flushes_a_second": usual(flushes),
+        "ms_a_flush": usual(
+            f"1000 * sum(rate(node_disk_flush_requests_time_seconds_total[1m])) / ({flushes} > 0)", 1
+        ),
+        "mb_written_a_second": usual("sum(rate(node_disk_written_bytes_total[1m])) / 1e6", 1),
+        "share_of_the_time_something_waited_for_it": usual(
+            "sum(rate(node_pressure_io_waiting_seconds_total[1m]))", 2
+        ),
+    }
+
+
+def _after_the_quarter(window: Window, busy: dict[int, float]) -> dict[str, list[float | None]]:
+    """The usual value in each of the 15 minutes from one quarter hour to the next. The first
+    of them has the rows that are written every quarter hour."""
+    behind = window.series(_quantile(0.99, STAGES["processed_by_the_normalizer"], "1m"), "lane")
+    measured = {
+        **{f"lane {lane}, seconds behind, p99": values for lane, values in sorted(behind.items())},
+        "broker, seconds to answer, p99": window.series(_answers(0.99, "1m")).get("all", {}),
+        "disk, flushes a second": window.series("sum(rate(node_disk_flush_requests_total[1m]))").get(
+            "all", {}
+        ),
+        "host, cores busy": busy,
+    }
+    return {name: by_minute(values) for name, values in measured.items() if values}
+
+
+def by_minute(values: dict[int, float]) -> list[float | None]:
+    """The median of each minute after a quarter hour. A value stands at the end of its minute."""
+    minutes: list[list[float]] = [[] for _ in range(QUARTER)]
+    for t, value in values.items():
+        minutes[(t // 60 - 1) % QUARTER].append(value)
+    return [round(median(found), 2) if found else None for found in minutes]
 
 
 def _closes(window: Window) -> list[dict[str, Any]]:

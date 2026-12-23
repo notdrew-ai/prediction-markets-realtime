@@ -117,6 +117,44 @@ def test_cpu_and_delay_by_load_are_the_usual_minutes_of_each_lane():
     }
 
 
+def test_how_fast_the_broker_and_the_disk_answered():
+    n = 61
+    slow_at = lambda usual, bad: [usual] * 40 + [bad] + [usual] * (n - 41)  # noqa: E731
+    report = hostreport.report(
+        answers(
+            **{
+                "redpanda_kafka_request_latency_seconds_count": [({}, slow_at(120.0, 300.0))],
+                'latency_seconds_bucket{redpanda_request="produce"}[5m]': [({}, slow_at(0.1, 2.9))],
+                'latency_seconds_bucket{redpanda_request="produce"}[3600s]': [({}, [0.0612])],
+                "node_disk_flush_requests_time_seconds_total": [({}, slow_at(4.0, 90.5))],
+                "node_disk_flush_requests_total": [({}, slow_at(200.0, 450.0))],
+                "node_pressure_io_waiting_seconds_total": [({}, slow_at(0.05, 0.6))],
+            }
+        ),
+        START,
+        START + 3600,
+    )
+    broker, disk = report["the_broker"], report["the_disk"]
+    assert broker["requests_a_second"]["p50"] == 120 and broker["requests_a_second"]["max"] == 300
+    assert broker["seconds_to_answer"] == {
+        "p50": 0.061,
+        "p90": 0.061,
+        "p99": 0.061,
+        "p99_of_the_worst_5_minutes": 2.9,
+        "worst_at": "2026-12-23T05:08Z",
+    }
+    assert disk["ms_a_flush"]["p50"] == 4.0 and disk["ms_a_flush"]["max"] == 90.5
+    assert disk["flushes_a_second"]["max"] == 450 and disk["mb_written_a_second"] == {}
+    assert disk["share_of_the_time_something_waited_for_it"]["max_at"] == "2026-12-23T05:08Z"
+
+
+def test_what_a_quarter_hour_brings_shows_in_the_minute_after_it():
+    # a value stands at the end of its minute: 04:31 is about 04:30, right after a quarter hour
+    values = {START + 60 * i: 9.0 if (START // 60 + i) % 15 == 1 else 1.0 for i in range(121)}
+    assert hostreport.by_minute(values) == [9.0] + [1.0] * 14
+    assert hostreport.by_minute({START: 5.0}).count(None) == 14
+
+
 def test_when_the_most_connections_closed():
     closes = [
         ({"reason": "1006"}, [0.0] * 10 + [34.2] + [2.0] * 3 + [0.0] * 47),
