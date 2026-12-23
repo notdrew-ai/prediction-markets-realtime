@@ -151,8 +151,30 @@ def test_how_fast_the_broker_and_the_disk_answered():
 def test_what_a_quarter_hour_brings_shows_in_the_minute_after_it():
     # a value stands at the end of its minute: 04:31 is about 04:30, right after a quarter hour
     values = {START + 60 * i: 9.0 if (START // 60 + i) % 15 == 1 else 1.0 for i in range(121)}
-    assert hostreport.by_minute(values) == [9.0] + [1.0] * 14
-    assert hostreport.by_minute({START: 5.0}).count(None) == 14
+    assert hostreport.by_step(values, 900, 60) == [9.0] + [1.0] * 14
+    assert hostreport.by_step({START: 5.0}, 900, 60).count(None) == 14
+    assert hostreport.by_step(values, 900, 60, sum)[0] == 9.0 * 8
+
+
+def test_the_cpu_time_the_host_was_given_dips_when_its_neighbours_jobs_start():
+    def get(path, params):
+        if params["query"] != "sum(rate(node_cpu_seconds_total[30s]))":
+            return []
+        times = range(params["start"], params["end"] + 1, params["step"])
+        # the two looks after every full five minutes see less of it
+        values = [[t, "3.0" if t % 300 in (15, 30) else "4.4"] for t in times]
+        return [{"metric": {}, "values": values}]
+
+    report = hostreport.report(get, START, START + 3600)
+    five = report["the_usual_five_minutes_by_15_seconds"]
+    assert five == {"host, cores given": [3.0, 3.0] + [4.4] * 18}
+    assert report["the_usual_minute_after_a_quarter_hour"] == {}
+
+
+def test_the_least_cpu_time_it_was_given():
+    values = {START + 60 * i: 4.4 for i in range(100)} | {START + 60 * 7: 2.123, START + 60 * 9: 3.0}
+    assert hostreport.least(values) == {"p5": 4.4, "min": 2.12, "min_at": "2026-12-23T04:35Z"}
+    assert hostreport.least({}) == {}
 
 
 def test_when_the_most_connections_closed():
