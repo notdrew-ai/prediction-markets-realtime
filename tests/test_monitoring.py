@@ -42,10 +42,10 @@ def names(registry: CollectorRegistry) -> dict[str, list]:
 
 def capture_registry() -> CollectorRegistry:
     m = Metrics()
-    m.frame("c000", 120)
+    m.frames("c000", 1, 120, 1_797_979_200_000_000_000)
     m.opened("c000")
     m.closed("c000", "1006 abnormal")
-    m.delivered(Session("c000").data(b"x", recv_ns=1), True)
+    m.delivered(Session("c000").data(b"x", recv_ns=1))
     m.sink_stats({"sent": 1, "delivered": 1, "dropped": 0, "overflow_bytes": 0})
     m.universe_refresh.set(1)
     return m.registry
