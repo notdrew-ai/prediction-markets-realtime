@@ -629,6 +629,13 @@ def test_every_alert_links_to_a_runbook_section():
             assert anchor in headings, f"{rule['alert']}: no '## ' heading for #{anchor}"
 
 
+def test_every_alert_fires_in_a_unit_test():
+    tests = yaml.safe_load((ROOT / "docker/monitoring/prometheus/tests/pmrt.test.yml").read_text())["tests"]
+    checks = [check for test in tests for check in test.get("alert_rule_test", [])]
+    alerts = {rule["alert"] for rule in monitoring.load_rules(ROOT / monitoring.RULES) if "alert" in rule}
+    assert not alerts - {check["alertname"] for check in checks if check["exp_alerts"]}
+
+
 # --- the ClickHouse dashboards, through Grafana ----------------------------------------
 
 

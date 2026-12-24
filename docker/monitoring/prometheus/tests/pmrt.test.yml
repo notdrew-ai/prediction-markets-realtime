@@ -464,6 +464,331 @@ tests:
         alertname: BackupStale
         exp_alerts: []
 
+  - name: capture holding records for 2 minutes fires; a minute of it doesn't
+    interval: 15s
+    input_series:
+      - series: 'pmrt_capture_sink{job="capture", instance="capture:9108", lane="0", stat="overflow_bytes"}'
+        values: "0x4 5e6x40"
+      - series: 'pmrt_capture_sink{job="capture", instance="capture-lane1:9108", lane="1", stat="overflow_bytes"}'
+        values: "0x4 5e6x4 0x40"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: CaptureOverflowing
+        exp_alerts: []
+      - eval_time: 3m30s
+        alertname: CaptureOverflowing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: capture
+              instance: capture:9108
+              lane: "0"
+              stat: overflow_bytes
+            exp_annotations:
+              summary: "Capture is holding records in memory: the broker is slow or down"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#captureoverflowing
+
+  - name: a tenth of the records taking over 5 s to the broker fires after 10 minutes
+    interval: 15s
+    input_series:
+      - series: 'pmrt_capture_delivery_seconds_bucket{job="capture", instance="capture:9108", lane="0", le="5"}'
+        values: "0+90x60"
+      - series: 'pmrt_capture_delivery_seconds_bucket{job="capture", instance="capture:9108", lane="0", le="10"}'
+        values: "0+100x60"
+      - series: 'pmrt_capture_delivery_seconds_bucket{job="capture", instance="capture:9108", lane="0", le="+Inf"}'
+        values: "0+100x60"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: CaptureDeliverySlow
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: CaptureDeliverySlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "1% of records take more than 5 s from capture to the broker"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#capturedeliveryslow
+
+  - name: a market list that's 30 minutes old fires after 5 more; the other lane's is newer
+    interval: 15s
+    input_series:
+      - series: 'pmrt_capture_universe_refresh_timestamp_seconds{job="capture", instance="capture:9108", lane="0"}'
+        values: "0x200"
+      - series: 'pmrt_capture_universe_refresh_timestamp_seconds{job="capture", instance="capture-lane1:9108", lane="1"}'
+        values: "0x99 1500x100"
+    alert_rule_test:
+      - eval_time: 34m
+        alertname: UniverseRefreshStale
+        exp_alerts: []
+      - eval_time: 36m
+        alertname: UniverseRefreshStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: capture
+              instance: capture:9108
+              lane: "0"
+            exp_annotations:
+              summary: "Capture hasn't refreshed the market list for 30 minutes"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#universerefreshstale
+
+  - name: a tenth of the price changes over 30 s late fires after 10 minutes
+    interval: 15s
+    input_series:
+      - series: 'pmrt_normalizer_source_lag_seconds_bucket{job="normalizer", instance="normalizer:9109", lane="0", le="30"}'
+        values: "0+90x60"
+      - series: 'pmrt_normalizer_source_lag_seconds_bucket{job="normalizer", instance="normalizer:9109", lane="0", le="60"}'
+        values: "0+100x60"
+      - series: 'pmrt_normalizer_source_lag_seconds_bucket{job="normalizer", instance="normalizer:9109", lane="0", le="+Inf"}'
+        values: "0+100x60"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: SourceLagging
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: SourceLagging
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "1% of Polymarket's price changes arrive more than 30 s after their own timestamp"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#sourcelagging
+
+  - name: 2% of the synced books disagreeing for 15 minutes fires
+    interval: 15s
+    input_series:
+      - series: 'pmrt_normalizer_book_checks_total{job="normalizer", instance="normalizer:9109", lane="0", source="message", state="synced", outcome="match"}'
+        values: "0+98x80"
+      - series: 'pmrt_normalizer_book_checks_total{job="normalizer", instance="normalizer:9109", lane="0", source="message", state="synced", outcome="ask"}'
+        values: "0+2x80"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: BooksDisagree
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: BooksDisagree
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "More than 1% of rebuilt books disagree with Polymarket's best prices"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#booksdisagree
+
+  - name: books without a snapshot may disagree
+    interval: 15s
+    input_series:
+      - series: 'pmrt_normalizer_book_checks_total{job="normalizer", instance="normalizer:9109", lane="0", source="message", state="synced", outcome="match"}'
+        values: "0+98x80"
+      - series: 'pmrt_normalizer_book_checks_total{job="normalizer", instance="normalizer:9109", lane="0", source="message", state="unsynced", outcome="ask"}'
+        values: "0+50x80"
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: BooksDisagree
+        exp_alerts: []
+
+  - name: more than 1% of a lane's books without a snapshot for 15 minutes fires
+    interval: 15s
+    input_series:
+      - series: 'pmrt_normalizer_books_unsynced{job="normalizer", instance="normalizer:9109", lane="0"}'
+        values: "200x80"
+      - series: 'pmrt_normalizer_books{job="normalizer", instance="normalizer:9109", lane="0"}'
+        values: "16000x80"
+      - series: 'pmrt_normalizer_books_unsynced{job="normalizer", instance="normalizer-lane1:9109", lane="1"}'
+        values: "100x80"
+      - series: 'pmrt_normalizer_books{job="normalizer", instance="normalizer-lane1:9109", lane="1"}'
+        values: "16000x80"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: BooksUnsynced
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: BooksUnsynced
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: normalizer
+              instance: normalizer:9109
+              lane: "0"
+            exp_annotations:
+              summary: "More than 1% of books have had no snapshot since their connection closed"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#booksunsynced
+
+  - name: one frame the normalizer couldn't read fires, for 15 minutes
+    interval: 15s
+    input_series:
+      - series: 'pmrt_normalizer_dead_letters_total{job="normalizer", instance="normalizer:9109", lane="0"}'
+        values: "0x4 1x100"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: NormalizerDeadLetters
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: NormalizerDeadLetters
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: normalizer
+              instance: normalizer:9109
+              lane: "0"
+            exp_annotations:
+              summary: "The normalizer sent raw frames to the dead-letter topic"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#deadletters
+      - eval_time: 20m
+        alertname: NormalizerDeadLetters
+        exp_alerts: []
+
+  - name: 2.5 million rows still to store fires after 10 minutes; another group's lag doesn't
+    interval: 15s
+    input_series:
+      - series: 'redpanda_kafka_max_offset{redpanda_namespace="kafka", redpanda_topic="pm.tob.v1", redpanda_partition="0"}'
+        values: "3e6x60"
+      - series: 'redpanda_kafka_consumer_group_committed_offset{redpanda_group="pmrt-sink", redpanda_topic="pm.tob.v1", redpanda_partition="0"}'
+        values: "5e5x60"
+      - series: 'redpanda_kafka_consumer_group_committed_offset{redpanda_group="someone-else", redpanda_topic="pm.tob.v1", redpanda_partition="0"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: SinkBehind
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: SinkBehind
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              redpanda_group: pmrt-sink
+            exp_annotations:
+              summary: "The sink has more than 2 million derived rows still to store"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#sinkbehind
+
+  - name: one row that ClickHouse rejected fires, for 15 minutes
+    interval: 15s
+    input_series:
+      - series: 'pmrt_sink_dead_letters_total{job="sink", instance="sink:9110"}'
+        values: "0x4 1x100"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: SinkDeadLetters
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: SinkDeadLetters
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: sink
+              instance: sink:9110
+            exp_annotations:
+              summary: "ClickHouse rejected rows; they're in the dead-letter topic"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#deadletters
+      - eval_time: 20m
+        alertname: SinkDeadLetters
+        exp_alerts: []
+
+  - name: more than 300 parts in a partition for 10 minutes fires
+    interval: 15s
+    input_series:
+      - series: 'ClickHouseAsyncMetrics_MaxPartCountForPartition{job="clickhouse", instance="clickhouse:9363"}'
+        values: "301x60"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ClickHouseTooManyParts
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: ClickHouseTooManyParts
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: clickhouse
+              instance: clickhouse:9363
+            exp_annotations:
+              summary: "A ClickHouse partition has more than 300 active parts: merges are falling behind"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#clickhousetoomanyparts
+
+  - name: one refused insert fires, for 10 minutes
+    interval: 15s
+    input_series:
+      - series: 'ClickHouseProfileEvents_RejectedInserts{job="clickhouse", instance="clickhouse:9363"}'
+        values: "0x4 1x100"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ClickHouseInsertsRejected
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: ClickHouseInsertsRejected
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: clickhouse
+              instance: clickhouse:9363
+            exp_annotations:
+              summary: "ClickHouse refused inserts (too many parts)"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#clickhousetoomanyparts
+      - eval_time: 15m
+        alertname: ClickHouseInsertsRejected
+        exp_alerts: []
+
+  - name: Redpanda short of disk for a minute fires
+    interval: 15s
+    input_series:
+      - series: 'redpanda_storage_disk_free_space_alert{job="redpanda", instance="redpanda:9644"}'
+        values: "0x4 1x40"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: RedpandaDiskSpace
+        exp_alerts: []
+      - eval_time: 2m30s
+        alertname: RedpandaDiskSpace
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: redpanda
+              instance: redpanda:9644
+            exp_annotations:
+              summary: "Redpanda reports its disk low on space"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#diskspace
+
+  - name: notifications failing for 10 minutes fires
+    interval: 15s
+    input_series:
+      - series: 'alertmanager_notifications_failed_total{job="alertmanager", instance="alertmanager:9093", integration="webhook"}'
+        values: "0+1x60"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: AlertsNotDelivered
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: AlertsNotDelivered
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Alertmanager is failing to deliver notifications"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#alertsnotdelivered
+
+  - name: a rule that couldn't be evaluated fires, for 10 minutes
+    interval: 15s
+    input_series:
+      - series: 'prometheus_rule_evaluation_failures_total{job="prometheus", instance="localhost:9090", rule_group="pmrt-sink"}'
+        values: "0x4 1x100"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: RulesFailing
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: RulesFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: prometheus
+              instance: localhost:9090
+              rule_group: pmrt-sink
+            exp_annotations:
+              summary: "Prometheus failed to evaluate some rules"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#rulesfailing
+      - eval_time: 15m
+        alertname: RulesFailing
+        exp_alerts: []
+
   - name: the watchdog always fires
     interval: 15s
     input_series: []
