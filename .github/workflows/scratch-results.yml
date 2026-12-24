@@ -1,7 +1,7 @@
 name: Scratch (does the market channel report every result?)
 on:
   push:
-    branches: [scratch/results]
+    branches: [scratch/results-shapes]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        minutes: ["", "60"]
+        minutes: [""]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

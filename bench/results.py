@@ -232,7 +232,38 @@ async def watch(minutes):
     }
 
 
+def more():
+    """Every kind of closed market among the last few thousand: status fields and prices, counted."""
+    out = {}
+    for name, filters in {"volume over 1000": {"volume_num_min": 1000}, "soccer match winners": SOCCER_MATCH_WINNERS}.items():
+        kinds, odd, cursor, n = collections.Counter(), collections.defaultdict(list), None, 0
+        oldest = None
+        for _ in range(40):
+            page = {} if cursor is None else {"after_cursor": cursor}
+            body = get(closed="true", order="closedTime", ascending="false", limit=100, **filters, **page)
+            for m in body["markets"]:
+                n += 1
+                p = prices(m)
+                kind = json.dumps([m.get("resolutionStatus"), m.get("umaResolutionStatuses") and len(m["umaResolutionStatuses"]) > 2,
+                                   m.get("resolutionMechanism"), m.get("fallbackResolutionType"), m.get("resolvedBy") is not None,
+                                   m.get("acceptingOrders"), m.get("active"), m.get("archived"), shape(m)])
+                kinds[kind] += 1
+                if sorted(p or []) != [0.0, 1.0] and len(odd[kind]) < 6:
+                    odd[kind].append([m.get("outcomePrices"), m.get("closedTime"), m.get("endDate"), m.get("volumeNum") and round(m["volumeNum"])])
+                oldest = when(m.get("closedTime")) or oldest
+            cursor = body.get("next_cursor")
+            if not cursor:
+                break
+            time.sleep(0.1)
+        out[name] = {"markets": n, "back_to_h_ago": round((time.time() - oldest) / 3600, 1), "kinds": kinds.most_common(), "odd": odd}
+    end = get(closed="true", limit=100, order="volumeNum", ascending="false", end_date_min="2025-05-01T00:00:00Z", end_date_max="2025-06-05T00:00:00Z", tag_id=100350)
+    out["old"] = [[m["id"], m.get("question"), m.get("outcomes"), m.get("outcomePrices"), m.get("closedTime"), m.get("conditionId"), m.get("resolutionStatus"), m.get("umaResolutionStatus")] for m in end["markets"][:8]]
+    return out
+
+
 if __name__ == "__main__":
+    print(json.dumps(more(), indent=1, default=str), flush=True)
+    sys.exit()
     print(json.dumps(shapes(), indent=1, default=str), flush=True)
     if len(sys.argv) > 1:
         print(json.dumps(asyncio.run(watch(float(sys.argv[1]))), indent=1, default=str), flush=True)
