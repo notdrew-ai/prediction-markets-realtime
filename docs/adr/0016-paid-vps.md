@@ -67,10 +67,11 @@ firewall lets in SSH only, and every service port stays bound to 127.0.0.1
 - **On a busy evening it's less still, and connections go silent** (second evening, four hours,
   [51505531341](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51505531341),
   [saved](../../measurements/2026-12-23-host-evening.json)). The server was given 3.7 cores' worth on
-  average, and 1.6 at 02:22 UTC, when the platform needs about 2.2. Lane 0 was 10 to 30 seconds behind
-  at that moment. In the same four hours 70 connections stopped answering for 30 seconds and were
-  opened again, each a gap. That's the server too: in 20 chaos tests on GitHub's runners the only
-  connections that went silent were the ones the test cut off, for example in
+  average, where it had been 4.4 the evening before with the same load. At 02:22 UTC it was 1.6, and the
+  platform needs about 2.2: lane 0 was 10 to 30 seconds behind at that moment. In the same four hours
+  70 connections stopped answering for 30 seconds and were opened again, each a gap. That's the server
+  too: in 20 chaos tests on GitHub's runners the only connections that went silent were the ones the
+  test cut off, for example in
   [51438828232](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51438828232).
   Neither faster code nor more lanes help when there's less CPU time than the work needs. A less busy
-  machine would.
+  machine would, so Contabo was asked for one the same day.

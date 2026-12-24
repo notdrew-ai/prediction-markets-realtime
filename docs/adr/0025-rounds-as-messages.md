@@ -39,6 +39,14 @@ CPU per frame, a message for each frame against a message for each round, on the
 | Normalizer, 4,500 a second | 17.3 µs | 13.5 µs | −22% |
 | Normalizer, 9,000 a second | 16.6 µs | 12.7 µs | −23% |
 
+The server's first two evenings had the same load, 9,832 and 9,846 frames a second. The first was
+before this ([51250535681](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51250535681)),
+the second after it, with [ADR 0026](0026-commit-when-delivered.md) and
+[ADR 0027](0027-five-on-the-way.md) in place as well
+([51505531341](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51505531341),
+[saved](../../measurements/2026-12-23-host-evening.json)). The two captures went from 0.54 and 0.50 of
+a core to 0.43 and 0.44, and the whole server from 2.6 cores to 2.2. The normalizers stayed at 0.6 each.
+
 ## Alternatives
 - **A third lane:** the same cost per frame, on a server whose total CPU is the limit.
 - **A faster server:** Contabo's Performance line costs about twice as much. It stays the fallback
