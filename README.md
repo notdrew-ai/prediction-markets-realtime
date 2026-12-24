@@ -10,8 +10,8 @@ which loads the same markets once a day.
 market names, dashboards and phone alerts (M4). Since 2026-12-22 it runs 24/7 on a small
 paid VPS ([ADR 0016](docs/adr/0016-paid-vps.md)), after Oracle's free tier stayed full. That
 host's cores are slower than the runners', so the markets are split into two lanes there
-([ADR 0017](docs/adr/0017-lanes.md)): the normalizer went from 12.9 s behind the feed to
-0.2 s.
+([ADR 0017](docs/adr/0017-lanes.md)): with one lane, 15% of the records took the normalizer
+more than 5 s, and with two, 0.5%.
 
 ## Demo
 

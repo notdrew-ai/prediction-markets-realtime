@@ -5,10 +5,10 @@
 
 ## Context
 Capture and the normalizer each run in one Python process, so each can use one core at
-most. On the VPS (ADR 0016) that was the limit within minutes: at 7,409 frames a second,
-both used a whole core and the normalizer ran 12.9 s behind the newest record (p99 receive
-to processed 29.5 s). The feed averaged 11,040 messages a second on a Friday and peaks near
-18,000 (ADR 0008). The host had cores to spare: its counters showed ~1.6 cores idle.
+most. On the VPS (ADR 0016) that was the limit from the start: at 6,848 frames a second, both
+used a whole core, and 15% of the records took the normalizer more than 5 s. The feed averaged
+11,040 messages a second on a Friday and peaks near 18,000 (ADR 0008). The host had cores to
+spare: of the 4.5 it was given, 2 were idle.
 
 ADR 0007 named the way out: lanes, "a partition per group of markets, chosen by capture,
 so a market never changes partition".
@@ -53,27 +53,28 @@ so a market never changes partition".
   from Docker's restarts.
 - **A faster host:** Contabo's Performance line costs about twice as much. It stays the
   fallback (ADR 0016).
-- **Fewer markets:** the $10,000+ markets are 45% of updates. Dropping the rest would
-  drop the thin markets that the thin-books question is about.
+- **Fewer markets:** the $10,000+ markets are 45% of updates
+  ([measured](../../measurements/2026-12-18-by-market-30min.json)). Dropping the rest would drop
+  the thin markets that the thin-books question is about.
 
 ## Measured on the host
-Two lanes, deployed 2026-12-22, about 5 minutes after the start (17:29 UTC, from the
-host's Prometheus), against one lane that morning (ADR 0016) at a similar load:
+The server's first two hours with one lane, and its first two with two, on 2026-12-22
+([both saved](../../measurements/2026-12-22-host-lanes.json)):
 
-| | One lane (15:08 UTC) | Two lanes (17:29 UTC) |
+| | One lane | Two lanes |
 | --- | --- | --- |
-| Frames a second | 7,409 | 7,226 (3,489 and 3,737) |
-| Capture's CPU, per process | ~1 core | 0.67 and 0.69 cores |
-| Normalizer's CPU, per process | ~1 core | 0.46 and 0.49 cores |
-| Normalizer behind the newest record | 12.9 s | 0.13 s and 0.20 s |
-| p99 receive to processed | 29.5 s | 1.75 s and 1.69 s (window still holds the start) |
-| p99 receive to broker | 2.44 s | 0.29 s and 0.35 s |
-| Host CPU in use (all modes but idle) | 2.3 cores | 2.8 cores |
+| When, UTC | 15:00 to 17:00 ([51627350773](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51627350773)) | 17:30 to 19:30 ([51627377884](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51627377884)) |
+| Frames a second | 6,848 | 7,638 (3,872 and 3,766) |
+| Capture's CPU, per process | 0.97 cores | 0.71 and 0.71 |
+| Normalizer's CPU, per process | 0.96 cores | 0.56 and 0.59 |
+| Records that took the normalizer more than 5 s | 15% | 0.5% and 0.5% |
+| Its p99 delay | between 10 and 30 s | between 2 and 5 s, both |
+| p99 receive to broker | 1.7 s | 0.9 and 0.8 s |
+| Host CPU in use (all modes but idle) | 2.5 cores | 2.7 cores |
 
-Splitting cost CPU: capture used ~190 µs a frame per lane, against ~135 µs when one
-process did all of it, and the host's busy time rose by about half a core. Each process
-now has room, but not twice the room: at about 5,000 frames a second per lane, capture
-would fill a core again, so the feed's peaks can still push it to its limit.
+Splitting cost CPU: capture used about 185 µs a frame per lane, against 142 when one process did
+all of it. Each process now has room, but not twice the room: at about 5,400 frames a second per
+lane, capture would fill a core again, so the feed's peaks can still push it to its limit.
 
 **The first evening** (Tuesday 2026-12-22,
 [both windows](../../measurements/2026-12-22-host-evening.json)) reached 13,019 frames a second

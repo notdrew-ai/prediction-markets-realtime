@@ -40,12 +40,14 @@ firewall lets in SSH only, and every service port stays bound to 127.0.0.1
   disks are SSDs, not NVMe, so throughput and lag are measured on the host, not assumed.
 - Retention (ADR 0003) was sized for 200 GB; the DiskSpace alerts (70% and 85%) say
   if the host's real rates differ.
-- **First measurement on the host** (2026-12-22, 15:08 UTC, ~10 minutes after start, at
-  7,409 frames a second): capture and the normalizer each used about one full core, and
-  the normalizer ran 12.9 s behind the newest record (p99 receive to processed 29.5 s),
-  where the runners stayed near a second at twice the rate. The host's CPU counters add up
-  to ~3.9 of its 6 cores, with steal reported as 0, so part of each second never reaches
-  the VM. One process per core is the limit, and the feed's evening peaks are about twice
+- **The first two hours on the host** (2026-12-22, one lane, 6,848 frames a second,
+  [51627350773](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51627350773),
+  [saved](../../measurements/2026-12-22-host-lanes.json)): capture and the normalizer each used
+  about one full core, and 15% of the records took the normalizer more than 5 s. On a runner, 99%
+  were stored within 1.4 s at twice the rate
+  ([50430117746](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50430117746)).
+  The host's CPU counters add up to 4.5 of its 6 cores, with steal reported as 0, so part of each
+  second never reaches the VM. One process per core is the limit, and the feed's evening peaks are about twice
   this rate: the fix is ADR 0007's scale-out path, lanes, or a faster host.
 - **The CPU it gets has a rhythm** (first night, 12 hours,
   [51415685676](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51415685676),
