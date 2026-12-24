@@ -246,13 +246,48 @@ def test_no_pong_closes_and_reconnects():
             return conn, sink
 
     conn, sink = asyncio.run(scenario())
-    assert any(reason.startswith("4000 no PONG") for reason in conn.closes)
+    assert "4000 no PONG, nothing arrived" in conn.closes
     # The gap began when the last frame came in, not when capture gave up on the connection
     records = sink.records
     closed = next(n for n, r in enumerate(records) if b'"closed"' in r.payload)
     last = max(r.recv_ns for r in records[:closed] if r.kind == DATA)
     assert json.loads(records[closed].payload)["last_recv_ns"] == last
     assert records[closed].recv_ns - last > 100_000_000
+
+
+def closed_for(script):
+    """Why a connection whose server never answers a PING was closed."""
+
+    async def scenario():
+        async with FakeMarketChannel(pong=False, script=script) as server:
+            conn = Connection(
+                "c000", ["t1"], MemorySink(), url=server.url, heartbeat_s=0.05, pong_timeout_s=1.0
+            )
+            await run_until(conn, asyncio.Event(), lambda: conn.closes)
+        return set(conn.closes) - {"stopped"}
+
+    return asyncio.run(scenario())
+
+
+def test_a_connection_that_sends_everything_but_pongs_is_told_apart():
+    async def frames(ws):
+        while True:
+            await ws.send("[]")
+            await asyncio.sleep(0.02)
+
+    assert closed_for(frames) == {"4000 no PONG, but other frames"}
+
+
+def test_packets_that_never_make_a_frame_are_told_apart():
+    """What a capture too slow to read would look like: the kernel has packets, capture nothing."""
+
+    async def trickle(ws):
+        ws.transport.write(b"\x82\x7f" + (1 << 20).to_bytes(8, "big"))  # a binary frame of 1 MB, unfinished
+        while not ws.transport.is_closing():
+            ws.transport.write(b".")
+            await asyncio.sleep(0.02)
+
+    assert closed_for(trickle) == {"4000 no PONG, packets not read"}
 
 
 def test_a_pong_counts_as_hearing_from_a_quiet_connection():
