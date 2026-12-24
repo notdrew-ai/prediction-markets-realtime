@@ -1,10 +1,9 @@
 """What each market paid, asked from the Gamma API once the market has left the listing.
 
 The market channel announces a result (``market_resolved``) once, on the one connection that
-follows the market. If that connection is down for those seconds, or capture is restarting, or
-the listing dropped the market first and capture unsubscribed it, the announcement is gone. And
-it names a winner, which not every market has: one on a match that was called off pays each side
-what it last traded at.
+follows the market. If that connection is down for those seconds, or capture is restarting, the
+announcement is gone. And it names a winner, which not every market has: one on a match that was
+called off pays each side what it last traded at.
 
 So when a market leaves the listing, capture asks for it by id, after every listing until it's
 resolved, and writes what each outcome paid to the raw topic: ``results`` control records, on the

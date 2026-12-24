@@ -237,7 +237,7 @@ def stored(ch: ClickHouseHttp, table: str, ids: dict[str, str]) -> tuple[int, in
 
 def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
     ch = clickhouse()
-    assert apply_schema(ch) == 16
+    assert apply_schema(ch) == 17
     apply_schema(ch)  # idempotent
 
     tag = uuid.uuid4().hex[:8]
