@@ -261,9 +261,42 @@ def more():
     return out
 
 
+def first_sight(minutes):
+    """Is what a market paid already final when the listing first shows it closed?"""
+    first, began = {}, time.time()
+    known = {str(m["id"]) for m in get(closed="true", order="closedTime", ascending="false", limit=100)["markets"]}
+    while time.time() - began < minutes * 60:
+        body = get(closed="true", order="closedTime", ascending="false", limit=100)
+        now = time.time()
+        for m in body["markets"]:
+            i = str(m["id"])
+            if i not in known and i not in first:
+                first[i] = (now, m)
+        time.sleep(10)
+    time.sleep(120)
+    last, ids = {}, sorted(first)
+    for at in range(0, len(ids), 100):
+        for m in get(id=ids[at : at + 100], closed="any", limit=100)["markets"]:
+            last[str(m["id"])] = m
+    same = [i for i in ids if i in last and prices(first[i][1]) == prices(last[i])]
+    return {
+        "minutes": minutes,
+        "closed_meanwhile": len(first),
+        "same_prices_at_the_end": len(same),
+        "changed": [[first[i][1].get("outcomePrices"), last.get(i, {}).get("outcomePrices"), shape(first[i][1])] for i in ids if i not in same][:20],
+        "shapes_at_first_sight": collections.Counter(f"{m.get('resolutionStatus')} {shape(m)}" for _, m in first.values()).most_common(),
+        "seconds_from_closed_to_first_sight": spread([t - when(m.get("closedTime")) for t, m in first.values() if m.get("closedTime")]),
+    }
+
+
 if __name__ == "__main__":
-    print(json.dumps(more(), indent=1, default=str), flush=True)
-    sys.exit()
-    print(json.dumps(shapes(), indent=1, default=str), flush=True)
-    if len(sys.argv) > 1:
-        print(json.dumps(asyncio.run(watch(float(sys.argv[1]))), indent=1, default=str), flush=True)
+    old = []
+    for page in range(5):
+        end = get(closed="true", limit=100, order="volumeNum", ascending="false", end_date_min="2025-05-01T00:00:00Z",
+                  end_date_max="2025-06-05T00:00:00Z", tag_id=100350, **({} if not page else {"after_cursor": cursor}))
+        cursor = end.get("next_cursor")
+        old += [[m["id"], m.get("question"), m.get("outcomePrices"), m.get("closedTime"), m.get("conditionId")] for m in end["markets"] if prices(m) == [1.0, 0.0]]
+        if not cursor:
+            break
+    print(json.dumps(old[:12], indent=1), flush=True)
+    print(json.dumps(first_sight(float(sys.argv[1])), indent=1, default=str), flush=True)
