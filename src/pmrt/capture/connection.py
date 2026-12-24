@@ -2,7 +2,8 @@
 
 The connection reads frames as bytes (no decoding, no parsing), numbers them, and
 hands them to the sink. It sends the text ``PING`` every 10 seconds, as the market
-channel expects, and treats 30 seconds without a ``PONG`` as a dead connection. When
+channel expects, and treats 30 seconds without a ``PONG`` as a dead connection. Before it gives
+that one up, it asks the kernel what still arrived, so the gap says whose silence it was. When
 the server closes it (the 5-hour run saw 77 "1001 server shutting down" closes) or the
 network fails, it reconnects with exponential backoff and jitter, starts a new
 session, and subscribes to its whole token set again, which makes the server resend
@@ -23,7 +24,9 @@ import contextlib
 import functools
 import logging
 import random
+import socket
 import ssl
+import struct
 import time
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -41,6 +44,7 @@ WS_URL = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
 USER_AGENT = "pmrt-capture/0.1 (+https://github.com/notdrew-ai)"
 PONG = b"PONG"
 ABNORMAL = 1006  # the close code for a connection that ended without a close frame
+LAST_DATA_RECV = 52  # where Linux's struct tcp_info has the ms since the last packet with data
 
 
 def subscribe_message(tokens: Iterable[str], *, custom_features: bool = True) -> str:
@@ -59,6 +63,23 @@ def operation_message(tokens: Iterable[str], operation: str) -> str:
 def _tls() -> ssl.SSLContext:
     """One context for every connection: loading the CA certificates takes milliseconds."""
     return ssl.create_default_context()
+
+
+def silence(ws: WSTransport, heard_s: float, quiet_s: float) -> str:
+    """Why a connection hasn't answered for ``quiet_s``, as far as this side can tell. ``heard_s``:
+    how long ago capture read anything from it. If the kernel had no packet either, the silence came
+    from the network or from the other side. If it had, capture didn't get around to reading it."""
+    try:
+        info = ws.underlying_transport.get_extra_info("socket").getsockopt(
+            socket.IPPROTO_TCP, socket.TCP_INFO, 256
+        )
+        packet_s = struct.unpack_from("I", info, LAST_DATA_RECV)[0] / 1000
+    except (AttributeError, OSError, struct.error):  # not Linux, or the socket is gone
+        return "4000 no PONG"
+    long = 0.8 * quiet_s
+    if packet_s > long:
+        return "4000 no PONG, nothing arrived"
+    return "4000 no PONG, packets not read" if heard_s > long else "4000 no PONG, but other frames"
 
 
 class _Reader(WSListener):
@@ -269,8 +290,10 @@ class Connection:
             if ws.is_disconnected:
                 return
             if time.monotonic() - self.last_pong > self.pong_timeout_s:
-                log.warning("%s: no PONG for %.0f s, closing", self.name, self.pong_timeout_s)
-                ending.append("4000 no PONG")
+                heard_ns = max(self.last_frame_ns, self.last_pong_ns)
+                reason = silence(ws, (self.clock_ns() - heard_ns) / 1e9, self.pong_timeout_s)
+                log.warning("%s: %s for %.0f s, closing", self.name, reason, self.pong_timeout_s)
+                ending.append(reason)
                 ws.disconnect(graceful=False)  # it doesn't answer, so don't wait for it
                 return
             ws.send(WSMsgType.TEXT, "PING")

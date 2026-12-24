@@ -64,8 +64,10 @@ which; another lane streaming doesn't hide it).
 More than 10% of the WebSocket connections have been closed for 2 minutes. Capture
 reconnects with backoff, so this means reconnecting keeps failing.
 
-- Closes by reason (Grafana, or `pmrt_capture_closes_total`): `1006` is the network, `4000
-  no PONG` a stalled connection, others come from the server.
+- Closes by reason (Grafana, or `pmrt_capture_closes_total`): `1006` is the network, and others
+  come from Polymarket's server. `4000 no PONG` is a connection that stopped answering for 30
+  seconds, and says what still arrived meanwhile. `nothing arrived`: the network, or Polymarket.
+  `packets not read`: capture is short of CPU. `but other frames`: Polymarket only skipped the answers.
 - Check the host's network and Polymarket's status.
 
 ## CaptureOverflowing
