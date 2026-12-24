@@ -290,13 +290,27 @@ def first_sight(minutes):
 
 
 if __name__ == "__main__":
-    old = []
-    for page in range(5):
-        end = get(closed="true", limit=100, order="volumeNum", ascending="false", end_date_min="2025-05-01T00:00:00Z",
-                  end_date_max="2025-06-05T00:00:00Z", tag_id=100350, **({} if not page else {"after_cursor": cursor}))
-        cursor = end.get("next_cursor")
-        old += [[m["id"], m.get("question"), m.get("outcomePrices"), m.get("closedTime"), m.get("conditionId")] for m in end["markets"] if prices(m) == [1.0, 0.0]]
+    found, cursor = [], None
+    for _ in range(8):
+        page = {} if cursor is None else {"after_cursor": cursor}
+        body = get(closed="true", limit=100, order="volumeNum", ascending="false", end_date_min="2025-05-01T00:00:00Z",
+                   end_date_max="2025-07-15T00:00:00Z", tag_id=100350, **page)
+        cursor = body.get("next_cursor")
+        for m in body["markets"]:
+            if prices(m) == [1.0, 0.0] or (prices(m) and sorted(prices(m)) != [0.0, 1.0]):
+                found.append([m["id"], m.get("question"), m.get("outcomes"), m.get("outcomePrices"), m.get("closedTime"), m.get("conditionId"), m.get("umaResolutionStatus"), m.get("resolutionStatus")])
         if not cursor:
             break
-    print(json.dumps(old[:12], indent=1), flush=True)
-    print(json.dumps(first_sight(float(sys.argv[1])), indent=1, default=str), flush=True)
+    print(json.dumps(found[:14], indent=1), flush=True)
+    called_off = []
+    cursor = None
+    for _ in range(60):
+        page = {} if cursor is None else {"after_cursor": cursor}
+        body = get(closed="true", limit=100, order="closedTime", ascending="false", **SOCCER_MATCH_WINNERS, **page)
+        cursor = body.get("next_cursor")
+        for m in body["markets"]:
+            if prices(m) and sorted(prices(m)) != [0.0, 1.0]:
+                called_off.append([m["id"], m.get("question"), m.get("outcomePrices"), m.get("closedTime"), m.get("conditionId"), m.get("umaResolutionStatus"), m.get("resolutionStatus"), m.get("fallbackResolutionType")])
+        if not cursor:
+            break
+    print(json.dumps(called_off[-12:], indent=1), flush=True)
