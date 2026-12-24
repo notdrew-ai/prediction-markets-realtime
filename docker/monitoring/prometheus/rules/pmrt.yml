@@ -117,6 +117,14 @@ groups:
         annotations:
           summary: "Capture hasn't refreshed the market list for 30 minutes"
           runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#universerefreshstale
+      - alert: ResultsOverdue # usually a handful, gone after the next listing
+        expr: sum(pmrt_capture_results_waiting) > 100
+        for: 2h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Over 100 markets closed and capture can't find out what they paid"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#resultsoverdue
 
   - name: pmrt-normalizer
     rules:

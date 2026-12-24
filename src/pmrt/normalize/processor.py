@@ -337,6 +337,13 @@ class Processor:
                     self._evict(asset)
         elif event == "markets":
             self._markets(control.get("markets"), recv_ns // 1_000_000)
+        elif event == "results":
+            for market in control.get("markets") or ():
+                row = derived.market_closed(market)
+                if row is None:
+                    self.counts["bad_market_records"] += 1
+                else:
+                    self._emit("lifecycle", row)
 
     def _markets(self, markets: Any, listed_ms: int) -> None:
         """Capture's listing (see ``pmrt.capture.listing``): one row per outcome token,

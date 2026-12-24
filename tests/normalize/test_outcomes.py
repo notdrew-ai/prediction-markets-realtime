@@ -1,10 +1,11 @@
-"""Capture's listing becomes one row per outcome token, with its market's names."""
+"""Capture's listing becomes one row per outcome token, with its market's names, and one row
+per market that closed, with what each outcome paid."""
 
 from __future__ import annotations
 
 import orjson
 
-from pmrt.capture.frames import CONTROL
+from pmrt.capture.frames import CONTROL, DATA
 from pmrt.normalize import derived
 from pmrt.normalize.processor import Processor
 
@@ -70,3 +71,68 @@ def test_iso_times():
     assert derived.iso_ms("2026-12-18") == 1_797_552_000_000  # midnight UTC
     assert derived.iso_ms("soon") is None
     assert derived.iso_ms(None) is None
+
+
+CLOSED = {
+    "id": "9",
+    "condition_id": "0xm",
+    "tokens": ["t1", "t2"],
+    "outcomes": ["Lakers", "Celtics"],
+    "paid": ["0", "1"],
+    "closed": "2026-12-18 05:31:07.25+00",
+}
+
+
+def closed_rows(*markets):
+    rows: list = []
+    p = Processor(lambda kind, row: rows.append((kind, row)))
+    p.record("listing", CONTROL, orjson.dumps({"event": "results", "markets": markets}), 1)
+    return p, rows
+
+
+def test_a_closed_market_gets_a_row_with_what_each_outcome_paid():
+    _, rows = closed_rows(CLOSED)
+    assert rows == [
+        (
+            "lifecycle",
+            {
+                "id": derived.event_id("lifecycle", "market_closed", "0xm"),
+                "kind": "market_closed",
+                "market": "0xm",
+                "ts": 1_797_571_867_250,
+                "assets_ids": ["t1", "t2"],
+                "outcomes": ["Lakers", "Celtics"],
+                "winning_asset_id": "t2",
+                "winning_outcome": "Celtics",
+                "payouts": [0, 1_000_000],
+            },
+        )
+    ]
+
+
+def test_a_match_that_was_called_off_has_no_winner():
+    _, [(_, row)] = closed_rows({**CLOSED, "paid": ["0.69", "0.31"]})
+    assert row["payouts"] == [690_000, 310_000]
+    assert row["winning_asset_id"] is None and row["winning_outcome"] is None
+
+
+def test_the_result_is_a_row_of_its_own_next_to_the_announcement():
+    rows: list = []
+    p = Processor(lambda kind, row: rows.append(row))
+    event = {"event_type": "market_resolved", "id": "9", "market": "0xm", "winning_asset_id": "t2"}
+    p.record("c0", DATA, orjson.dumps(event), 1)
+    for _ in range(2):  # written again after a restart
+        p.record("listing", CONTROL, orjson.dumps({"event": "results", "markets": [CLOSED]}), 2)
+    assert [row["kind"] for row in rows] == ["market_resolved", "market_closed", "market_closed"]
+    assert rows[0]["id"] != rows[1]["id"] and rows[1] == rows[2]
+
+
+def test_results_that_do_not_line_up_are_counted_and_skipped():
+    p, rows = closed_rows(
+        "not a market",
+        {**CLOSED, "paid": ["1"]},
+        {**CLOSED, "paid": ["1", None]},
+        {**CLOSED, "tokens": [], "outcomes": [], "paid": []},
+        {**CLOSED, "condition_id": None},
+    )
+    assert rows == [] and p.counts["bad_market_records"] == 5

@@ -57,3 +57,23 @@ SELECT
     uniqExactIf(market, question LIKE 'Will % win on 20%') AS soccer_resolved,
     uniqExactIf(market, question LIKE 'Will % win on 20%' AND shown IS NOT NULL) AS soccer_with_a_price_then
 FROM pm.resolved_markets GROUP BY hours_before ORDER BY hours_before DESC"
+
+ask "What markets paid, by the day they resolved (UTC). announced: on the market channel, which can be
+missed. listed: by Polymarket's API once closed, which capture asks for (ADR 0029). paid_otherwise: no
+side won, such as a match that was called off" "
+SELECT
+    toDate(fromUnixTimestamp64Milli(resolved_ts, 'UTC')) AS day,
+    count() AS resolved, countIf(announced AND listed) AS announced_and_listed,
+    countIf(listed AND NOT announced) AS only_listed, countIf(announced AND NOT listed) AS only_announced,
+    countIf(listed AND winner IS NULL) AS paid_otherwise,
+    countIf(announced AND listed AND announced_winner != winner) AS different_winner
+FROM
+(
+    SELECT
+        market, max(kind = 'market_resolved') AS announced, max(kind = 'market_closed') AS listed,
+        anyIf(winning_asset_id, kind = 'market_closed') AS winner,
+        anyIf(winning_asset_id, kind = 'market_resolved') AS announced_winner,
+        assumeNotNull(min(ts)) AS resolved_ts
+    FROM pm.lifecycle FINAL WHERE kind IN ('market_resolved', 'market_closed') GROUP BY market
+)
+GROUP BY day HAVING day >= toDate(now('UTC')) - 7 ORDER BY day"

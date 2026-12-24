@@ -163,6 +163,18 @@ jobs:
                     sum(missing) AS missing_updates
              FROM pm.gaps FINAL GROUP BY kind, reason ORDER BY kind, reason FORMAT JSONEachRow" > out/gaps.json || true
 
+      - name: Markets that resolved meanwhile, and who said so
+        # Announced on the market channel, and listed by the API once closed. While capture is down
+        # an announcement is missed, so some should be listed only (ADR 0029).
+        if: always()
+        run: |
+          set -a; source ./.env; set +a
+          curl -fsS -u "$CLICKHOUSE_USER:$CLICKHOUSE_PASSWORD" http://127.0.0.1:8123/ --data-binary \
+            "SELECT announced, listed, count() AS markets FROM (
+               SELECT market, max(kind = 'market_resolved') AS announced, max(kind = 'market_closed') AS listed
+               FROM pm.lifecycle FINAL WHERE kind IN ('market_resolved', 'market_closed') GROUP BY market
+             ) GROUP BY announced, listed ORDER BY ALL FORMAT JSONEachRow" > out/results.json || true
+
       - name: Summary
         if: always()
         run: |
@@ -170,7 +182,7 @@ jobs:
           for f in out/verify-*.json out/store.json out/dlq.json out/pipeline.json out/monitoring-metrics.json out/monitoring-alerts.json; do
             echo "== $f"; jq -c . "$f" 2>/dev/null || true
           done
-          echo "== out/gaps.json"; cat out/gaps.json 2>/dev/null || true
+          for f in out/gaps.json out/results.json; do echo "== $f"; cat "$f" 2>/dev/null || true; done
           {
             echo '## Chaos test'
             echo '```'

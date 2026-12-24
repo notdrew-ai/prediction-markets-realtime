@@ -55,6 +55,12 @@ class Metrics:
         self.universe_refresh = Gauge(
             "universe_refresh_timestamp_seconds", "Last universe refresh", namespace=NAMESPACE, registry=r
         )
+        self.results_waiting = Gauge(
+            "results_waiting",
+            "Markets that left the listing and have no result yet",
+            namespace=NAMESPACE,
+            registry=r,
+        )
 
     def serve(self, port: int, addr: str = "0.0.0.0") -> None:  # noqa: S104 (inside the container network)
         serve(self.registry, port, addr)

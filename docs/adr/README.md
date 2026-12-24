@@ -33,3 +33,4 @@ costs, and the measurement behind it. Numbers link to the run they come from.
 | [0026](0026-commit-when-delivered.md) | The normalizer goes on while the broker takes its rows in, and commits once it has them |
 | [0027](0027-five-on-the-way.md) | Capture has at most five messages on their way to the broker, and larger ones while it's slow |
 | [0028](0028-after-the-slow-half-minute.md) | The rows a minute leaves behind are written once the server's slow half minute is over |
+| [0029](0029-results-from-the-listing.md) | What a market paid is asked for once it has closed, so a missed announcement loses no result |

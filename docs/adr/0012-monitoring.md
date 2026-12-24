@@ -13,7 +13,7 @@ that fire with nobody acting on them for days.
 - The services already count what matters, so collectors read those counts when
   Prometheus scrapes. The CPU-bound normalizer pays nothing per record. Each service also
   exports its process's CPU and memory.
-- 28 alerts, each with a runbook section (`docs/runbook.md`). Inhibition keeps one cause
+- 29 alerts, each with a runbook section (`docs/runbook.md`). Inhibition keeps one cause
   to one alert.
 - Tested four ways:
   - promtool unit tests. Every alert fires in at least one of them.

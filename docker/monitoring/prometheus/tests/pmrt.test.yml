@@ -510,6 +510,36 @@ tests:
               summary: "1% of records take more than 5 s from capture to the broker"
               runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#capturedeliveryslow
 
+  - name: over 100 markets without a result for 2 hours, both lanes together
+    interval: 1m
+    input_series:
+      - series: 'pmrt_capture_results_waiting{job="capture", instance="capture:9108", lane="0"}'
+        values: "4x9 60x200"
+      - series: 'pmrt_capture_results_waiting{job="capture", instance="capture-lane1:9108", lane="1"}'
+        values: "3x9 50x200"
+    alert_rule_test:
+      - eval_time: 129m
+        alertname: ResultsOverdue
+        exp_alerts: []
+      - eval_time: 131m
+        alertname: ResultsOverdue
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Over 100 markets closed and capture can't find out what they paid"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#resultsoverdue
+
+  - name: all that closed during a day's outage are found by the first listing after it
+    interval: 1m
+    input_series:
+      - series: 'pmrt_capture_results_waiting{job="capture", instance="capture:9108", lane="0"}'
+        values: "2x9 3000x9 2x200"
+    alert_rule_test:
+      - eval_time: 180m
+        alertname: ResultsOverdue
+        exp_alerts: []
+
   - name: a market list that's 30 minutes old fires after 5 more; the other lane's is newer
     interval: 15s
     input_series:

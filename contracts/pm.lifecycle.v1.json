@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/notdrew-ai/prediction-markets-realtime/contracts/pm.lifecycle.v1.json",
   "title": "pm.lifecycle.v1",
-  "description": "A market's lifecycle: created (kept once), resolved, or its tick size changed.",
+  "description": "A market's lifecycle: created (kept once), resolved (as announced), closed (what it paid, as listed), or its tick size changed.",
   "oneOf": [
     {
       "type": "object",
@@ -109,6 +109,77 @@
             "string",
             "null"
           ]
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "market",
+        "ts",
+        "assets_ids",
+        "outcomes",
+        "winning_asset_id",
+        "winning_outcome",
+        "payouts"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "market": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ts": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "kind": {
+          "const": "market_closed"
+        },
+        "assets_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "outcomes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "winning_asset_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "winning_outcome": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "payouts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          }
         }
       }
     },

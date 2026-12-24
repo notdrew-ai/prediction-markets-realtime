@@ -99,6 +99,18 @@ aren't being subscribed. Usually Polymarket's Gamma API is failing.
 
 - `docker compose logs capture | grep -i universe`.
 
+## ResultsOverdue
+
+More than 100 markets have closed, and for two hours capture hasn't found out what they paid. It
+asks Polymarket's Gamma API for each of them after every listing
+([ADR 0029](adr/0029-results-from-the-listing.md)). Results announced on the market channel are
+still stored, so what's missing is those that were missed there.
+
+- `docker compose logs capture | grep -i result`: is the API refusing the question, or down?
+- If it answers, a field may have changed: `paid` in `src/pmrt/capture/results.py` says which it reads.
+- Nothing is lost while this lasts. The list is kept for 30 days, restarts included, and all of it is
+  asked for again every 5 minutes.
+
 ## NormalizerBehind
 
 The newest record a lane's normalizer has processed was received by capture more than 2
