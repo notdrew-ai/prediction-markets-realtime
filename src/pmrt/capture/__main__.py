@@ -32,6 +32,7 @@ from pmrt.capture import universe_cache
 from pmrt.capture.connection import WS_URL
 from pmrt.capture.listing import ListingRecorder
 from pmrt.capture.metrics import Metrics
+from pmrt.capture.results import ResultRecorder
 from pmrt.capture.service import CaptureService
 from pmrt.capture.sinks import KafkaSink, MemorySink, Sink
 
@@ -119,7 +120,12 @@ def make_sink(args: argparse.Namespace, metrics: Metrics) -> Sink:
 
 
 def summarize(
-    service: CaptureService, sink: Sink, pending: int, started: float, listing: ListingRecorder | None = None
+    service: CaptureService,
+    sink: Sink,
+    pending: int,
+    started: float,
+    listing: ListingRecorder | None = None,
+    results: ResultRecorder | None = None,
 ) -> dict[str, Any]:
     sessions = []
     for conn in service.connections:
@@ -135,6 +141,7 @@ def summarize(
         "started_from_saved_universe": service.started_from_cache,
         "resumed_saved_plan": service.resumed_plan,
         "markets_named": listing.markets_written if listing is not None else 0,
+        "results_written": results.results_written if results is not None else 0,
         "sessions": sessions,
         "records_numbered": sum(s["last_seq"] for s in sessions),
         "sink": sink.stats(),
@@ -179,16 +186,26 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
                 args.lanes,
                 len(universe.tokens),
             )
+        if universe.market_info:
+            results.look(universe.market_info)
         return universe
 
     listing = ListingRecorder(sink)
+    results = ResultRecorder(
+        sink,
+        listing.session,
+        path=args.universe_cache and args.universe_cache.with_name("waiting-for-results.json"),
+        lanes=args.lanes,
+        lane=args.lane,
+    )
 
     def on_planned(universe: measure.Universe, plan: list[list[str]]) -> None:
-        """Record the names of new or changed markets in the raw topic, and save each
-        listing the service applied, with each connection's tokens."""
-        named = listing.record(universe)
-        if named:
-            log.info("named %d new or changed markets in the raw topic", named)
+        """Record the names of new or changed markets, and what the closed ones paid, in the
+        raw topic, and save each listing the service applied, with each connection's tokens."""
+        named, resolved = listing.record(universe), results.record()
+        metrics.results_waiting.set(results.overdue())
+        if named or resolved:
+            log.info("named %d new or changed markets, and wrote %d results", named, resolved)
         if args.universe_cache and universe.tokens:
             try:
                 universe_cache.save(
@@ -244,7 +261,7 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
     await service.run(stop)
     pending = await asyncio.to_thread(sink.flush, args.flush_timeout_s)
     summary = {"lanes": args.lanes, "lane": args.lane, "topic": args.topic}
-    summary |= summarize(service, sink, pending, started, listing)
+    summary |= summarize(service, sink, pending, started, listing, results)
     log.info("stopped: %s", json.dumps({k: v for k, v in summary.items() if k != "sessions"}))
     return summary
 

@@ -10,8 +10,8 @@
 --
 -- Retention is sized for one 200 GB disk (ADR 0020): top of book 21 days, per-minute depth
 -- 30, 15-minute books 14. Trades, gaps, lifecycle events, names and the hourly liquidity
--- are small and kept. A TTL changes in two places: the CREATE, for a fresh database, and
--- an ALTER after it, for the live one (ClickHouse does nothing if it's already that).
+-- are small and kept. A TTL or a column changes in two places: the CREATE, for a fresh database,
+-- and an ALTER after it, for the live one (ClickHouse does nothing if it's already that).
 --
 -- The three big tables (tob, depth_1m, books_15m) don't store the row id: their sorting
 -- key is the same identity the id is computed from, and a 128-bit random id would be
@@ -132,6 +132,9 @@ CREATE TABLE IF NOT EXISTS pm.gaps
 ENGINE = ReplacingMergeTree(_inserted)
 ORDER BY (kind, id);
 
+-- A market's result is here twice (ADR 0029): as announced on the market channel
+-- ('market_resolved', which can be missed) and as listed once it's closed ('market_closed').
+-- Only the listing says what a share of each outcome paid: `payouts`, in the order of assets_ids.
 CREATE TABLE IF NOT EXISTS pm.lifecycle
 (
     id FixedString(32),
@@ -144,6 +147,7 @@ CREATE TABLE IF NOT EXISTS pm.lifecycle
     outcomes Array(String),
     winning_asset_id Nullable(String),
     winning_outcome Nullable(String),
+    payouts Array(UInt32),
     asset_id Nullable(String),
     old_tick_size Nullable(String),
     new_tick_size Nullable(String),
@@ -151,6 +155,8 @@ CREATE TABLE IF NOT EXISTS pm.lifecycle
 )
 ENGINE = ReplacingMergeTree(_inserted)
 ORDER BY (kind, market, id);
+
+ALTER TABLE pm.lifecycle ADD COLUMN IF NOT EXISTS payouts Array(UInt32) AFTER winning_outcome;
 
 -- What each outcome token's market is called, from capture's listing: one row per token.
 -- A newer listing replaces the row (the version is when it was listed, so a late
@@ -398,20 +404,32 @@ INNER JOIN
 -- time, from tables that never expire. `shown` is the price Polymarket displays: the midpoint,
 -- or the last trade when the spread is over 10 cents or a side is empty. Prices are
 -- millionths of a dollar. NULLs mean the platform has no book from that time.
+-- `payout` is what a share of the outcome paid in the end, and `won` is NULL if that was neither
+-- everything nor nothing: a match that was called off pays each side what it last traded at.
 CREATE OR REPLACE VIEW pm.resolved_markets AS
 WITH
-    resolved AS
+    resolved AS -- what the listing says it paid, or else who won as announced
     (
-        SELECT market, winning_asset_id, ts AS resolved_ts
+        SELECT
+            market,
+            anyIf(mapFromArrays(assets_ids, payouts), kind = 'market_closed') AS paid,
+            anyIf(winning_asset_id, kind = 'market_resolved') AS announced,
+            coalesce(anyIf(ts, kind = 'market_closed'), anyIf(ts, kind = 'market_resolved')) AS resolved_ts
         FROM pm.lifecycle FINAL
-        WHERE kind = 'market_resolved'
+        WHERE kind IN ('market_closed', 'market_resolved')
+        GROUP BY market
     ),
     outcome_at AS
     (
         SELECT
             o.market AS market, o.asset_id AS asset_id, o.outcome AS outcome, o.question AS question,
             o.event AS event, o.group_title AS group_title, o.slug AS slug, o.category AS category,
-            o.end_ts AS end_ts, r.resolved_ts AS resolved_ts, r.winning_asset_id AS winning_asset_id,
+            o.end_ts AS end_ts, r.resolved_ts AS resolved_ts,
+            multiIf(
+                mapContains(r.paid, o.asset_id), r.paid[o.asset_id],
+                r.announced IS NULL, NULL,
+                o.asset_id = r.announced, 1000000, 0
+            ) AS payout,
             hours_before,
             intDiv(o.end_ts - hours_before * 3600000, 3600000) * 3600000 AS hour
         FROM (SELECT * FROM pm.outcomes FINAL) AS o
@@ -421,7 +439,7 @@ WITH
 SELECT
     t.market AS market, t.event AS event, t.question AS question, t.group_title AS group_title,
     t.slug AS slug, t.category AS category, t.asset_id AS asset_id, t.outcome AS outcome,
-    t.asset_id = t.winning_asset_id AS won,
+    multiIf(t.payout = 1000000, true, t.payout = 0, false, NULL) AS won, t.payout AS payout,
     fromUnixTimestamp64Milli(t.end_ts, 'UTC') AS ends,
     fromUnixTimestamp64Milli(t.resolved_ts, 'UTC') AS resolved,
     t.hours_before AS hours_before,

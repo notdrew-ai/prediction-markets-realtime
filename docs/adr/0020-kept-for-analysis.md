@@ -25,8 +25,8 @@ heading for 87% of the disk, past the critical alert at 85%.
   that was moved is made up for by the next one.
 - **`pm.resolved_markets`:** the one query. For every resolved market, both outcomes at the
   four times: the hourly numbers, the full book, the price Polymarket showed (the midpoint,
-  or the last trade when the spread is over 10 cents or a side is empty), and who won. It
-  reads only tables that never expire.
+  or the last trade when the spread is over 10 cents or a side is empty), and what it paid
+  ([ADR 0029](0029-results-from-the-listing.md)). It reads only tables that never expire.
 
 **The last trade price comes from the trades.** A snapshot has one too, but it's one number for
 both outcomes, in the terms of either: after a trade at 40 cents both might say 0.40, or both

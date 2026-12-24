@@ -96,10 +96,15 @@ jobs:
       - name: Capture, with the normalizer and the sink running alongside
         # One capture and one normalizer per lane. The normalizers stop 45 s after their last
         # raw record and the sink 120 s after its last batch, so they drain everything
-        # capture wrote before the checks below.
+        # capture wrote before the checks below. Capture starts with three markets on its list of
+        # results to ask for, as if they had closed while it was down: they were decided long ago.
         run: |
           set -a; source ./.env; set +a
           mkdir -p out
+          for ((lane = 0; lane < LANES; lane++)); do
+            mkdir "out/state-$lane"
+            echo '{"506747": 0, "507286": 0, "7865141": 0}' > "out/state-$lane/waiting-for-results.json"
+          done
           normalizers=() captures=()
           for ((lane = 0; lane < LANES; lane++)); do
             /usr/bin/time -v -o "out/time-normalizer-$lane.txt" .venv/bin/python -m pmrt.normalize \
@@ -115,6 +120,7 @@ jobs:
             /usr/bin/time -v -o "out/time-capture-$lane.txt" .venv/bin/python -m pmrt.capture \
               --brokers "$KAFKA_BROKERS" --lanes "$LANES" --lane "$lane" --minutes "$MINUTES" \
               --volume-min "$VOLUME_MIN" --metrics-port 0 --summary-out "out/capture-$lane.json" \
+              --universe-cache "out/state-$lane/universe.json" \
               > "out/capture-$lane.log" 2>&1 &
             captures+=($!)
           done
@@ -158,6 +164,27 @@ jobs:
           uv run python -m pmrt.verify_store --brokers 127.0.0.1:19092 "${topics[@]}" --out out/store.json > /dev/null \
             || { jq . out/store.json; exit 1; }
           jq -c '{ok, raw_records_by_topic, tables: (.tables | map_values(.stored_rows))}' out/store.json
+
+      - name: What closed markets paid (three known answers), and who said so
+        run: |
+          set -a; source ./.env; set +a
+          ask() { curl -fsS -u "$CLICKHOUSE_USER:$CLICKHOUSE_PASSWORD" --data-binary "$1" "$CLICKHOUSE_URL/"; }
+          # Liverpool won the league in 2025, Aston Villa didn't win the Champions League, and
+          # Farnham Town's match of 2026-12-19 was called off
+          {
+            printf '%s\t%s\t%s\n' 0x02002fcc1528deeffeb548ad9397e309ed000300000000000000000000000000 '\N' '[390000,610000]'
+            printf '%s\t%s\t%s\n' 0x405534c03f82e56a397478db7b068dbb683fb46c976265f650ba6510200749da Yes '[1000000,0]'
+            printf '%s\t%s\t%s\n' 0xce0f82dc8bb789ffd3bc2928db80bbc539fa04dd223d6e15e2d81eabf8e279fe No '[0,1000000]'
+          } > out/known.tsv
+          ids=$(cut -f1 out/known.tsv | sed "s/.*/'&'/" | paste -sd,)
+          ask "SELECT market, winning_outcome, payouts FROM pm.lifecycle FINAL
+            WHERE kind = 'market_closed' AND market IN ($ids) ORDER BY market FORMAT TSV" | diff out/known.tsv - \
+            || { echo "::error::a closed market's result is missing or wrong"; exit 1; }
+          echo "All three as they were decided. The markets that resolved during this run:"
+          ask "SELECT announced, listed, count() AS markets FROM (
+              SELECT market, max(kind = 'market_resolved') AS announced, max(kind = 'market_closed') AS listed
+              FROM pm.lifecycle FINAL WHERE kind IN ('market_resolved', 'market_closed') GROUP BY market
+            ) WHERE market NOT IN ($ids) GROUP BY announced, listed ORDER BY ALL FORMAT PrettyCompactMonoBlock"
 
       - name: The dashboards through Grafana (every ClickHouse query must return rows)
         run: |

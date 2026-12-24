@@ -1,0 +1,74 @@
+{
+  "what": "What Polymarket's announcement and its listing each say about a market that closed, and when",
+  "how": "On GitHub's runners, 2026-12-24. The announcement: every market capture follows, for an hour, on connections that never unsubscribed one, against the same markets asked for by id afterwards. The listing: the last 100 markets to close, asked for every 10 seconds, against the same markets later",
+  "code": "branch scratch/results, bench/results.py",
+  "announced": {
+    "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51632401086",
+    "minutes": 60.0,
+    "followed": 16604,
+    "connections": 68,
+    "closes": {
+      "stopped": 68,
+      "1001 server shutting down": 2
+    },
+    "closed_by_the_listing": 40,
+    "with_an_event": 40,
+    "without_an_event": 0,
+    "events_a_market": [[1, 40]],
+    "same_winner": {
+      "True": 40
+    },
+    "seconds_from_closed_to_the_event": {
+      "n": 40,
+      "min": 0.1,
+      "p10": 0.1,
+      "p50": 0.2,
+      "p90": 0.2,
+      "p99": 0.6,
+      "max": 0.6,
+      "mean": 0.2
+    },
+    "seconds_from_closed_to_the_listing": {
+      "n": 40,
+      "min": 24.4,
+      "p10": 39.9,
+      "p50": 85.3,
+      "p90": 98.1,
+      "p99": 224.4,
+      "max": 224.4,
+      "mean": 83.5
+    }
+  },
+  "first_listed": {
+    "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51633207167",
+    "minutes": 45.0,
+    "markets_closed": 170,
+    "with_the_same_prices_later": 170,
+    "seconds_from_closed_to_first_listed": {
+      "min": 0.3,
+      "p10": 1.5,
+      "p50": 238.0,
+      "p90": 298.6,
+      "p99": 303.4,
+      "max": 303.5,
+      "mean": 159.0
+    }
+  },
+  "how_they_paid": {
+    "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51632734926",
+    "last 4,000 markets over $1,000 (24 hours)": {
+      "one outcome paid everything": 3995,
+      "none did, each paid its last fair price": 5
+    },
+    "last 4,000 soccer match winners (18 days)": {
+      "one outcome paid everything": 3991,
+      "none did, each paid its last fair price": 9
+    }
+  },
+  "while_the_chaos_test_broke_things": {
+    "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51635334177",
+    "markets_closed": 13,
+    "announced_and_listed": 9,
+    "listed_only": 4
+  }
+}

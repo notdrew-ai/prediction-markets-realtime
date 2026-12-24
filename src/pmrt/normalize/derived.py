@@ -15,7 +15,7 @@ from typing import Any
 
 import orjson
 
-from pmrt.normalize.book import SCALE, Book
+from pmrt.normalize.book import SCALE, Book, to_units
 
 TOPICS = {
     "trade": "pm.trades.v1",
@@ -285,6 +285,31 @@ def _as_list(value: Any) -> list[str] | None:
         except orjson.JSONDecodeError:
             return [value]
     return [str(v) for v in value] if isinstance(value, list) else [str(value)]
+
+
+def market_closed(market: Any) -> dict[str, Any] | None:
+    """What a share of each of a market's outcomes paid, as Gamma lists it once the market is
+    resolved (``pmrt.capture.results``). An outcome won if it paid a whole dollar. On a match that
+    was called off none did: each pays what it last traded at. None if the record isn't usable."""
+    try:
+        tokens, names, paid = market["tokens"], market["outcomes"], [to_units(p) for p in market["paid"]]
+        condition = market["condition_id"]
+    except (KeyError, TypeError):
+        return None
+    if not condition or None in paid or not len(tokens) == len(names) == len(paid) > 0:
+        return None
+    won = paid.index(SCALE) if SCALE in paid else None
+    return {
+        "id": event_id("lifecycle", "market_closed", condition),
+        "kind": "market_closed",
+        "market": condition,
+        "ts": iso_ms(market.get("closed")),
+        "assets_ids": tokens,
+        "outcomes": names,
+        "winning_asset_id": None if won is None else tokens[won],
+        "winning_outcome": None if won is None else names[won],
+        "payouts": paid,
+    }
 
 
 def lifecycle(kind: str, event: dict[str, Any], ts: int | None) -> dict[str, Any]:

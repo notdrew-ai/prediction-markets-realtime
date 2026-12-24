@@ -98,7 +98,8 @@ a number of hours, such as `2026-12-23T00:00Z 5`, gives the load, each process's
 behind the normalizers ran and what was going on when they were slowest, how fast the broker and
 the disk answered, and what went wrong (`python -m pmrt.hostreport`). `profile` with a service's
 name shows where it spends its time right now, and in which threads. `data` counts what's stored:
-how complete each of the last days is, and how many resolved markets the analysis can use.
+how complete each of the last days is, how many resolved markets the analysis can use, and where
+their results came from.
 
 From your PC instead, for example if GitHub is down:
 

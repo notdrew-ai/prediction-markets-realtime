@@ -111,6 +111,8 @@ def every_kind_of_row():
         "end": "2026-12-31T12:00:00Z",
     }
     p.record("listing", CONTROL, orjson.dumps({"event": "markets", "markets": [market]}), 2_000_000_002)
+    closed = {**market, "paid": ["0.69", "0.31"], "closed": "2026-12-31 14:00:00.5+00"}
+    p.record("listing", CONTROL, orjson.dumps({"event": "results", "markets": [closed]}), 2_000_000_003)
     p.finish()
     return rows
 
@@ -122,6 +124,8 @@ def rows():
 
 def test_every_kind_is_produced(rows):
     assert {kind for kind, _ in rows} == set(derived.TOPICS)
+    events = {row["kind"] for kind, row in rows if kind == "lifecycle"}
+    assert events == {"new_market", "market_resolved", "market_closed", "tick_size_change"}
 
 
 def test_every_row_matches_its_contract(rows):

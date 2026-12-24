@@ -237,7 +237,7 @@ def stored(ch: ClickHouseHttp, table: str, ids: dict[str, str]) -> tuple[int, in
 
 def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
     ch = clickhouse()
-    assert apply_schema(ch) == 16
+    assert apply_schema(ch) == 17
     apply_schema(ch)  # idempotent
 
     tag = uuid.uuid4().hex[:8]
@@ -378,8 +378,8 @@ def test_a_resolved_markets_books_from_before_its_end_are_kept_and_come_back_in_
     # The hourly row is from the hour before (the market ended at a quarter to), the levels
     # from the exact quarter-hour.
     seen = {
-        "No": "1\t560000\t500000\t200000\t0\t0\t560000\t5\t{hourly}\t{levels}\t[(400000,10)]",
-        "Yes": "0\t470000\t470000\t40000\t10\t20\t440000\t5\t{hourly}\t{levels}\t[(450000,10)]",
+        "No": "true\t560000\t500000\t200000\t0\t0\t560000\t5\t{hourly}\t{levels}\t[(400000,10)]",
+        "Yes": "false\t470000\t470000\t40000\t10\t20\t440000\t5\t{hourly}\t{levels}\t[(450000,10)]",
     }
     assert text.splitlines() == [
         f"{name}\t{hours}\t" + row.format(hourly=hours * 60 + 45, levels=hours * 60)
@@ -388,6 +388,57 @@ def test_a_resolved_markets_books_from_before_its_end_are_kept_and_come_back_in_
     ]
     plan = ch.query("EXPLAIN SELECT * FROM pm.resolved_markets")
     assert not {"pm.tob", "pm.depth_1m", "pm.books_15m"} & set(re.findall(r"pm\.\w+", plan)), plan
+
+
+def test_what_a_market_paid_is_what_the_listing_says_and_until_then_what_was_announced():
+    ch = clickhouse()
+    # A table from before `payouts` gets the column, as on the server
+    ch.query("CREATE DATABASE IF NOT EXISTS pm")
+    apply_schema(ch)
+    ch.query("ALTER TABLE pm.lifecycle DROP COLUMN payouts")
+    tag = uuid.uuid4().hex[:8]
+    end = int(time.time() * 1000) - 5 * HOUR
+    results = {  # who won as announced, and what was paid as listed
+        "announced": ("yes", None),
+        "missed": (None, ["0", "1"]),
+        "both": ("yes", ["1", "0"]),
+        "called-off": ("yes", ["0.69", "0.31"]),  # names a winner, and there wasn't one
+    }
+    outcomes, events, closed = [], [], []
+    for name, (announced, paid) in results.items():
+        market, tokens = f"{name}-{tag}", [f"{name}-{side}-{tag}" for side in ("yes", "no")]
+        info = {"condition_id": market, "id": "1", "question": "Will X win?", "category": "epl"}
+        outcomes += [
+            derived.outcome(t, i, side, info, 1) | {"end_ts": end}
+            for i, (t, side) in enumerate(zip(tokens, ("Yes", "No"), strict=True))
+        ]
+        if announced:
+            event = {"market": market, "winning_asset_id": tokens[0], "winning_outcome": "Yes"}
+            events.append(derived.lifecycle("market_resolved", event, end + HOUR))
+        if paid:
+            listed = {"condition_id": market, "tokens": tokens, "outcomes": ["Yes", "No"], "paid": paid}
+            closed.append(derived.market_closed(listed | {"closed": "2026-12-24 17:10:26.737346+00"}))
+    ch.columns = {}
+    ch.load_columns()
+    ch.insert("pm.lifecycle", [orjson.dumps(row) for row in events])  # stored before the column existed
+    apply_schema(ch)
+    ch.insert("pm.outcomes", [orjson.dumps(row) for row in outcomes])
+    ch.insert("pm.lifecycle", [orjson.dumps(row) for row in closed * 2])  # written twice, stored once
+    text = ch.query(
+        "SELECT splitByString('-yes-', splitByString('-no-', asset_id)[1])[1] AS name, outcome, won, payout "  # noqa: S608
+        f"FROM pm.resolved_markets WHERE market LIKE '%-{tag}' AND hours_before = 24 "
+        "ORDER BY name, outcome FORMAT TSV"
+    )
+    assert text.splitlines() == [
+        "announced\tNo\tfalse\t0",
+        "announced\tYes\ttrue\t1000000",
+        "both\tNo\tfalse\t0",
+        "both\tYes\ttrue\t1000000",
+        "called-off\tNo\t\\N\t310000",
+        "called-off\tYes\t\\N\t690000",
+        "missed\tNo\ttrue\t1000000",
+        "missed\tYes\tfalse\t0",
+    ]
 
 
 def test_a_days_completeness_is_counted_per_lane_and_matches_the_gaps_table():
