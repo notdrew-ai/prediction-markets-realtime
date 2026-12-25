@@ -1,0 +1,37 @@
+name: Scratch (a month of rows)
+on:
+  push:
+    branches: [scratch/a-month]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  month:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv sync -q --frozen
+      - name: ClickHouse as on the server, filled and asked
+        run: |
+          df -h / /mnt | cat; nproc; free -g | head -2
+          umask 077
+          {
+            echo "KAFKA_SASL_USERNAME=pmrt"; echo "KAFKA_SASL_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_USER=pmrt"; echo "CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_GRAFANA_PASSWORD=$(openssl rand -hex 24)"
+          } > .env
+          # The memory it may use, as on the server: 0.35 of 12 GB
+          sed -i 's|<max_server_memory_usage_to_ram_ratio>0.35</max_server_memory_usage_to_ram_ratio>|<max_server_memory_usage>4200000000</max_server_memory_usage>|' docker/clickhouse/low-memory.xml
+          grep -n max_server docker/clickhouse/low-memory.xml
+          docker compose up -d --wait clickhouse 2>&1 | tail -2
+          set -a; source ./.env; set +a
+          export CLICKHOUSE_URL=http://127.0.0.1:8123
+          uv run python bench/month.py
+          df -h / | cat
+          docker compose logs --tail 20 clickhouse 2>&1 | cut -c1-400
