@@ -34,10 +34,12 @@ LEFT JOIN
 ORDER BY day, lane"
 
 ask "Why connections closed over those days, and for how long each one was out: from the last thing
-it received until it was subscribed again" "
+it received until it was subscribed again. most_on_one: the five connections it happened to most" "
 SELECT
     reason, count() AS gaps, round(quantileExact(0.5)(seconds), 1) AS usual_seconds,
-    round(max(seconds), 1) AS longest_seconds, round(sum(seconds)) AS all_seconds
+    round(max(seconds), 1) AS longest_seconds, round(sum(seconds)) AS all_seconds,
+    uniqExact(conn) AS connections,
+    arraySlice(arrayReverseSort(mapValues(sumMap(map(assumeNotNull(conn), 1)))), 1, 5) AS most_on_one
 FROM pm.gaps FINAL
 WHERE kind = 'session' AND toDate(fromUnixTimestamp64Nano(assumeNotNull(from_ns), 'UTC')) >= toDate(now('UTC')) - 7
 GROUP BY reason ORDER BY gaps DESC"
@@ -61,7 +63,8 @@ ask "Resolved markets, by how long before their scheduled end the book is from (
 the one query the analysis starts from), and soccer's \"Will X win on DATE?\" among them" "
 SELECT
     hours_before,
-    uniqExact(market) AS resolved, uniqExactIf(market, shown IS NOT NULL) AS with_a_price_then,
+    uniqExact(market) AS resolved, uniqExactIf(market, won) AS with_a_winner,
+    uniqExactIf(market, shown IS NOT NULL) AS with_a_price_then,
     uniqExactIf(market, levels_time IS NOT NULL) AS with_the_full_book_then,
     uniqExactIf(market, question LIKE 'Will % win on 20%') AS soccer_resolved,
     uniqExactIf(market, question LIKE 'Will % win on 20%' AND shown IS NOT NULL) AS soccer_with_a_price_then

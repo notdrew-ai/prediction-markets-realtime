@@ -363,12 +363,12 @@ CREATE TABLE IF NOT EXISTS pm.books_before_end
 ENGINE = ReplacingMergeTree(_inserted)
 ORDER BY (asset_id, hours_before);
 
--- ClickHouse copies them itself, every hour: the books wanted by the current schedule that
--- aren't kept yet. Looking 14 days back means a missed run, or a market whose end moved,
--- is made up for by the next one (a later copy replaces the earlier).
-CREATE MATERIALIZED VIEW IF NOT EXISTS pm.keep_books_before_end
-REFRESH EVERY 1 HOUR OFFSET 20 MINUTE APPEND TO pm.books_before_end
-AS
+-- The ones to copy now: the books wanted by the current schedule that aren't kept yet. Looking
+-- 14 days back means a missed run, or a market whose end moved, is made up for by the next one
+-- (a later copy replaces the earlier). Most of what's wanted has no book, because the market
+-- wasn't listed yet. So it first looks which ones there are, by their keys alone: the levels
+-- are most of the table, and reading all of those costs more (ADR 0020).
+CREATE OR REPLACE VIEW pm.books_to_keep AS
 WITH wanted AS
 (
     SELECT
@@ -380,6 +380,10 @@ WITH wanted AS
     ARRAY JOIN [168, 144, 72, 24] AS hours
     WHERE at BETWEEN toUnixTimestamp64Milli(now64(3)) - 14 * 86400000 AND toUnixTimestamp64Milli(now64(3))
         AND (asset_id, hours_before, at) NOT IN (SELECT asset_id, hours_before, at FROM pm.books_before_end FINAL)
+),
+there AS
+(
+    SELECT asset_id, at FROM pm.books_15m WHERE (asset_id, at) IN (SELECT asset_id, at FROM wanted)
 )
 SELECT
     w.asset_id AS asset_id,
@@ -396,8 +400,16 @@ SELECT
 FROM wanted AS w
 INNER JOIN
 (
-    SELECT * FROM pm.books_15m FINAL WHERE (asset_id, at) IN (SELECT asset_id, at FROM wanted)
+    SELECT * FROM pm.books_15m FINAL WHERE (asset_id, at) IN (SELECT asset_id, at FROM there)
 ) AS b ON b.asset_id = w.asset_id AND b.at = w.at;
+
+-- ClickHouse copies them itself, every hour, on one thread so that it doesn't hold up the
+-- pipeline. The ALTER is for a view from before pm.books_to_keep, which had the query itself.
+CREATE MATERIALIZED VIEW IF NOT EXISTS pm.keep_books_before_end
+REFRESH EVERY 1 HOUR OFFSET 20 MINUTE APPEND TO pm.books_before_end
+AS SELECT * FROM pm.books_to_keep SETTINGS max_threads = 1;
+
+ALTER TABLE pm.keep_books_before_end MODIFY QUERY SELECT * FROM pm.books_to_keep SETTINGS max_threads = 1;
 
 -- For every resolved market: what each outcome's book looked like 7, 6 and 3 days and 24
 -- hours before the scheduled end, and whether that outcome won. One row per outcome and
