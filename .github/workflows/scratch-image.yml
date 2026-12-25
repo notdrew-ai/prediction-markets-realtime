@@ -1,0 +1,53 @@
+name: Scratch (does an unchanged build keep its id?)
+on:
+  push:
+    branches: [scratch/same-image]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Docker with the image store the server has
+        run: |
+          docker version --format '{{.Server.Version}}'; docker compose version; docker buildx version
+          docker info -f '{{.Driver}} {{json .DriverStatus}}'
+          sudo mkdir -p /etc/docker
+          [ -s /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json
+          sudo jq '. + {"features": {"containerd-snapshotter": true}}' /etc/docker/daemon.json > /tmp/daemon.json
+          sudo cp /tmp/daemon.json /etc/docker/daemon.json && sudo systemctl restart docker
+          docker info -f '{{.Driver}} {{json .DriverStatus}}'
+      - name: Build it again and again
+        run: |
+          {
+            echo "KAFKA_SASL_USERNAME=pmrt"; echo "KAFKA_SASL_PASSWORD=x"; echo "CLICKHOUSE_USER=pmrt"
+            echo "CLICKHOUSE_PASSWORD=x"; echo "CLICKHOUSE_GRAFANA_PASSWORD=x"; echo "LANES=2"
+          } > .env
+          id() { docker image inspect -f '{{.Id}}' pmrt-app:local; }
+          c=(docker compose --profile monitoring --profile lanes)
+          echo "== as deploy.sh does it: every service builds"
+          for _ in 1 2 3; do "${c[@]}" build > /dev/null 2>&1; id; done
+          echo "== one service builds, with attestations"
+          for _ in 1 2 3; do "${c[@]}" build capture > /dev/null 2>&1; id; done
+          echo "== one service builds, without"
+          export BUILDX_NO_DEFAULT_ATTESTATIONS=1
+          for _ in 1 2 3; do "${c[@]}" build capture > /dev/null 2>&1; id; sleep 2; done
+          echo "== a changed README"
+          echo "x" >> README.md; "${c[@]}" build capture > /dev/null 2>&1; id
+          echo "== the same, with an image that doesn't read it"
+          sed -i 's|^COPY README.md ./$|RUN touch README.md # pyproject.toml names it|' docker/pmrt.Dockerfile
+          "${c[@]}" build capture > /dev/null 2>&1; id
+          echo "x" >> README.md; "${c[@]}" build capture > /dev/null 2>&1; id
+          docker run --rm --entrypoint python pmrt-app:local -c 'import pmrt.capture, pmrt.normalize, importlib.metadata as m; print("runs", m.version("pmrt") if True else "")' || true
+          echo "== what compose does with a container of it"
+          docker compose up -d --no-deps --no-build alertlog 2>&1 | tail -3 || true
+          "${c[@]}" up -d --no-deps alertlog 2>&1 | tail -3
+          "${c[@]}" build capture > /dev/null 2>&1
+          "${c[@]}" up -d --no-deps alertlog 2>&1 | tail -3
