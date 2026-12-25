@@ -1,0 +1,21 @@
+name: Scratch (do added tokens get the custom events?)
+on:
+  push:
+    branches: [scratch/late-subscribers]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        what: ["short 5", "without 70", "with 70"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv sync -q --frozen
+      - run: uv run python bench/late.py ${{ matrix.what }}
