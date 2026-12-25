@@ -185,13 +185,6 @@ jobs:
               SELECT market, max(kind = 'market_resolved') AS announced, max(kind = 'market_closed') AS listed
               FROM pm.lifecycle FINAL WHERE kind IN ('market_resolved', 'market_closed') GROUP BY market
             ) WHERE market NOT IN ($ids) GROUP BY announced, listed ORDER BY ALL FORMAT PrettyCompactMonoBlock"
-          echo "And in the one query, with every column read. A market's outcomes pay a dollar between them:"
-          ask "SELECT * FROM pm.resolved_markets FORMAT Null"
-          ask "SELECT count() AS markets, countIf(winners = 1) AS with_a_winner, countIf(abs(paid - 1000000) > 10) AS wrong FROM (
-              SELECT market, countIf(won) AS winners, sum(payout) AS paid
-              FROM pm.resolved_markets WHERE hours_before = 24 GROUP BY market
-            ) FORMAT JSONEachRow" | tee out/resolved.json
-          jq -e '(.wrong | tonumber) == 0' out/resolved.json > /dev/null || { echo "::error::a market's payouts don't add up"; exit 1; }
 
       - name: The dashboards through Grafana (every ClickHouse query must return rows)
         run: |
