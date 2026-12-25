@@ -16,10 +16,10 @@ Zero loss has to be provable, and a replay has to apply each token's updates in 
 
 ## Why
 - Numbering makes loss countable: 3,579,697 records numbered by capture, the same
-  3,579,697 on the broker, none missing or repeated ([50389547992](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50389547992)).
+  3,579,697 on the broker, none missing or repeated ([50389547992](../../measurements/runs/50389547992.md)).
 - With 8 partitions, the first chaos run failed. A capture restart moves tokens to other
   connections, and readers taking partitions in chunks applied newer updates first: 444
-  gaps the live run never saw ([50413661329](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50413661329)). A merge across partitions
+  gaps the live run never saw ([50413661329](../../measurements/runs/50413661329.md)). A merge across partitions
   fixed that, but tied every partition to the slowest one. Redpanda runs on one core, so
   8 partitions bought nothing.
 

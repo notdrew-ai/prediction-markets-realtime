@@ -63,7 +63,7 @@ The server's first two hours with one lane, and its first two with two, on 2026-
 
 | | One lane | Two lanes |
 | --- | --- | --- |
-| When, UTC | 15:00 to 17:00 ([51627350773](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51627350773)) | 17:30 to 19:30 ([51627377884](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51627377884)) |
+| When, UTC | 15:00 to 17:00 ([51627350773](../../measurements/runs/51627350773.md)) | 17:30 to 19:30 ([51627377884](../../measurements/runs/51627377884.md)) |
 | Frames a second | 6,848 | 7,638 (3,872 and 3,766) |
 | Capture's CPU, per process | 0.97 cores | 0.71 and 0.71 |
 | Normalizer's CPU, per process | 0.96 cores | 0.56 and 0.59 |
@@ -86,12 +86,12 @@ capture, 0.60 and 0.58 in the normalizers, and 2.6 of the 4.35 cores the host wa
 
 That isn't the most the feed does. On the evening of Friday 2026-12-18 (00:55 to 03:12 UTC), eight
 live tests took in 14,000 to 16,400 records a second
-([the least](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50430117746),
-[the most](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50433597593)). (The
+([the least](../../measurements/runs/50430117746.md),
+[the most](../../measurements/runs/50433597593.md)). (The
 first five-hour measurement averaged 16,790, but it got every update twice:
 [ADR 0001](0001-source-universe-and-sharding.md).) But CPU grows much more slowly than the load. In
 the usual minute of the night and morning after
-([51373874049](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51373874049),
+([51373874049](../../measurements/runs/51373874049.md),
 [saved](../../measurements/2026-12-23-host-night.json)):
 
 | Frames a second, lane 0 | Capture | Normalizer | Its p99 delay |

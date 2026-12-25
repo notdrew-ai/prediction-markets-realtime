@@ -15,7 +15,7 @@ and `FINAL` reads each once.
 
 ## Why
 - The first schema stored a random 128-bit id in hex: ~49 bytes a row for top of book,
-  ~15 GB a day. Without it, with codecs, 6.2 bytes a row ([50423646617](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50423646617)).
+  ~15 GB a day. Without it, with codecs, 6.2 bytes a row ([50423646617](../../measurements/runs/50423646617.md)).
 - DuckDB or MotherDuck allows one writer at a time; TimescaleDB compresses and scans this
   shape worse; Iceberg suits a later archive tier.
 
