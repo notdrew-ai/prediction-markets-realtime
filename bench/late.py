@@ -22,7 +22,7 @@ import orjson
 import websockets
 
 sys.path.insert(0, "bench")
-from results import Events, get, spread, when  # noqa: E402
+from results import Events, get, when  # noqa: E402
 
 from pmrt import measure  # noqa: E402
 from pmrt.capture import connection  # noqa: E402
@@ -83,13 +83,20 @@ async def short(minutes):
 async def long(minutes, flag):
     if flag:
         connection.operation_message = flagged
-    listed, first_listing = {}, set()
+    listed, first_listing, last, gone, back = {}, set(), {}, {}, collections.Counter()
 
     def fetch():
         universe = measure.fetch_universe(1000, also=(SOCCER_MATCH_WINNERS,))
         now = time.time()
         for market in universe.market_info:
             listed.setdefault(market, now)
+            if market in gone:
+                del gone[market]
+                back[market] += 1
+        for market in set(last) - set(universe.market_info):
+            gone.setdefault(market, now)
+        last.clear()
+        last.update(dict.fromkeys(universe.market_info))
         if not first_listing:
             first_listing.update(universe.market_info)
         return universe
@@ -101,6 +108,17 @@ async def long(minutes, flag):
         asyncio.get_running_loop().call_later(minutes * 60, stop.set)
 
     service = CaptureService(events, fetch, refresh_s=300, on_started=on_started)
+    added_to = collections.Counter()
+    add = connection.Connection.add
+
+    def counted(self, tokens):
+        added_to[self.name] += 1
+        for t in tokens:
+            conn_of[t] = self.name
+        return add(self, tokens)
+
+    conn_of = {}
+    connection.Connection.add = counted
     await service.run(stop)
     ended = time.time()
     time.sleep(330)  # until the listing shows the last ones
@@ -110,27 +128,48 @@ async def long(minutes, flag):
             closed[str(m["id"])] = m
         time.sleep(0.1)
     begin = started["at"]
-    # Followed when it closed: listed a minute before, so it had been subscribed
     truth = {
         i: m for i, m in closed.items() if begin <= (when(m.get("closedTime")) or 0) <= ended and listed[i] + 60 < when(m["closedTime"])
     }
-    table = collections.Counter(
-        ("there from the start" if i in first_listing else "added later", "announced" if i in events.seen else "not announced") for i in truth
-    )
-    lag = [events.seen[i][0] - when(truth[i]["closedTime"]) for i in truth if i in events.seen]
+    rows = []
+    for i, m in truth.items():
+        at = when(m["closedTime"])
+        rows.append(
+            {
+                "group": "there from the start" if i in first_listing else "added later",
+                "announced": i in events.seen,
+                "listed_minutes_before_it_closed": round((at - listed[i]) / 60, 1),
+                "left_the_listing_s_after_it_closed": round(gone[i] - at) if i in gone else None,
+                "event_s_after_it_closed": round(events.seen[i][0] - at, 1) if i in events.seen else None,
+                "was_away_and_came_back": back[i],
+                "minutes_before_the_end": round((ended - at) / 60, 1),
+                "kind": (m.get("slug") or "").split("-")[0],
+            }
+        )
+    table = collections.Counter((r["group"], bool(r["was_away_and_came_back"]), r["announced"]) for r in rows)
     return {
         "additions": "with the flag" if flag else "without the flag",
         "minutes": round((ended - begin) / 60, 1),
         "followed": len(listed),
         "added_later": len(set(listed) - first_listing),
+        "came_back": sum(back.values()),
+        "connections_with_additions": len(added_to),
         "closed_meanwhile": len(truth),
-        "table": [[*k, n] for k, n in sorted(table.items())],
-        "seconds_from_closed_to_the_event": spread(lag),
+        "group, came back, announced": [[*k, n] for k, n in sorted(table.items())],
         "closes": dict(sum((collections.Counter(c.closes) for c in service.connections), collections.Counter())),
+        "not_announced": [r for r in rows if not r["announced"]],
+        "announced_though_added": [r for r in rows if r["announced"] and (r["group"] == "added later" or r["was_away_and_came_back"])],
     }
 
 
 if __name__ == "__main__":
     what, minutes = sys.argv[1], float(sys.argv[2])
     result = asyncio.run(short(minutes) if what == "short" else long(minutes, what == "with"))
-    print(json.dumps(result, indent=1), flush=True)
+    for key, value in result.items():
+        if isinstance(value, list):
+            print(key)
+            for row in value:
+                print("   ", json.dumps(row))
+        else:
+            print(key, json.dumps(value))
+    sys.stdout.flush()
