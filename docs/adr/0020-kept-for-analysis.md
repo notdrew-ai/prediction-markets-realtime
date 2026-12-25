@@ -22,7 +22,8 @@ heading for 87% of the disk, past the critical alert at 85%.
 - **`pm.books_before_end`:** the full 15-minute book from 7, 6 and 3 days and 24 hours
   before each market's scheduled end. ClickHouse copies them out of `pm.books_15m` every
   hour (a refreshable materialized view), looking 14 days back, so a missed run or a match
-  that was moved is made up for by the next one.
+  that was moved is made up for by the next one. It does that on one thread, to leave the
+  pipeline its cores.
 - **`pm.resolved_markets`:** the one query. For every resolved market, both outcomes at the
   four times: the hourly numbers, the full book, the price Polymarket showed (the midpoint,
   or the last trade when the spread is over 10 cents or a side is empty), and what it paid
@@ -64,6 +65,12 @@ at 70% and 85%.
 
 ## Consequences
 - The kept tables grow by under 3 GB a month.
+- They still answer quickly after a month. On five weeks of made-up rows at the server's rates, with
+  the server's memory limit, the one query took 5.6 seconds and 0.6 GB for all 122,500 resolved markets
+  ([51719888483](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51719888483),
+  [saved](../../measurements/2026-12-25-a-month-of-rows.json)). The hourly copy looks for a few hundred
+  books among two weeks of them, 40 million. It used to read them all, on every core for 5.5 seconds.
+  Now it reads their keys first, on one core for 8.
 - Half of soccer's match markets are listed less than 6.8 days before kickoff
   ([ADR 0019](0019-soccer-from-listing.md)), so for them the 7-day columns are empty and the
   6-day ones are the earliest.

@@ -1,0 +1,49 @@
+{
+  "what": "What the hourly copy of books and the analysis' one query cost once there are weeks of data",
+  "how": "Made-up rows in the repo's own tables, at the server's rates of 2026-12-24: 16,000 tokens listed all along and 3,500 markets a day that end, on the hour for 35 days and with a book every quarter hour for 14. ClickHouse 26.8 with the server's settings and memory limit (4.2 GB), on a GitHub runner with 4 cores. Each query twice, the slower one here",
+  "code": "branch scratch/a-month, bench/month.py",
+  "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51719888483",
+  "rows": {
+    "liquidity_1h": 26884776,
+    "books_15m": 39747342,
+    "outcomes": 261000,
+    "lifecycle": 375500
+  },
+  "the_one_query": {
+    "resolved_markets": 122500,
+    "rows_returned": 980000,
+    "seconds": 5.6,
+    "cpu_seconds": 14.9,
+    "memory_gb": 0.58
+  },
+  "the_hourly_copy": {
+    "books_to_copy": 168,
+    "as_it_was_on_every_core": {
+      "seconds": 5.5,
+      "cpu_seconds": 15.6,
+      "memory_gb": 0.3,
+      "read_gb": 18.3
+    },
+    "as_it_was_on_one": {
+      "seconds": 13.9,
+      "cpu_seconds": 13.7,
+      "memory_gb": 0.13,
+      "read_gb": 18.25
+    },
+    "keys_first_on_every_core": {
+      "seconds": 3.4,
+      "cpu_seconds": 9.3,
+      "memory_gb": 0.34,
+      "read_gb": 2.83
+    },
+    "keys_first_on_one": {
+      "seconds": 9.4,
+      "cpu_seconds": 9.2,
+      "memory_gb": 0.2,
+      "read_gb": 2.79
+    },
+    "run_by_clickhouse_itself_keys_first_on_one": {
+      "seconds": 8.3
+    }
+  }
+}

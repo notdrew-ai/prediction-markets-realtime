@@ -237,7 +237,7 @@ def stored(ch: ClickHouseHttp, table: str, ids: dict[str, str]) -> tuple[int, in
 
 def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
     ch = clickhouse()
-    assert apply_schema(ch) == 17
+    assert apply_schema(ch) == 19
     apply_schema(ch)  # idempotent
 
     tag = uuid.uuid4().hex[:8]
@@ -331,6 +331,11 @@ def test_a_resolved_markets_books_from_before_its_end_are_kept_and_come_back_in_
     rows are deleted here before the query, as its TTL would in 14 days."""
     ch = clickhouse()
     apply_schema(ch)
+    # An hourly copy from before pm.books_to_keep, as on the server, gets the new query
+    ch.query("ALTER TABLE pm.keep_books_before_end MODIFY QUERY SELECT * FROM pm.books_before_end WHERE 0")
+    apply_schema(ch)
+    copy = " ".join(ch.query("SHOW CREATE TABLE pm.keep_books_before_end FORMAT TSVRaw").split())
+    assert copy.endswith("AS SELECT * FROM pm.books_to_keep SETTINGS max_threads = 1"), copy
     tag = uuid.uuid4().hex[:8]
     market, yes, no = f"m-{tag}", f"yes-{tag}", f"no-{tag}"
     end = (int(time.time() * 1000) // HOUR - 2) * HOUR + 45 * MIN  # a market that ended at a quarter to
