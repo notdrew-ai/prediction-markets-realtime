@@ -147,6 +147,8 @@ def summarize(
         "sink": sink.stats(),
         "pending_after_flush": pending,
         "closes": _merge(c.closes for c in service.connections),
+        "packets": sum(c.packets for c in service.connections),
+        "packets_out_of_order": sum(c.out_of_order for c in service.connections),
     }
 
 

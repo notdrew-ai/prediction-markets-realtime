@@ -101,6 +101,7 @@ class Processor:
         self.unsynced: set[str] = set()  # assets whose connection closed since their last snapshot
         self.closed_at: dict[str, tuple[int, str | None]] = {}  # conn -> (its last recv_ns, reason)
         self.last_recv_ns: dict[str, int] = {}  # conn -> newest record's receive time
+        self.behind_ms: dict[str, int] = {}  # conn -> how late its newest price change came
         self.counts: Counter[str] = Counter()
         self.events: Counter[Any] = Counter()  # by event_type; merged into counts in the summary
         self.seq: Counter[str] = Counter()
@@ -173,6 +174,7 @@ class Processor:
             "unsynced": sorted(self.unsynced),
             "closed_at": {conn: [ns, reason] for conn, (ns, reason) in self.closed_at.items()},
             "last_recv_ns": self.last_recv_ns,
+            "behind_ms": self.behind_ms,
             "receiving": [self.minute_end_ns, self.counts["frames"] - self.minute_frames],
             "clock": self.clock,
             "swept_minute": self.swept_minute,
@@ -209,6 +211,7 @@ class Processor:
         self.unsynced = set(state["unsynced"])
         self.closed_at = {conn: (ns, reason) for conn, (ns, reason) in state["closed_at"].items()}
         self.last_recv_ns = dict(state["last_recv_ns"])
+        self.behind_ms = dict(state.get("behind_ms", {}))
         self.minute_end_ns, so_far = state.get("receiving", (0, 0))
         self.minute_frames = self.counts["frames"] - so_far
         self.clock, self.swept_minute, self.swept_quarter = (
@@ -316,8 +319,10 @@ class Processor:
         if event == "closed":
             mine = [asset for asset, owner in self.asset_conn.items() if owner == conn]
             # The gap runs from the last thing the connection received, which for one that died
-            # is half a minute before capture gave up on it. Older records don't say when.
+            # is half a minute before capture gave up on it. Older records don't say when. And one
+            # that had fallen behind had only got to what happened that much earlier.
             since = min(recv_ns, control.get("last_recv_ns") or recv_ns)
+            since -= max(0, self.behind_ms.pop(conn, 0)) * 1_000_000
             self.closed_at[conn] = (since, control.get("reason"))
             self.unsynced.update(mine)
             for asset in mine:  # rows of what has ended, while it's known until when this one was live
@@ -414,6 +419,7 @@ class Processor:
             if recv_ms is not None and ts is not None:
                 lag = recv_ms - ts  # Polymarket's event time to capture's receive time
                 self.source_lag.add(lag)
+                self.behind_ms[conn] = lag
                 self.changes_by_conn[conn] += 1
                 if lag > LATE_MS:  # is the source's lag spread evenly, or on some connections?
                     self.late_by_conn[conn] += 1

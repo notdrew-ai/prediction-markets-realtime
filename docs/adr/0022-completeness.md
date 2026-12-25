@@ -24,10 +24,17 @@ short of rows. Prometheus knows more, but it forgets after 15 days and isn't nex
   in the table as 34 gaps of 40 s on average
   ([51231681069](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51231681069)).
   Now that test checks that each connection's gap covers the whole cut.
-- **When a connection goes silent, the gap says whose silence it was.** Before capture gives up on
-  one, it asks the kernel when the last packet came. `nothing arrived` means the network or
-  Polymarket. `packets not read` means that capture was too slow. So a gap the platform caused can't
-  pass for one it didn't.
+- **If the connection had fallen behind, the gap starts that much earlier.** What came last may have
+  happened half a minute before, and everything after it is lost with the connection. The server had
+  about 100 of those a day, and the table said 2.6 seconds for each
+  ([51707641155](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51707641155)): just the time to reconnect.
+- **When a connection doesn't answer, the gap says what still arrived.** Before capture gives up on
+  one, it asks the kernel when the last packet came. `nothing arrived`: the connection is dead.
+  `packets not read`: capture was too slow. `but other frames`: the connection is behind, and the
+  answer waits in line after old data.
+- **Why updates come late is counted too:** the packets that came after a hole, because one before
+  them got lost on the way, and the bytes that have arrived and wait for capture. If updates are late
+  and neither is high, the delay is Polymarket's.
 - **On the overview dashboard,** the last two weeks of it. And in public, when it's needed: an
   approved `data` run of the Server workflow prints the last week, next to the same gaps
   counted again from `pm.gaps` ([ADR 0018](0018-approved-deploys.md)).

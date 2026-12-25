@@ -66,14 +66,21 @@ firewall lets in SSH only, and every service port stays bound to 127.0.0.1
   up within the minute. The broker and the disk aren't part of it: the broker answered 99% of its
   requests within 18 ms. The normalizers now keep their extra work out of that half minute
   ([ADR 0028](0028-after-the-slow-half-minute.md)).
-- **On a busy evening it's less still, and connections go silent** (second evening, four hours,
+- **On a busy evening it's less still, and connections fall behind** (second evening, four hours,
   [51505531341](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51505531341),
   [saved](../../measurements/2026-12-23-host-evening.json)). The server was given 3.7 cores' worth on
   average, where it had been 4.4 the evening before with the same load. At 02:22 UTC it was 1.6, and the
-  platform needs about 2.2: lane 0 was 10 to 30 seconds behind at that moment. In the same four hours
-  70 connections stopped answering for 30 seconds and were opened again, each a gap. That's the server
-  too: in 20 chaos tests on GitHub's runners the only connections that went silent were the ones the
-  test cut off, for example in
-  [51438828232](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51438828232).
+  platform needs about 2.2: lane 0 was 10 to 30 seconds behind at that moment.
+
+  In the same four hours 70 connections didn't answer a `PING` for 30 seconds, so capture opened them
+  again. They weren't dead: data kept coming until capture hung up, and the gaps they left are just
+  the 2.6 seconds it took to reconnect ([51707641155](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51707641155)).
+  But it was late. For 28 minutes of that evening SourceLagging fired: over 1% of the updates came
+  more than 30 seconds after Polymarket's own time on them. Most likely the answers waited in line
+  behind those. On GitHub's runners none of 2.2 million updates came even 10 seconds late
+  ([51642730278](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51642730278)),
+  and 20 chaos tests had no such connection. Whether it's packets that get lost on the way to this
+  server isn't measured yet. Capture counts them now ([ADR 0022](0022-completeness.md)).
+
   Neither faster code nor more lanes help when there's less CPU time than the work needs. A less busy
   machine would, so Contabo was asked for one the same day.

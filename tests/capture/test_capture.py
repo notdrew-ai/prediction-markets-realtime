@@ -8,11 +8,13 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from prometheus_client import generate_latest
 
 from pmrt import measure
-from pmrt.capture import sinks
+from pmrt.capture import sinks, sockets
 from pmrt.capture.connection import Connection, operation_message, subscribe_message
 from pmrt.capture.frames import CONTROL, DATA, Session, pack, read
+from pmrt.capture.metrics import Metrics
 from pmrt.capture.service import CaptureService, Markets, plan
 from pmrt.capture.sinks import KafkaSink, MemorySink
 from pmrt.verify_raw import Check, compare
@@ -605,3 +607,56 @@ def test_verifier_counts_a_clean_run_as_zero_loss():
     assert check.summary()["messages"] == 2 and check.summary()["unreadable_messages"] == 0
     check.message(FakeMessage({"value": b"something else", "headers": [("records", b"1")]}))
     assert check.summary()["unreadable_messages"] == 1
+
+
+# --- what the kernel knows -------------------------------------------------------------
+
+
+def test_packets_are_counted_over_every_socket_a_connection_had():
+    """The kernel's counts start again with each one."""
+
+    async def scenario():
+        async with FakeMarketChannel(updates=5, close_first=True) as server:
+            conn = Connection("c000", ["t1"], MemorySink(), url=server.url, backoff_s=(0.01, 0.01))
+            stop, seen = asyncio.Event(), []
+
+            def done():
+                conn.look()
+                seen.append((conn.sessions, conn.packets))
+                return conn.sessions == 2 and conn.frames >= 12
+
+            await run_until(conn, stop, done)
+            return conn, seen
+
+    conn, seen = asyncio.run(scenario())
+    counts = [packets for _, packets in seen]
+    assert counts == sorted(counts) and counts[-1] > max(n for session, n in seen if session == 1)
+    assert conn.out_of_order == 0 and conn.unread == 0
+
+
+def test_bytes_that_wait_to_be_read_are_seen():
+    async def scenario():
+        server = await asyncio.start_server(lambda r, w: w.write(b"x" * 1000), "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        _, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.transport.pause_reading()
+        await asyncio.sleep(0.1)
+        ws = SimpleNamespace(underlying_transport=writer.transport)
+        seen = sockets.state(ws)
+        writer.close()
+        server.close()
+        return seen, sockets.state(None)
+
+    seen, nothing = asyncio.run(scenario())
+    assert seen.packets == 1 and seen.unread == 1000 and 0 <= seen.packet_s < 1
+    assert nothing is None
+
+
+def test_packet_metrics_go_up_by_what_is_new():
+    metrics = Metrics()
+    metrics.packets(100, 2, 5000)
+    metrics.packets(150, 2, 0)
+    text = generate_latest(metrics.registry).decode()
+    assert "pmrt_capture_packets_total 150.0" in text
+    assert "pmrt_capture_packets_out_of_order_total 2.0" in text
+    assert "pmrt_capture_unread_bytes 0.0" in text

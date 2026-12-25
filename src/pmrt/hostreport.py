@@ -2,10 +2,10 @@
 
     python -m pmrt.hostreport --start 2026-12-23T00:00Z --hours 5
 
-How many frames came in and when most of them did, how much CPU each process used, how far
-the normalizers ran behind, how both grow with the load, what was going on at their slowest
-moments, how fast the broker and the disk answered, and what went wrong: gaps, closed
-connections, alerts. The Server workflow asks the host for it (``measure`` in
+How many frames came in and when most of them did, how late they were already, how much CPU
+each process used, how far the normalizers ran behind, how both grow with the load, what was
+going on at their slowest moments, how fast the broker and the disk answered, and what went
+wrong: gaps, closed connections, alerts. The Server workflow asks the host for it (``measure`` in
 infra/vm/remote.sh), so a number in the README or an ADR comes with a run anyone can open.
 Rates, times and counts, no market data.
 """
@@ -41,6 +41,7 @@ STAGES = {  # how long after capture received a frame: histograms
     "with_all_its_rows_in_the_broker": "pmrt_normalizer_receive_to_delivered_seconds",
 }
 
+LATE_S = (1, 5, 10, 30)  # after Polymarket's own time on an update
 BEHIND, CLOSED = "seconds behind", "connections closed"  # of what's measured at each step
 PRODUCE = 'redpanda_kafka_request_latency_seconds_{}{{redpanda_request="produce"}}'  # the broker's own
 
@@ -142,6 +143,8 @@ def report(get: Get, start: int, end: int) -> dict[str, Any]:
             f"lane {lane}": round(sum(v > 0 for v in values.values()) / ((end - start) // STEP_S + 1), 5)
             for lane, values in sorted(frames.items())
         },
+        "how_late_updates_arrive": _lateness(window),
+        "the_sockets": _sockets(window),
         "cores": {name: spread(values, 2) for name, values in sorted(cores.items())}
         | {
             "host, busy": spread(busy.get("all", {}), 2),
@@ -195,6 +198,42 @@ def report(get: Get, start: int, end: int) -> dict[str, Any]:
         "host": bands(everything, {"cores busy": busy.get("all", {})})
     }
     return out
+
+
+def _lateness(window: Window) -> dict[str, Any]:
+    """How long after Polymarket's own time on them the price changes reached capture. When a
+    connection falls behind, everything on it comes late, so a minute counts as late if that's
+    more than one in a hundred."""
+    metric = "pmrt_normalizer_source_lag_seconds"
+
+    def share(seconds: int, over: str) -> str:
+        in_time = f'sum(increase({metric}_bucket{{le=~"{seconds}|{seconds}.0"}}[{over}]))'
+        return f"100 * (1 - {in_time} / sum(increase({metric}_count[{over}])))"
+
+    minutes = window.series(share(LATE_S[-1], "1m")).get("all", {})
+    return {
+        f"over_{s}_s_pct": round(value, 3) for s in LATE_S for value in window.total(share(s, "$")).values()
+    } | {
+        f"minutes_with_over_1_pct_later_than_{LATE_S[-1]}_s": sum(value > 1 for value in minutes.values()),
+        "of_minutes": len(minutes),
+    }
+
+
+def _sockets(window: Window) -> dict[str, Any]:
+    """Why updates come late: packets that came after a hole were held up by one that got lost on
+    the way, and bytes that wait to be read are held up by capture."""
+
+    def usual(expr: str, digits: int = 0) -> dict[str, Any]:
+        return spread(window.series(expr).get("all", {}), digits)
+
+    packets = "sum(rate(pmrt_capture_packets_total[1m]))"
+    return {
+        "packets_a_second": usual(packets),
+        "out_of_order_pct": usual(
+            f"100 * sum(rate(pmrt_capture_packets_out_of_order_total[1m])) / {packets}", 3
+        ),
+        "kb_waiting_to_be_read": usual("sum(pmrt_capture_unread_bytes) / 1000"),
+    }
 
 
 def _answers(q: float, over: str) -> str:

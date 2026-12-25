@@ -24,6 +24,22 @@ class Metrics:
             "frames", "Frames received from Polymarket", ["conn"], namespace=NAMESPACE, registry=r
         )
         self.bytes = Counter("bytes", "Bytes of frames received", namespace=NAMESPACE, registry=r)
+        self.packets_total = Counter(
+            "packets", "TCP packets with data received", namespace=NAMESPACE, registry=r
+        )
+        self.out_of_order_total = Counter(
+            "packets_out_of_order",
+            "Of those, the ones that came after a hole: a packet before them was lost or overtaken",
+            namespace=NAMESPACE,
+            registry=r,
+        )
+        self.unread = Gauge(
+            "unread_bytes",
+            "Bytes that have arrived and wait for capture to read them",
+            namespace=NAMESPACE,
+            registry=r,
+        )
+        self.reported = (0, 0)
         self.opened_total = Counter("sessions", "WebSocket sessions opened", namespace=NAMESPACE, registry=r)
         self.closed_total = Counter(
             "closes", "WebSocket sessions closed, by reason", ["reason"], namespace=NAMESPACE, registry=r
@@ -70,6 +86,13 @@ class Metrics:
         self.frames_total.labels(conn).inc(count)
         self.bytes.inc(size)
         self.last_frame.labels(conn).set(last_ns / 1e9)
+
+    def packets(self, count: int, out_of_order: int, unread: int) -> None:
+        before, before_out_of_order = self.reported
+        self.packets_total.inc(count - before)
+        self.out_of_order_total.inc(out_of_order - before_out_of_order)
+        self.unread.set(unread)
+        self.reported = (count, out_of_order)
 
     def opened(self, conn: str) -> None:
         self.opened_total.inc()
