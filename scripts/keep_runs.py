@@ -6,7 +6,8 @@
 
 Writes measurements/runs/<id>.md: what ran, on which commit, how it ended, and what its steps
 printed. Left out are the steps that only set the runner up, and Docker's progress. The docs link
-to that page, and the page to the run. Reads the runs with GitHub's own CLI, gh.
+to that page, and the page to the run. The README next to the pages lists them all. Reads the runs
+with GitHub's own CLI, gh.
 """
 
 from __future__ import annotations
@@ -38,6 +39,12 @@ PROGRESS = re.compile(
     r"|^ [+-] \S+==\S+|^ *(Downloading|Downloaded|Building|Built) \S+"  # uv installing packages
     r"|^(Using CPython|Creating virtual environment|Prepared|Installed|Resolved|Audited) "
 )
+
+
+def kept(root: Path = ROOT) -> dict[int, str]:
+    """The pages there are, by run."""
+    files = (root / KEPT).glob("[0-9]*.md")
+    return {int(file.stem): file.read_text(encoding="utf-8") for file in sorted(files)}
 
 
 def linked(root: Path = ROOT) -> set[int]:
@@ -144,6 +151,32 @@ def page(run: dict[str, Any], jobs: list[tuple[dict[str, Any], str]]) -> str:
     return "\n".join(out) + "\n"
 
 
+def index(pages: dict[int, str]) -> str:
+    """One line for each page, from its first lines."""
+
+    def said(text: str, name: str) -> str:
+        return re.search(rf"^- \*\*{name}:\*\* (.+)$", text, re.MULTILINE)[1]
+
+    rows = [
+        f"| [{run}]({run}.md) | {text.splitlines()[0].removeprefix('# ')} | {said(text, 'When')} |"
+        f" {said(text, 'Result')} |"
+        for run, text in sorted(pages.items())
+    ]
+    return "\n".join(
+        [
+            "# The runs behind the numbers",
+            "",
+            "What each run that the docs link to printed"
+            " ([ADR 0030](../../docs/adr/0030-what-a-run-printed.md)).",
+            "",
+            "| Run | What | When | Result |",
+            "| --- | --- | --- | --- |",
+            *rows,
+            "",
+        ]
+    )
+
+
 def github(path: str) -> str:
     asked = ["gh", "api", f"repos/{REPO}/actions/{path}"]
     return subprocess.run(asked, check=True, capture_output=True, encoding="utf-8").stdout  # noqa: S603
@@ -161,9 +194,9 @@ def keep(run_id: int, root: Path = ROOT) -> Path:
 
 
 def main(argv: list[str]) -> int:
-    kept = {int(file.stem) for file in (ROOT / KEPT).glob("*.md")}
-    for run_id in [int(arg) for arg in argv] or sorted(linked() - kept):
+    for run_id in [int(arg) for arg in argv] or sorted(linked() - kept().keys()):
         print(keep(run_id).relative_to(ROOT))
+    (ROOT / KEPT / "README.md").write_text(index(kept()), encoding="utf-8")
     return 0
 
 

@@ -16,7 +16,8 @@ were wrong with that:
 
 ## Decision
 - **Each linked run has a page here,** `measurements/runs/<run id>.md`: what ran, when, on which
-  commit, how it ended, and what its steps printed.
+  commit, how it ended, and what its steps printed. [One list](../../measurements/runs/README.md)
+  has them all.
 - **The docs link to the page, and the page to the run on GitHub,** for as long as there is one.
 - **`scripts/keep_runs.py` writes the pages** from GitHub's API. It leaves out the steps that
   only set up the runner, and the progress of downloads and image builds, and it folds long JSON

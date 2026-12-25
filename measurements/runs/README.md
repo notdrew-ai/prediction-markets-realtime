@@ -1,0 +1,63 @@
+# The runs behind the numbers
+
+What each run that the docs link to printed ([ADR 0030](../../docs/adr/0030-what-a-run-printed.md)).
+
+| Run | What | When | Result |
+| --- | --- | --- | --- |
+| [50164311944](50164311944.md) | measure | 2026-12-17 21:41 UTC, 33 minutes | success |
+| [50171525665](50171525665.md) | measure | 2026-12-17 22:19 UTC, 302 minutes | success |
+| [50384493478](50384493478.md) | measure | 2026-12-18 20:43 UTC, 3 minutes | success |
+| [50385354338](50385354338.md) | measure | 2026-12-18 20:48 UTC, 3 minutes | success |
+| [50386014868](50386014868.md) | measure | 2026-12-18 20:52 UTC, 32 minutes | success |
+| [50389547992](50389547992.md) | Live capture smoke test | 2026-12-18 21:13 UTC, 8 minutes | success |
+| [50394243182](50394243182.md) | Live capture smoke test | 2026-12-18 21:42 UTC, 9 minutes | success |
+| [50413661329](50413661329.md) | Chaos test | 2026-12-18 23:52 UTC, 26 minutes | failure |
+| [50423646617](50423646617.md) | Chaos test | 2026-12-19 01:13 UTC, 37 minutes | success |
+| [50427894064](50427894064.md) | Chaos test | 2026-12-19 01:51 UTC, 33 minutes | success |
+| [50430117746](50430117746.md) | Live pipeline smoke test | 2026-12-19 02:12 UTC, 14 minutes | success |
+| [50433597593](50433597593.md) | Live pipeline smoke test | 2026-12-19 02:46 UTC, 16 minutes | success |
+| [50442301277](50442301277.md) | Chaos test | 2026-12-19 04:16 UTC, 27 minutes | success |
+| [50442316304](50442316304.md) | Live pipeline smoke test | 2026-12-19 04:16 UTC, 13 minutes | success |
+| [50442316329](50442316329.md) | Chaos test | 2026-12-19 04:16 UTC, 27 minutes | success |
+| [50522167745](50522167745.md) | Chaos test | 2026-12-19 18:14 UTC, 29 minutes | success |
+| [50582392167](50582392167.md) | Dashboard screenshots | 2026-12-20 04:45 UTC, 26 minutes | success |
+| [50584812900](50584812900.md) | Dashboard screenshots | 2026-12-20 05:13 UTC, 27 minutes | success |
+| [50967393233](50967393233.md) | Oracle VM retry | 2026-12-22 04:20 UTC, 341 minutes | success |
+| [51149371832](51149371832.md) | Demo video | 2026-12-22 19:29 UTC, 49 minutes | success |
+| [51184753767](51184753767.md) | Live pipeline smoke test | 2026-12-22 22:19 UTC, 17 minutes | success |
+| [51186196746](51186196746.md) | Scratch (last trade price) | 2026-12-22 22:26 UTC, 14 minutes | success |
+| [51189727244](51189727244.md) | Scratch (soccer universe) | 2026-12-22 22:45 UTC, 3 minutes | success |
+| [51194185596](51194185596.md) | Scratch (last trade price) | 2026-12-22 23:08 UTC, 12 minutes | success |
+| [51198761772](51198761772.md) | Scratch (last trade price) | 2026-12-22 23:33 UTC, 11 minutes | success |
+| [51202689483](51202689483.md) | Scratch (last trade price) | 2026-12-22 23:56 UTC, 1 minute | success |
+| [51204986589](51204986589.md) | Chaos test | 2026-12-23 00:08 UTC, 27 minutes | success |
+| [51205257590](51205257590.md) | Scratch (CPU per frame, before and after) | 2026-12-23 00:10 UTC, 18 minutes | success |
+| [51208699184](51208699184.md) | Scratch (CPU per frame, before and after) | 2026-12-23 00:29 UTC, 12 minutes | success |
+| [51215770051](51215770051.md) | Scratch (CPU per frame, before and after) | 2026-12-23 01:12 UTC, 1 minute | success |
+| [51218579147](51218579147.md) | Server: profile capture | 2026-12-23 01:29 UTC, 1 minute | success |
+| [51221223921](51221223921.md) | Server: profile normalizer | 2026-12-23 01:47 UTC, 1 minute | success |
+| [51231681069](51231681069.md) | Chaos test | 2026-12-23 02:49 UTC, 32 minutes | success |
+| [51250516803](51250516803.md) | Server: measure 2026-12-22T23:48Z 3 | 2026-12-23 14:25 UTC, 1 minute | success |
+| [51250535681](51250535681.md) | Server: measure 2026-12-23T02:49Z 2 | 2026-12-23 14:28 UTC, 1 minute | success |
+| [51364727420](51364727420.md) | Server: drill | 2026-12-23 15:09 UTC, 7 minutes | success |
+| [51369426294](51369426294.md) | Scratch (CPU per frame, before and after) | 2026-12-23 15:30 UTC, 14 minutes | success |
+| [51373874049](51373874049.md) | Server: measure 2026-12-23T03:00Z 12 | 2026-12-23 15:56 UTC, 1 minute | success |
+| [51403326570](51403326570.md) | Scratch (before and after, with a quick and a slow broker) | 2026-12-23 18:11 UTC, 28 minutes | success |
+| [51406145636](51406145636.md) | Server: measure 2026-12-23T03:00Z 12 | 2026-12-23 18:27 UTC, 1 minute | success |
+| [51406771654](51406771654.md) | Server: profile capture | 2026-12-23 18:28 UTC, 1 minute | success |
+| [51415685676](51415685676.md) | Server: measure 2026-12-23T03:00Z 12 | 2026-12-23 19:15 UTC, 1 minute | success |
+| [51418482296](51418482296.md) | Server: measure 2026-12-23T19:25Z 1 | 2026-12-23 20:54 UTC, 1 minute | success |
+| [51505531341](51505531341.md) | Server: measure 2026-12-23T23:50Z 4 | 2026-12-24 04:03 UTC, 1 minute | success |
+| [51611419969](51611419969.md) | Server: measure 2026-12-24T04:00Z 11 | 2026-12-24 15:08 UTC, 1 minute | success |
+| [51627350773](51627350773.md) | Server: measure 2026-12-22T15:00Z 2 | 2026-12-24 16:48 UTC, 1 minute | success |
+| [51627377884](51627377884.md) | Server: measure 2026-12-22T17:30Z 2 | 2026-12-24 16:50 UTC, 1 minute | success |
+| [51632401086](51632401086.md) | Scratch (does the market channel report every result?) | 2026-12-24 17:15 UTC, 64 minutes | success |
+| [51632734926](51632734926.md) | Scratch (does the market channel report every result?) | 2026-12-24 17:17 UTC, 1 minute | success |
+| [51633207167](51633207167.md) | Scratch (does the market channel report every result?) | 2026-12-24 17:20 UTC, 47 minutes | success |
+| [51635334177](51635334177.md) | Chaos test | 2026-12-24 17:33 UTC, 28 minutes | success |
+| [51642730278](51642730278.md) | Live pipeline smoke test | 2026-12-24 18:20 UTC, 18 minutes | success |
+| [51707641155](51707641155.md) | Server: data | 2026-12-25 02:14 UTC, 1 minute | success |
+| [51718464869](51718464869.md) | Scratch (do added tokens get the custom events?) | 2026-12-25 03:38 UTC, 83 minutes | success |
+| [51718604142](51718604142.md) | Live pipeline smoke test | 2026-12-25 03:40 UTC, 17 minutes | success |
+| [51719888483](51719888483.md) | Scratch (a month of rows) | 2026-12-25 03:50 UTC, 4 minutes | success |
+| [51728961670](51728961670.md) | Scratch (do added tokens get the custom events?) | 2026-12-25 05:04 UTC, 10 minutes | success |

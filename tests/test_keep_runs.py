@@ -96,9 +96,17 @@ def test_long_json_is_folded_and_the_rest_is_left_as_it_is() -> None:
     ]
 
 
+def test_the_index_has_a_line_for_every_page() -> None:
+    page = keep_runs.page(RUN, [(job(*STEPS), LOG)])
+    assert keep_runs.index({RUN["id"]: page}).endswith(
+        "\n| [51626807520](51626807520.md) | Chaos test | 2026-12-24 16:40 UTC, 29 minutes | failure |\n"
+    )
+    index = (ROOT / keep_runs.KEPT / "README.md").read_text(encoding="utf-8")
+    assert index == keep_runs.index(keep_runs.kept())
+
+
 def test_every_run_the_docs_link_to_is_kept() -> None:
-    kept = {int(file.stem) for file in (ROOT / keep_runs.KEPT).glob("*.md")}
-    missing = sorted(keep_runs.linked() - kept)
+    missing = sorted(keep_runs.linked() - keep_runs.kept().keys())
     assert not missing, f"keep them: uv run python scripts/keep_runs.py {' '.join(map(str, missing))}"
 
 
