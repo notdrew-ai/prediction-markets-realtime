@@ -88,7 +88,8 @@ and each run waits until you approve it ([ADR 0018](../docs/adr/0018-approved-de
 ## 6. Deploy changes, or roll back (`vm/deploy.sh`)
 
 Actions → **Server** → Run workflow, pick `deploy`, then approve the run (the GitHub app
-sends a notification). It moves `/opt/pmrt` to the latest `main` and restarts what changed.
+sends a notification). It moves `/opt/pmrt` to the latest `main` and restarts what changed: nothing,
+if only the documentation did.
 Capture reconnects from its saved market list and the normalizer resumes from its
 checkpoint, so a deploy costs seconds of data, recorded as gaps. It also has capture ask what
 every market paid that the store has no result for

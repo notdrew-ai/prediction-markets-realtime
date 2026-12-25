@@ -1,5 +1,5 @@
 # One image for the platform's Python services (capture, normalizer, sink); compose picks
-# the module. Multi-arch: builds the same on amd64 (CI) and arm64 (the VM).
+# the module. It builds the same on amd64 and arm64.
 FROM python:3.12-slim-bookworm
 
 COPY --from=ghcr.io/astral-sh/uv:0.11.32 /uv /bin/uv
@@ -15,7 +15,8 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-COPY README.md ./
+# pyproject.toml names the README. Its text stays out, or every edit would be a new image
+RUN touch README.md
 COPY src ./src
 RUN uv sync --frozen --no-dev --no-editable
 

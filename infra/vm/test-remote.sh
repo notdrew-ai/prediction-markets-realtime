@@ -103,7 +103,8 @@ EOF
   check "status counts the heartbeats" 0 "Heartbeats sent: 9, 0 failed" ask status
   check "deploy moves to the latest main" 0 "Deploying ${first:0:7}" ask deploy
   check "the checkout is at the latest main" 0 "$second" git -C /opt/pmrt rev-parse HEAD
-  check "deploy started the stack" 0 "up -d --build --wait" cat "$WORK/docker-calls"
+  check "deploy built the services' one image" 0 "build capture" cat "$WORK/docker-calls"
+  check "and started the stack" 0 "up -d --wait" cat "$WORK/docker-calls"
   check "it restarted Alertmanager, whose settings changed" 0 "restart alertmanager" cat "$WORK/docker-calls"
   check "and not Prometheus, whose settings didn't" refused "" grep "restart prometheus" "$WORK/docker-calls"
   check "it handed capture the markets without a result" 0 "asked: SELECT toJSONString" cat "$WORK/missing"
