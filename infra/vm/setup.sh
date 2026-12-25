@@ -149,7 +149,8 @@ EOF
     2) profiles+=(--profile lanes) ports+=(9118) ;;
     *) echo "LANES in .env must be 1 or 2, not ${lanes}"; exit 1 ;;
   esac
-  as_owner docker compose "${profiles[@]}" up -d --build --wait --wait-timeout 900
+  as_owner env BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose "${profiles[@]}" build capture # as deploy.sh does
+  as_owner docker compose "${profiles[@]}" up -d --wait --wait-timeout 900
   as_owner docker compose "${profiles[@]}" ps --format 'table {{.Service}}\t{{.Status}}'
 
   step "Check: capture is streaming (${lanes:-1} lane(s))"

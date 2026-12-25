@@ -5,7 +5,8 @@
 # The "Server" workflow runs it once you approve (infra/README.md). From your PC instead:
 #   ssh -i ~/.ssh/pmrt_vps pmrt@<server-ip> bash /opt/pmrt/infra/vm/deploy.sh
 #
-# Rebuilds and restarts only the services whose image or settings changed.
+# Restarts only the services whose image or settings changed, so a deploy that brings no
+# new code restarts nothing.
 # Capture reconnects from its saved market list and the normalizer resumes from
 # its checkpoint, so a restart costs seconds of data, recorded as gaps.
 set -euo pipefail
@@ -58,7 +59,10 @@ main() {
     2) profiles+=(--profile lanes) ;;
     *) echo "LANES in .env must be 1 or 2, not ${lanes}"; exit 1 ;;
   esac
-  docker compose "${profiles[@]}" up -d --build --wait --wait-timeout 900 --remove-orphans
+  # The Python services share one image, so it's built once. An attestation would put the time
+  # in it: without one, an unchanged image keeps its id, and compose leaves its services alone
+  BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose "${profiles[@]}" build capture
+  docker compose "${profiles[@]}" up -d --wait --wait-timeout 900 --remove-orphans
 
   # These read their files when they start, and compose doesn't notice a change inside a
   # mounted file: restart one whose files are newer than it is
