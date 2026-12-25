@@ -1,7 +1,7 @@
 # 0023. The platform runs as an account of its own, and root can't log in
 
 - **Status:** accepted
-- **Date:** 2026-12-22
+- **Date:** 2026-12-22. Since 2026-12-25 the server restarts itself for updates.
 
 ## Context
 `setup.sh` ran everything as root: it owned the code and the passwords, root's SSH door was
@@ -18,6 +18,10 @@ the server was installing its security updates.
 - **Security updates install themselves,** through Ubuntu's `unattended-upgrades`. The script
   turns them on where they aren't, and `status` shows the last run and whether an update is
   waiting for a reboot, so an approved run is the proof.
+- **When an update needs a restart, the server restarts itself,** at the next 8:20 in the morning in
+  Texas ([`updates.sh`](../../infra/vm/updates.sh), which every deploy runs too). Someone is awake
+  then to hear the phone if it doesn't come back ([ADR 0015](0015-phone-alerts.md)). It's also hours
+  after the daily backup, and between two quarter hours, when the books are stored.
 - **The change takes two logins on purpose.** `infra/vm/harden.sh` run as root makes the
   account and hands the platform over, without restarting it. Run again as `pmrt`, over SSH,
   it shuts root out: that it runs at all proves the new login, sudo and Docker work.
@@ -34,8 +38,12 @@ already has still deploys and rolls back, and `undo` lets root in again.
   part ([ADR 0017](0017-lanes.md)).
 - **Another SSH port, or fail2ban:** they thin out guesses. With keys only there's nothing to
   guess.
-- **Reboots at a set hour:** each costs a minute or two of data, so `status` asks for one and
-  a person picks the time.
+- **A person picks the time of a restart,** because each costs some minutes of data. That was the
+  first choice, and `status` was to ask for one. But nobody looks at `status` on a quiet day: the
+  first update that needed a restart had waited for at least 15 hours when I happened to ask
+  ([51843934683](../../measurements/runs/51843934683.md)).
+- **Patching the running kernel** (Ubuntu's Livepatch): no restarts for most kernel fixes, but it
+  takes one more account, and other updates still need one.
 
 ## Consequences
 - **`pmrt` can still do anything root can:** sudo asks it for no password, and Docker's group
@@ -47,3 +55,7 @@ already has still deploys and rolls back, and `undo` lets root in again.
   root. Going further takes the PC.
 - Docker's own packages come from Docker's repository, which the automatic updates leave
   alone: an update restarts every service, so a person picks that time too.
+- A restart costs what the services take to stop and start, plus the machine's own time. The smoke
+  test restarts Docker every time, and both lanes stream again after about two minutes
+  ([51810879373](../../measurements/runs/51810879373.md)): capture waits a minute for a broker that
+  has gone down with it. `pm.gaps` has the time in between, one row per connection.

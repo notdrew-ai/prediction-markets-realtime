@@ -61,3 +61,5 @@ What each run that the docs link to printed ([ADR 0030](../../docs/adr/0030-what
 | [51718604142](51718604142.md) | Live pipeline smoke test | 2026-12-25 03:40 UTC, 17 minutes | success |
 | [51719888483](51719888483.md) | Scratch (a month of rows) | 2026-12-25 03:50 UTC, 4 minutes | success |
 | [51728961670](51728961670.md) | Scratch (do added tokens get the custom events?) | 2026-12-25 05:04 UTC, 10 minutes | success |
+| [51810879373](51810879373.md) | Live pipeline smoke test | 2026-12-25 15:58 UTC, 23 minutes | success |
+| [51843934683](51843934683.md) | Server: status | 2026-12-25 20:38 UTC, 1 minute | success |

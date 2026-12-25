@@ -9,33 +9,14 @@
 # As root: makes the account, with root's SSH keys, sudo and Docker; gives it /opt/pmrt; and
 # has GitHub Actions' key run infra/vm/remote.sh as that account instead of as root (same key,
 # so its secret on GitHub stays as it is). As pmrt, over SSH: no root logins, no passwords.
-# Both check that security updates install themselves. Safe to run again. The second command
-# with "undo" after it lets root log in again, by key.
+# Both see to it that security updates install themselves (updates.sh). Safe to run again. The
+# second command with "undo" after it lets root log in again, by key.
 set -euo pipefail
 
 ACCOUNT=pmrt
 DIR=/opt/pmrt
 SSHD=/etc/ssh/sshd_config.d/00-pmrt.conf # sshd keeps the first value it reads, in name order
 ACTIONS=/home/pmrt-actions/.ssh/authorized_keys
-
-security_updates() {
-  local packages=()
-  dpkg -s unattended-upgrades >/dev/null 2>&1 || packages+=(unattended-upgrades)
-  if ((${#packages[@]})); then
-    sudo DEBIAN_FRONTEND=noninteractive apt-get -q -o DPkg::Lock::Timeout=600 install -y "${packages[@]}"
-  fi
-  if [[ $(apt-config shell on APT::Periodic::Unattended-Upgrade) != "on='1'" ]]; then
-    printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' |
-      sudo tee /etc/apt/apt.conf.d/20auto-upgrades >/dev/null
-  fi
-  if ! grep -q 'Allowed-Origins::.*-security' <<<"$(apt-config dump Unattended-Upgrade)"; then
-    echo "Security updates aren't among what unattended-upgrades installs: check"
-    echo "/etc/apt/apt.conf.d/50unattended-upgrades"
-    exit 1
-  fi
-  sudo systemctl enable --now apt-daily-upgrade.timer >/dev/null 2>&1
-  echo "Security updates install themselves, every day."
-}
 
 make_account() { # as root
   [[ -d $DIR/.git ]] || { echo "No $DIR yet: run setup.sh first."; exit 1; }
@@ -77,7 +58,7 @@ main() {
   case $(id -un) in
     root)
       make_account
-      security_updates
+      bash "$DIR/infra/vm/updates.sh"
       echo "The account $ACCOUNT runs $DIR now. Log in as it to finish:"
       echo "  ssh -i ~/.ssh/pmrt_vps $ACCOUNT@<server-ip> bash $DIR/infra/vm/harden.sh"
       ;;
@@ -89,7 +70,7 @@ main() {
         return
       fi
       sudo -n true && docker info >/dev/null
-      security_updates
+      bash "$DIR/infra/vm/updates.sh"
       root_logins no
       grep -qx 'permitrootlogin no' <<<"$(sudo sshd -T -C user=root,host=x,addr=192.0.2.1)" ||
         { echo "sshd still lets root in: look at $SSHD"; exit 1; }

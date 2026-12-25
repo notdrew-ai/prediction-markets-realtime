@@ -76,9 +76,12 @@ main() {
     fi
   done
 
-  # A rollback can go to a commit that doesn't have this yet
+  # A rollback can go to a commit that doesn't have these yet
   if [[ -f infra/vm/missing-results.sh ]]; then
     bash infra/vm/missing-results.sh || echo "Couldn't tell capture which results are missing. The next deploy will."
+  fi
+  if [[ -f infra/vm/updates.sh ]]; then
+    bash infra/vm/updates.sh || echo "Couldn't set up the server's own updates. The next deploy will try again."
   fi
 
   # Every deploy leaves the image it replaced, and build steps, on the disk
