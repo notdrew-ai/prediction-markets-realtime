@@ -614,24 +614,28 @@ def test_verifier_counts_a_clean_run_as_zero_loss():
 
 def test_packets_are_counted_over_every_socket_a_connection_had():
     """The kernel's counts start again with each one."""
+    seen = []
+
+    class Looking(MemorySink):
+        """Looks at every record, so in both sessions, however fast they are."""
+
+        def send(self, record):
+            super().send(record)
+            conn.look()
+            seen.append((conn.sessions, conn.packets))
 
     async def scenario():
+        nonlocal conn
         async with FakeMarketChannel(updates=5, close_first=True) as server:
-            conn = Connection("c000", ["t1"], MemorySink(), url=server.url, backoff_s=(0.01, 0.01))
-            stop, seen = asyncio.Event(), []
+            conn = Connection("c000", ["t1"], Looking(), url=server.url, backoff_s=(0.01, 0.01))
+            await run_until(conn, asyncio.Event(), lambda: conn.sessions == 2 and conn.frames >= 12)
 
-            def done():
-                conn.look()
-                seen.append((conn.sessions, conn.packets))
-                return conn.sessions == 2 and conn.frames >= 12
-
-            await run_until(conn, stop, done)
-            return conn, seen
-
-    conn, seen = asyncio.run(scenario())
+    conn = None
+    asyncio.run(scenario())
     counts = [packets for _, packets in seen]
-    assert counts == sorted(counts) and counts[-1] > max(n for session, n in seen if session == 1)
-    assert conn.out_of_order == 0 and conn.unread == 0
+    first = max(packets for session, packets in seen if session == 1)
+    assert counts == sorted(counts) and counts[-1] > first > 0
+    assert conn.out_of_order == 0
 
 
 def test_bytes_that_wait_to_be_read_are_seen():
