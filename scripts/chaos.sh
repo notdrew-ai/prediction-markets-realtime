@@ -116,7 +116,9 @@ sleep "$STEP_S"; log "restart Redpanda"
 "${COMPOSE[@]}" restart redpanda
 log "Redpanda back"
 
-sleep "$STEP_S"; log "kill -9 ${captures[*]}, back in 10 s (every connection reconnects: a snapshot storm)"
+sleep "$STEP_S"; log "tell capture which markets the store has no result for, as every deploy does"
+infra/vm/missing-results.sh
+log "kill -9 ${captures[*]}, back in 10 s (every connection reconnects: a snapshot storm)"
 killed=$SECONDS
 "${COMPOSE[@]}" kill -s SIGKILL "${captures[@]}"; sleep 10; "${COMPOSE[@]}" start "${captures[@]}"
 # How long until frames flow again: a restart reconnects from the saved market list
@@ -125,6 +127,13 @@ streaming "$STEP_S" || log "not every lane streams $STEP_S s after the start"
 how=$("${COMPOSE[@]}" logs --no-color "${captures[@]}" 2>&1 | grep -Eo 'reconnecting from the saved universe[^;]*' | tail -n 1 || true)
 log "every lane streaming again $((SECONDS - killed)) s after the kill (${how:-listed the markets first})"
 sleep $((STEP_S > SECONDS - killed ? STEP_S - (SECONDS - killed) : 0))
+for service in "${captures[@]}"; do # it takes the list with its next listing, which comes right after a start
+  while "${COMPOSE[@]}" exec -T "$service" test -e /var/lib/pmrt/missing-results.json; do
+    ((SECONDS - killed < 420)) || { log "$service didn't take the list of missing results"; exit 1; }
+    sleep 5
+  done
+done
+log "every lane took the list of missing results"
 
 log "check the monitoring while everything runs (targets, metrics, recording rules)"
 uv run python -m pmrt.monitoring metrics --out "$OUT/monitoring-metrics.json" >/dev/null ||

@@ -58,7 +58,6 @@ def test_protocol_messages():
     assert json.loads(subscribe_message(["t1", "t2"])) == {
         "assets_ids": ["t1", "t2"],
         "type": "market",
-        "custom_feature_enabled": True,
     }
     assert json.loads(operation_message(["t3"], "unsubscribe")) == {
         "assets_ids": ["t3"],
@@ -90,7 +89,6 @@ def test_connection_records_every_frame_unparsed_and_ignores_pongs():
     assert server.messages()[0] == {
         "assets_ids": ["t1", "t2"],
         "type": "market",
-        "custom_feature_enabled": True,
     }
     assert sum(1 for _, text in server.received if text == "PING") >= 1
 

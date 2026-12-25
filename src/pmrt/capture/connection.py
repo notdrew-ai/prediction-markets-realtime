@@ -45,11 +45,11 @@ PONG = b"PONG"
 ABNORMAL = 1006  # the close code for a connection that ended without a close frame
 
 
-def subscribe_message(tokens: Iterable[str], *, custom_features: bool = True) -> str:
-    """The first frame on a new connection."""
-    return orjson.dumps(
-        {"assets_ids": list(tokens), "type": "market", "custom_feature_enabled": custom_features}
-    ).decode()
+def subscribe_message(tokens: Iterable[str]) -> str:
+    """The first frame on a new connection. It leaves out ``custom_feature_enabled``: that brings
+    ``best_bid_ask``, a message in five that says what the price changes say too, and results,
+    which are looked up instead (ADR 0029)."""
+    return orjson.dumps({"assets_ids": list(tokens), "type": "market"}).decode()
 
 
 def operation_message(tokens: Iterable[str], operation: str) -> str:

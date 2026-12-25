@@ -96,14 +96,16 @@ jobs:
       - name: Capture, with the normalizer and the sink running alongside
         # One capture and one normalizer per lane. The normalizers stop 45 s after their last
         # raw record and the sink 120 s after its last batch, so they drain everything
-        # capture wrote before the checks below. Capture starts with three markets on its list of
-        # results to ask for, as if they had closed while it was down: they were decided long ago.
+        # capture wrote before the checks below. Capture starts with three markets to ask the
+        # result of, decided long ago: two as if they had closed while it was down, and one
+        # as if a deploy had found that the store has no result for it.
         run: |
           set -a; source ./.env; set +a
           mkdir -p out
           for ((lane = 0; lane < LANES; lane++)); do
             mkdir "out/state-$lane"
-            echo '{"506747": 0, "507286": 0, "7865141": 0}' > "out/state-$lane/waiting-for-results.json"
+            echo '{"506747": 0, "507286": 0}' > "out/state-$lane/waiting-for-results.json"
+            echo '["7865141"]' > "out/state-$lane/missing-results.json"
           done
           normalizers=() captures=()
           for ((lane = 0; lane < LANES; lane++)); do
@@ -165,7 +167,7 @@ jobs:
             || { jq . out/store.json; exit 1; }
           jq -c '{ok, raw_records_by_topic, tables: (.tables | map_values(.stored_rows))}' out/store.json
 
-      - name: What closed markets paid (three known answers), and who said so
+      - name: What closed markets paid (three known answers)
         run: |
           set -a; source ./.env; set +a
           ask() { curl -fsS -u "$CLICKHOUSE_USER:$CLICKHOUSE_PASSWORD" --data-binary "$1" "$CLICKHOUSE_URL/"; }
@@ -180,11 +182,7 @@ jobs:
           ask "SELECT market, winning_outcome, payouts FROM pm.lifecycle FINAL
             WHERE kind = 'market_closed' AND market IN ($ids) ORDER BY market FORMAT TSV" | diff out/known.tsv - \
             || { echo "::error::a closed market's result is missing or wrong"; exit 1; }
-          echo "All three as they were decided. The markets that resolved during this run:"
-          ask "SELECT announced, listed, count() AS markets FROM (
-              SELECT market, max(kind = 'market_resolved') AS announced, max(kind = 'market_closed') AS listed
-              FROM pm.lifecycle FINAL WHERE kind IN ('market_resolved', 'market_closed') GROUP BY market
-            ) WHERE market NOT IN ($ids) GROUP BY announced, listed ORDER BY ALL FORMAT PrettyCompactMonoBlock"
+          echo "All three as they were decided."
 
       - name: The dashboards through Grafana (every ClickHouse query must return rows)
         run: |

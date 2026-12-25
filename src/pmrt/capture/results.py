@@ -1,17 +1,19 @@
 """What each market paid, asked from the Gamma API once the market has left the listing.
 
-The market channel announces a result (``market_resolved``) once, on the one connection that
-follows the market. If that connection is down for those seconds, or capture is restarting, the
-announcement is gone. And it names a winner, which not every market has: one on a match that was
-called off pays each side what it last traded at.
-
-So when a market leaves the listing, capture asks for it by id, after every listing until it's
+When a market leaves the listing, capture asks for it by id, after every listing until it's
 resolved, and writes what each outcome paid to the raw topic: ``results`` control records, on the
-listing's session. The normalizer turns each into one row, next to the announcement's, so a
-replay of the raw topic rebuilds it and the store check covers it (ADR 0029).
+listing's session. The normalizer turns each into one row, so a replay of the raw topic rebuilds
+it and the store check covers it (ADR 0029).
+
+The market channel can announce results too, but capture doesn't ask for that. An announcement
+comes once, so it can be missed, and it names a winner, which not every market has: one on a
+match that was called off pays each side what it last traded at.
 
 Which markets it's still waiting for is kept on disk, whatever the file's age, so the ones that
-close while the platform is down are asked for when it's back.
+close while the platform is down are asked for when it's back. A deploy leaves another list beside
+it: every market the store has no result for (``infra/vm/missing-results.sh``). That's how the
+ones that closed before capture kept a list, or since the backup a new server started from, get
+their result too.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ log = logging.getLogger(__name__)
 URL = f"{measure.GAMMA_URL}{measure.MARKETS_PATH}"
 ASK = 100  # ids per request, the most Gamma takes
 GIVE_UP_S = 30 * 86_400  # a market that left the listing and never closed isn't asked for longer
+MISSING = "missing-results.json"  # a list of market ids, next to the markets waited for
 
 
 def paid(market: dict[str, Any]) -> dict[str, Any] | None:
@@ -84,6 +87,7 @@ class ResultRecorder:
             lambda url, params: measure.http_get_json(url, params, timeout_s=10.0, attempts=2)
         )
         self.clock = clock
+        self.lanes, self.lane = lanes, lane
         self.waiting = _load(path, lanes, lane)  # market id -> when it left the listing, 0 while it's in it
         self.found: dict[str, dict[str, Any]] = {}
         self.written: set[str] = set()  # by the last record(): waited for until the next one
@@ -93,6 +97,8 @@ class ResultRecorder:
         """Ask for every market that has left the listing. Returns how many results it found."""
         now, listed = self.clock(), set(listed)
         self.waiting.update(dict.fromkeys(listed, 0.0))
+        for market in self._missing():
+            self.waiting.setdefault(market, now)
         for market, left in list(self.waiting.items()):
             if market not in listed and not left:
                 self.waiting[market] = now
@@ -124,10 +130,24 @@ class ResultRecorder:
         self.results_written += len(found)
         if self.path:
             try:
-                _save(self.path, self.waiting)
+                _save(self.path, self.waiting)  # with what the last look() took from the missing ones
+                self.path.with_name(MISSING).unlink(missing_ok=True)
             except OSError:
                 log.exception("couldn't save the markets waited for to %s", self.path)
         return len(found)
+
+    def _missing(self) -> list[str]:
+        """This lane's part of the markets the store has no result for, if a deploy left a list."""
+        if self.path is None:
+            return []
+        try:
+            ids = orjson.loads(self.path.with_name(MISSING).read_bytes())
+            return [m for m in map(str, ids) if lanes.lane_of(m, self.lanes) == self.lane]
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError, TypeError) as exc:
+            log.warning("ignoring the list of missing results: %r", exc)
+            return []
 
     def overdue(self) -> int:
         """Markets that have left the listing and have no result yet."""

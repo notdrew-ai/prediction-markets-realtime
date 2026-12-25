@@ -72,6 +72,11 @@ main() {
     fi
   done
 
+  # A rollback can go to a commit that doesn't have this yet
+  if [[ -f infra/vm/missing-results.sh ]]; then
+    bash infra/vm/missing-results.sh || echo "Couldn't tell capture which results are missing. The next deploy will."
+  fi
+
   # Every deploy leaves the image it replaced, and build steps, on the disk
   docker image prune -f >/dev/null
   docker builder prune -f --filter until=72h >/dev/null

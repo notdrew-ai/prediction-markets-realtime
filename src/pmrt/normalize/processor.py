@@ -247,7 +247,7 @@ class Processor:
                 self._next_minute(recv_ns)
         self.counts["frames"] += 1
         if payload.endswith(BEST_BID_ASK) and not self.check_bba:
-            self.events["best_bid_ask"] += 1  # a frame in six, and only a diagnostic reads them
+            self.events["best_bid_ask"] += 1  # only a diagnostic reads them, and capture stopped asking
             return
         try:
             data = orjson.loads(payload)

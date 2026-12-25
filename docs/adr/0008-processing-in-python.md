@@ -25,7 +25,8 @@ off in the service (on in the check tool). Capture doesn't parse at all.
   out. Much of it was waiting for memory: tens of thousands of books don't fit in a CPU's cache.
   So a token's book and its bookkeeping are one object now, looked up once per change; the
   usual case of each step is written in place; and `best_bid_ask` frames, one in six, which
-  only a diagnostic reads, are counted without being parsed. On the server, at the same 9,800
+  only a diagnostic reads, are counted without being parsed (since
+  [ADR 0029](0029-results-from-the-listing.md) they don't come at all). On the server, at the same 9,800
   frames a second, that took the two normalizers from 0.69 and 0.67 cores to 0.60 and 0.58, and
   their p99 delay from 4.8 and 4.5 s to 3.3 and 3.4
   ([before](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51250516803),

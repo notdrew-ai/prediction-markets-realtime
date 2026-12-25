@@ -78,6 +78,7 @@ status() {
   ask "Normalizer behind, in seconds" \
     'timestamp(pmrt_normalizer_newest_received_timestamp_seconds) - pmrt_normalizer_newest_received_timestamp_seconds'
   ask "Rows stored a second" 'sum(rate(pmrt_sink_rows_total[5m]))'
+  ask "Markets that left the listing and have no result yet" 'pmrt_capture_results_waiting'
   backups=$(ask "Hours since the newest backup" \
     '(time() - pmrt_backup_newest_timestamp_seconds) / 3600 and pmrt_backup_on == 1')
   echo "${backups:-Backups: off (no BACKUP_S3_URL)}"
