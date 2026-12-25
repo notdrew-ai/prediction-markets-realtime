@@ -65,6 +65,28 @@
       "none did, each paid its last fair price": 9
     }
   },
+  "added_to_an_open_connection": {
+    "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51708156155",
+    "how": "Capture as on the server, twice at the same time: every market, listed again every 5 minutes, new ones added to open connections. No connection closed. Branch scratch/late-subscribers, bench/late.py",
+    "as_it_was": {
+      "minutes": 70.0,
+      "added_and_closed": 24,
+      "with_an_event": 8,
+      "there_from_the_start_and_closed": 34,
+      "of_those_with_an_event": 30
+    },
+    "asking_for_each_market_added": {
+      "minutes": 71.2,
+      "added_and_closed": 28,
+      "with_an_event": 26,
+      "there_from_the_start_and_closed": 36,
+      "of_those_with_an_event": 36
+    },
+    "messages_in_5_minutes_for_the_same_added_tokens": {
+      "as_it_was": {"price_change": 143065, "best_bid_ask": 0},
+      "asking_for_each_market_added": {"price_change": 143064, "best_bid_ask": 9018}
+    }
+  },
   "while_the_chaos_test_broke_things": {
     "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51635334177",
     "markets_closed": 13,

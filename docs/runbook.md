@@ -112,6 +112,8 @@ still stored, so what's missing is those that were missed there.
 - If it answers, a field may have changed: `paid` in `src/pmrt/capture/results.py` says which it reads.
 - Nothing is lost while this lasts. The list is kept for 30 days, restarts included, and all of it is
   asked for again every 5 minutes.
+- If the list itself is lost, `infra/vm/missing-results.sh` makes a new one from the markets that the
+  store has no result for. Every deploy does that too.
 
 ## NormalizerBehind
 
@@ -289,6 +291,9 @@ It downloads the newest backup, unless it's still on the disk, restores it into 
 database, compares every table's rows and values with what was backed up, and only then adds
 them to the real tables. What was captured after the backup, and the tables that aren't backed
 up (top of book, per-minute depth, 15-minute books), are gone with the disk.
+
+Then run `infra/vm/missing-results.sh`: capture asks what the markets paid that closed since that
+backup.
 
 A free Backblaze account hands out 1 GB a day. If the week's full backup and the newest daily one
 are more than that together (Buckets says how big it all is), the download is refused halfway with

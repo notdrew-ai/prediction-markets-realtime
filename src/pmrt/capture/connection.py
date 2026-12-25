@@ -55,9 +55,9 @@ def subscribe_message(tokens: Iterable[str], *, custom_features: bool = True) ->
 
 
 def operation_message(tokens: Iterable[str], operation: str) -> str:
-    """Add or remove tokens on an open connection ("subscribe" or "unsubscribe"). The flag counts
-    only for the tokens in the same message: without it here, a market added later never gets its
-    ``market_resolved`` (ADR 0029)."""
+    """Add or remove tokens on an open connection ("subscribe" or "unsubscribe"). The flag the
+    connection opened with doesn't cover them: without it here, most markets added later never
+    get their ``market_resolved`` (ADR 0029)."""
     message: dict[str, Any] = {"assets_ids": list(tokens), "operation": operation}
     if operation == "subscribe":
         message["custom_feature_enabled"] = True
