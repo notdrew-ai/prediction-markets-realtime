@@ -2,8 +2,9 @@
 # Tests the server's scripts end to end, for a throwaway machine only (CI): the key that
 # add-actions-key.sh makes can ask for what remote.sh lists, over a real sshd and sudo, and
 # can't do anything else (ADR 0018); alerts.sh asks for its settings without showing them;
-# and harden.sh moves it all from root to pmrt, then shuts root out (ADR 0023). Docker is a
-# stand-in that notes its calls, and stand_in.py poses as ntfy and the check outside.
+# harden.sh moves it all from root to pmrt, then shuts root out; and the server restarts itself
+# for updates (ADR 0023). Docker is a stand-in that notes its calls, and stand_in.py poses as
+# ntfy and the check outside.
 #
 #   sudo infra/vm/test-remote.sh    # needs openssh-server; changes the machine
 set -euo pipefail
@@ -38,6 +39,23 @@ ssh_with() { # a private key's file, then what ssh takes
 }
 raw_ssh() { ssh_with "$WORK/key" "$@"; } # the Actions key without ask-server.sh, as if stolen
 admin_ssh() { ssh_with "$WORK/admin" "$@"; } # the key on your PC
+
+plan_restart() { # what Ubuntu's updater does at the end of each run
+  /usr/bin/python3 -c '
+import types
+from importlib.machinery import SourceFileLoader
+updater = types.ModuleType("updater")
+SourceFileLoader("updater", "/usr/bin/unattended-upgrade").exec_module(updater)
+updater.apt_pkg.init_config()
+updater.reboot_if_requested_and_needed()'
+}
+
+next() { # a time of day: the next time it comes, in UTC
+  local at
+  at=$(date -d "$1" +%s)
+  ((at > $(date +%s))) || at=$(date -d "$1 tomorrow" +%s)
+  date -u -d "@$at" '+%F %H:%M UTC'
+}
 
 main() {
   [[ $EUID -eq 0 ]] || { echo "Run this as root."; exit 1; }
@@ -110,6 +128,22 @@ EOF
   check "it handed capture the markets without a result" 0 "asked: SELECT toJSONString" cat "$WORK/missing"
   check "rollback goes to an earlier commit" 0 "-> ${first:0:7}" ask "rollback $first"
   check "the checkout is at that commit" 0 "$first" git -C /opt/pmrt rev-parse HEAD
+
+  echo "== Restarting for an update"
+  local morning='TZ="America/Chicago" 08:20'
+  check "a deploy has the server do it by itself" 0 'Automatic-Reboot "true"' apt-config dump Unattended-Upgrade
+  check "at 8:20 in the morning in Texas" 0 "Automatic-Reboot-Time \"$(date -d "$morning" +%H:%M)\"" \
+    apt-config dump Unattended-Upgrade
+  rm -f /run/reboot-required
+  check "the status says when none is due" 0 "Waiting for a reboot: no" ask status
+  touch /run/reboot-required # as a new kernel does
+  check "and when one is" 0 "Waiting for a reboot: yes" ask status
+  if [[ -d /run/systemd/system ]]; then
+    check "Ubuntu's updater plans it" 0 "" plan_restart
+    check "for that time" 0 "planned for $(next "$morning")" ask status
+    shutdown -c
+  fi
+  rm /run/reboot-required
 
   echo "== Numbers"
   check "measure asks for the platform's own report" 0 "frames_a_second" ask "measure 2026-12-23T00:00Z 5"

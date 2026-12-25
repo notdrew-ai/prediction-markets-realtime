@@ -54,11 +54,13 @@ A server set up before `harden.sh` existed runs everything as root: run the same
 `root@` first (it makes the account and hands it the platform, without a restart), then as
 `pmrt@`.
 
-**Security updates** install themselves every day, and `status` (step 6) shows the last run.
-Two things stay yours to time, because each costs some data: `sudo reboot` when `status` says
-an update waits for one, and `sudo apt-get update && sudo apt-get upgrade` now and then for
-Docker, which comes from Docker's own repository. The stack starts again by itself after
-both, which the smoke test proves by restarting Docker.
+**Security updates** install themselves every day, and `status` (step 6) shows the last run. If one
+needs a restart, the server restarts itself at the next 8:20 in the morning in Texas, and `status`
+shows when. The stack starts again by itself, which the smoke test proves by restarting Docker.
+`sudo shutdown -c` calls a planned restart off, and `sudo reboot` does it now.
+
+One thing stays yours to time, because it restarts every service: `sudo apt-get update && sudo
+apt-get upgrade` now and then for Docker, which comes from Docker's own repository.
 
 ## Two lanes
 

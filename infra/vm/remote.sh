@@ -21,6 +21,7 @@ set -euo pipefail
 DIR=/opt/pmrt
 PROMETHEUS=http://127.0.0.1:9090
 UPDATES_RAN=/var/lib/apt/periodic/unattended-upgrades-stamp # apt touches it after each run
+PLANNED=/run/systemd/shutdown/scheduled                     # there while a restart is planned
 
 # Run a script to the end even if the connection drops halfway, and show its output: a
 # deploy cut off in the middle could leave services stopped.
@@ -43,13 +44,17 @@ ask() { # a label and a PromQL expression: one line per series it returns
 }
 
 access() { # who runs this, who can log in, and whether updates install themselves
-  local sshd root passwords updates=off ran=never reboot=no
+  local sshd root passwords planned updates=off ran=never reboot=no
   sshd=$(sudo -n sshd -T -C user=root,host=x,addr=192.0.2.1)
   root=$(awk '$1 == "permitrootlogin" {print $2 ~ /password/ ? "by key" : $2}' <<<"$sshd")
   passwords=$(awk '$1 == "passwordauthentication" {print $2}' <<<"$sshd")
   [[ $(apt-config shell on APT::Periodic::Unattended-Upgrade) == "on='1'" ]] && updates=on
   if [[ -e $UPDATES_RAN ]]; then ran=$(date -u -r "$UPDATES_RAN" '+%F %H:%M UTC'); fi
-  if [[ -e /run/reboot-required ]]; then reboot=yes; fi
+  if [[ -e /run/reboot-required ]]; then
+    reboot=yes
+    planned=$(sed -n 's/^USEC=\([0-9]*\)[0-9]\{6\}$/\1/p' "$PLANNED" 2>/dev/null || true)
+    [[ -z $planned ]] || reboot="yes, planned for $(date -u -d "@$planned" '+%F %H:%M UTC')"
+  fi
   echo "Runs as: $(id -un). Root logins: $root, password logins: $passwords"
   echo "Automatic security updates: $updates, last run $ran. Waiting for a reboot: $reboot"
 }

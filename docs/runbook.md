@@ -319,6 +319,8 @@ Your phone says "... is DOWN", from healthchecks.io: it has heard nothing from t
 for 7 minutes. Something on the way from Prometheus to the internet has stopped, and
 usually that's the whole server. Nothing is captured while it's down.
 
+- Around 8:30 in the morning in Texas, it's likely a restart for an update that didn't end well
+  ([ADR 0023](adr/0023-own-account.md)): the control panel, below, shows how far it got.
 - Actions → **Server** → `status`. If the server answers, look for a container that isn't
   up (Prometheus, Alertmanager and the alert log carry the heartbeat); `deploy` starts them.
 - If it doesn't answer, open the VPS in Contabo's control panel: is it running? Start it, or
