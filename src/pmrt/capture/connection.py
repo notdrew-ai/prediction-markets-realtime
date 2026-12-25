@@ -47,21 +47,16 @@ ABNORMAL = 1006  # the close code for a connection that ended without a close fr
 LAST_DATA_RECV = 52  # where Linux's struct tcp_info has the ms since the last packet with data
 
 
-def subscribe_message(tokens: Iterable[str], *, custom_features: bool = True) -> str:
-    """The first frame on a new connection."""
-    return orjson.dumps(
-        {"assets_ids": list(tokens), "type": "market", "custom_feature_enabled": custom_features}
-    ).decode()
+def subscribe_message(tokens: Iterable[str]) -> str:
+    """The first frame on a new connection. It leaves out ``custom_feature_enabled``: that brings
+    ``best_bid_ask``, a message in five that says what the price changes say too, and results,
+    which are looked up instead (ADR 0029)."""
+    return orjson.dumps({"assets_ids": list(tokens), "type": "market"}).decode()
 
 
 def operation_message(tokens: Iterable[str], operation: str) -> str:
-    """Add or remove tokens on an open connection ("subscribe" or "unsubscribe"). The flag the
-    connection opened with doesn't cover them: without it here, most markets added later never
-    get their ``market_resolved`` (ADR 0029)."""
-    message: dict[str, Any] = {"assets_ids": list(tokens), "operation": operation}
-    if operation == "subscribe":
-        message["custom_feature_enabled"] = True
-    return orjson.dumps(message).decode()
+    """Add or remove tokens on an open connection ("subscribe" or "unsubscribe")."""
+    return orjson.dumps({"assets_ids": list(tokens), "operation": operation}).decode()
 
 
 @functools.cache

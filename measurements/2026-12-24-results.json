@@ -65,27 +65,31 @@
       "none did, each paid its last fair price": 9
     }
   },
-  "added_to_an_open_connection": {
-    "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51708156155",
-    "how": "Capture as on the server, twice at the same time: every market, listed again every 5 minutes, new ones added to open connections. No connection closed. Branch scratch/late-subscribers, bench/late.py",
-    "as_it_was": {
-      "minutes": 70.0,
-      "added_and_closed": 24,
-      "with_an_event": 8,
-      "there_from_the_start_and_closed": 34,
-      "of_those_with_an_event": 30
+  "asked_for_in_every_message_or_not": {
+    "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51718464869",
+    "how": "2026-12-25: capture as on the server, twice at the same time: every market, listed again every 5 minutes, new ones added to open connections. No connection closed. Branch scratch/late-subscribers, bench/late.py",
+    "minutes": 75.0,
+    "followed": 16778,
+    "added_later": 92,
+    "connections": 68,
+    "connections_with_additions": 39,
+    "markets_closed": 112,
+    "asked_in_every_message": {
+      "added_later": {"closed": 36, "with_an_event": 36},
+      "there_from_the_start": {"closed": 76, "with_an_event": 76}
     },
-    "asking_for_each_market_added": {
-      "minutes": 71.2,
-      "added_and_closed": 28,
-      "with_an_event": 26,
-      "there_from_the_start_and_closed": 36,
-      "of_those_with_an_event": 36
-    },
-    "messages_in_5_minutes_for_the_same_added_tokens": {
-      "as_it_was": {"price_change": 143065, "best_bid_ask": 0},
-      "asking_for_each_market_added": {"price_change": 143064, "best_bid_ask": 9018}
+    "asked_only_when_a_connection_opened": {
+      "added_later": {"closed": 36, "with_an_event": 14},
+      "there_from_the_start": {"closed": 76, "with_an_event": 52}
     }
+  },
+  "what_asking_brings": {
+    "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51728961670",
+    "how": "2026-12-25: the 100 busiest markets on two connections for 10 minutes, one that asks and one that never does. Everything else came to both, the same number of each, with the same fields. Branch scratch/late-subscribers, bench/flag.py",
+    "messages_to_both": {"book": 578, "price_change": 116558, "last_trade_price": 308},
+    "messages_only_when_asking": {"best_bid_ask": 15126, "new_market": 548, "market_resolved": 1},
+    "bytes_to_both": 92007316,
+    "bytes_only_when_asking": 8362929
   },
   "while_the_chaos_test_broke_things": {
     "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51635334177",

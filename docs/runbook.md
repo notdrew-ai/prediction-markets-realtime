@@ -105,8 +105,8 @@ aren't being subscribed. Usually Polymarket's Gamma API is failing.
 
 More than 100 markets have closed, and for two hours capture hasn't found out what they paid. It
 asks Polymarket's Gamma API for each of them after every listing
-([ADR 0029](adr/0029-results-from-the-listing.md)). Results announced on the market channel are
-still stored, so what's missing is those that were missed there.
+([ADR 0029](adr/0029-results-from-the-listing.md)). Until it knows, those markets are missing from
+`pm.resolved_markets`.
 
 - `docker compose logs capture | grep -i result`: is the API refusing the question, or down?
 - If it answers, a field may have changed: `paid` in `src/pmrt/capture/results.py` says which it reads.

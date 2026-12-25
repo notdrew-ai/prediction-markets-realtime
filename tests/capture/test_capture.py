@@ -56,7 +56,6 @@ def test_protocol_messages():
     assert json.loads(subscribe_message(["t1", "t2"])) == {
         "assets_ids": ["t1", "t2"],
         "type": "market",
-        "custom_feature_enabled": True,
     }
     assert json.loads(operation_message(["t3"], "unsubscribe")) == {
         "assets_ids": ["t3"],
@@ -88,7 +87,6 @@ def test_connection_records_every_frame_unparsed_and_ignores_pongs():
     assert server.messages()[0] == {
         "assets_ids": ["t1", "t2"],
         "type": "market",
-        "custom_feature_enabled": True,
     }
     assert sum(1 for _, text in server.received if text == "PING") >= 1
 
@@ -136,7 +134,7 @@ def test_add_and_remove_tokens_on_an_open_connection():
     sink, server, conn = asyncio.run(scenario())
     ops = server.messages(lambda m: "operation" in m)
     assert ops == [
-        {"assets_ids": ["t2", "t3"], "operation": "subscribe", "custom_feature_enabled": True},
+        {"assets_ids": ["t2", "t3"], "operation": "subscribe"},
         {"assets_ids": ["t1"], "operation": "unsubscribe"},
     ]
     assert list(conn.tokens) == ["t2", "t3"]
@@ -549,7 +547,7 @@ def test_service_subscribes_new_markets_and_unsubscribes_closed_ones():
     assert first == ["a", "b", "c", "d"]
     ops = server.messages(lambda m: "operation" in m)
     assert {"assets_ids": ["a", "b"], "operation": "unsubscribe"} in ops
-    assert {"assets_ids": ["e", "f"], "operation": "subscribe", "custom_feature_enabled": True} in ops
+    assert {"assets_ids": ["e", "f"], "operation": "subscribe"} in ops
     # m4 no longer fits on the full connection, so a second one opened for it
     assert len(service.connections) == 2
     assert list(service.connections[1].tokens) == ["g", "h"]

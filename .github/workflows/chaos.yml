@@ -163,17 +163,19 @@ jobs:
                     sum(missing) AS missing_updates
              FROM pm.gaps FINAL GROUP BY kind, reason ORDER BY kind, reason FORMAT JSONEachRow" > out/gaps.json || true
 
-      - name: Markets that resolved meanwhile, and who said so
-        # Announced on the market channel, and listed by the API once closed. While capture is down
-        # an announcement is missed, so some should be listed only (ADR 0029).
-        if: always()
+      - name: Check what the markets paid that closed meanwhile, in the one query
+        # Capture looks each one up once it has left the listing, the ones included that closed while
+        # it was down (ADR 0029). A market's two outcomes pay a dollar between them.
+        if: ${{ !cancelled() }}
         run: |
           set -a; source ./.env; set +a
-          curl -fsS -u "$CLICKHOUSE_USER:$CLICKHOUSE_PASSWORD" http://127.0.0.1:8123/ --data-binary \
-            "SELECT announced, listed, count() AS markets FROM (
-               SELECT market, max(kind = 'market_resolved') AS announced, max(kind = 'market_closed') AS listed
-               FROM pm.lifecycle FINAL WHERE kind IN ('market_resolved', 'market_closed') GROUP BY market
-             ) GROUP BY announced, listed ORDER BY ALL FORMAT JSONEachRow" > out/results.json || true
+          ask() { curl -fsS -u "$CLICKHOUSE_USER:$CLICKHOUSE_PASSWORD" --data-binary "$1" http://127.0.0.1:8123/; }
+          ask "SELECT * FROM pm.resolved_markets FORMAT Null" # every column can be read
+          ask "SELECT count() AS markets, countIf(winners = 1) AS with_a_winner, countIf(abs(paid - 1000000) > 10) AS wrong
+               FROM (SELECT market, countIf(won) AS winners, sum(payout) AS paid
+                     FROM pm.resolved_markets WHERE hours_before = 24 GROUP BY market)
+               FORMAT JSONEachRow" | tee out/results.json
+          jq -e '(.markets | tonumber) > 0 and (.wrong | tonumber) == 0' out/results.json > /dev/null
 
       - name: Summary
         if: always()

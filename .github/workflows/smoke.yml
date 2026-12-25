@@ -167,7 +167,7 @@ jobs:
             || { jq . out/store.json; exit 1; }
           jq -c '{ok, raw_records_by_topic, tables: (.tables | map_values(.stored_rows))}' out/store.json
 
-      - name: What closed markets paid (three known answers), and who said so
+      - name: What closed markets paid (three known answers)
         run: |
           set -a; source ./.env; set +a
           ask() { curl -fsS -u "$CLICKHOUSE_USER:$CLICKHOUSE_PASSWORD" --data-binary "$1" "$CLICKHOUSE_URL/"; }
@@ -182,11 +182,7 @@ jobs:
           ask "SELECT market, winning_outcome, payouts FROM pm.lifecycle FINAL
             WHERE kind = 'market_closed' AND market IN ($ids) ORDER BY market FORMAT TSV" | diff out/known.tsv - \
             || { echo "::error::a closed market's result is missing or wrong"; exit 1; }
-          echo "All three as they were decided. The markets that resolved during this run:"
-          ask "SELECT announced, listed, count() AS markets FROM (
-              SELECT market, max(kind = 'market_resolved') AS announced, max(kind = 'market_closed') AS listed
-              FROM pm.lifecycle FINAL WHERE kind IN ('market_resolved', 'market_closed') GROUP BY market
-            ) WHERE market NOT IN ($ids) GROUP BY announced, listed ORDER BY ALL FORMAT PrettyCompactMonoBlock"
+          echo "All three as they were decided."
 
       - name: The dashboards through Grafana (every ClickHouse query must return rows)
         run: |

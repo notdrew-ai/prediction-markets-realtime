@@ -132,9 +132,9 @@ CREATE TABLE IF NOT EXISTS pm.gaps
 ENGINE = ReplacingMergeTree(_inserted)
 ORDER BY (kind, id);
 
--- A market's result is here twice (ADR 0029): as announced on the market channel
--- ('market_resolved', which can be missed) and as listed once it's closed ('market_closed').
--- Only the listing says what a share of each outcome paid: `payouts`, in the order of assets_ids.
+-- What a market paid is its 'market_closed' row, from the listing (ADR 0029): `payouts` has what
+-- a share of each outcome paid, in the order of assets_ids. Until 2026-12-25 there are results as
+-- announced on the market channel too ('market_resolved'), which can be missed.
 CREATE TABLE IF NOT EXISTS pm.lifecycle
 (
     id FixedString(32),

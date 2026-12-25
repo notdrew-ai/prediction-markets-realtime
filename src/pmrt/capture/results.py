@@ -1,14 +1,13 @@
 """What each market paid, asked from the Gamma API once the market has left the listing.
 
-The market channel announces a result (``market_resolved``) once, on the one connection that
-follows the market. If that connection is down for those seconds, or capture is restarting, the
-announcement is gone. And it names a winner, which not every market has: one on a match that was
-called off pays each side what it last traded at.
-
-So when a market leaves the listing, capture asks for it by id, after every listing until it's
+When a market leaves the listing, capture asks for it by id, after every listing until it's
 resolved, and writes what each outcome paid to the raw topic: ``results`` control records, on the
-listing's session. The normalizer turns each into one row, next to the announcement's, so a
-replay of the raw topic rebuilds it and the store check covers it (ADR 0029).
+listing's session. The normalizer turns each into one row, so a replay of the raw topic rebuilds
+it and the store check covers it (ADR 0029).
+
+The market channel can announce results too, but capture doesn't ask for that. An announcement
+comes once, so it can be missed, and it names a winner, which not every market has: one on a
+match that was called off pays each side what it last traded at.
 
 Which markets it's still waiting for is kept on disk, whatever the file's age, so the ones that
 close while the platform is down are asked for when it's back. A deploy leaves another list beside

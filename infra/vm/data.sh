@@ -67,9 +67,9 @@ SELECT
     uniqExactIf(market, question LIKE 'Will % win on 20%' AND shown IS NOT NULL) AS soccer_with_a_price_then
 FROM pm.resolved_markets GROUP BY hours_before ORDER BY hours_before DESC"
 
-ask "What markets paid, by the day they resolved (UTC). announced: on the market channel, which can be
-missed. listed: by Polymarket's API once closed, which capture asks for (ADR 0029). paid_otherwise: no
-side won, such as a match that was called off" "
+ask "What markets paid, by the day they resolved (UTC). listed: looked up once the market has closed.
+announced: on the market channel, which capture asked for until 2026-12-25 (ADR 0029). paid_otherwise:
+no side won, such as a match that was called off" "
 SELECT
     toDate(fromUnixTimestamp64Milli(resolved_ts, 'UTC')) AS day,
     count() AS resolved, countIf(announced AND listed) AS announced_and_listed,
