@@ -126,9 +126,21 @@ WHERE last_ms - q * 900000 > toUnixTimestamp64Milli(now64(3)) - {book_days} * 86
         print(f"asking first which books are there, {threads} thread(s)")
         for _ in range(2):
             ask(better + " FORMAT Null", max_threads=threads)
-    a = ask(f"SELECT count(), sum(cityHash64(*)) FROM ({copy})", quiet=True)
-    b = ask(f"SELECT count(), sum(cityHash64(*)) FROM ({better})", quiet=True)
-    print("same rows:", a == b, a, b)
+    want = ask(f"SELECT count(), sum(cityHash64(*)) FROM ({copy})", quiet=True)
+    print("same rows:", want == ask(f"SELECT count(), sum(cityHash64(*)) FROM ({better})", quiet=True), want)
+
+    print("and as ClickHouse runs it by itself, once the new schema is on top of the old one")
+    lines = [line for line in open("bench/new-schema.sql").read().splitlines() if not line.lstrip().startswith("--")]
+    for statement in filter(None, map(str.strip, "\n".join(lines).split(";"))):
+        ch.query(statement)
+    print(ask("SHOW CREATE TABLE pm.keep_books_before_end FORMAT TSVRaw", quiet=True)[-150:])
+    print("same rows:", want == ask("SELECT count(), sum(cityHash64(*)) FROM pm.books_to_keep", quiet=True))
+    before = int(ask("SELECT count() FROM pm.books_before_end", quiet=True))
+    ask("SYSTEM START VIEW pm.keep_books_before_end", quiet=True)
+    ask("SYSTEM REFRESH VIEW pm.keep_books_before_end", quiet=True)
+    ask("SYSTEM WAIT VIEW pm.keep_books_before_end", quiet=True)
+    print(ask("SELECT status, last_success_duration_ms, exception FROM system.view_refreshes WHERE view = 'keep_books_before_end' FORMAT Vertical", quiet=True))
+    print("copied", int(ask("SELECT count() FROM pm.books_before_end", quiet=True)) - before)
 
     print("the one query, every resolved market of 35 days")
     for _ in range(2):
