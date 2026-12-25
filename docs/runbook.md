@@ -65,9 +65,9 @@ More than 10% of the WebSocket connections have been closed for 2 minutes. Captu
 reconnects with backoff, so this means reconnecting keeps failing.
 
 - Closes by reason (Grafana, or `pmrt_capture_closes_total`): `1006` is the network, and others
-  come from Polymarket's server. `4000 no PONG` is a connection that stopped answering for 30
-  seconds, and says what still arrived meanwhile. `nothing arrived`: the network, or Polymarket.
-  `packets not read`: capture is short of CPU. `but other frames`: Polymarket only skipped the answers.
+  come from Polymarket's server. `4000 no PONG` is a connection that didn't answer for 30 seconds,
+  and says what still arrived meanwhile. `nothing arrived`: it was dead. `packets not read`: capture is
+  short of CPU. `but other frames`: it had fallen behind (SourceLagging).
 - Check the host's network and Polymarket's status.
 
 ## CaptureOverflowing
@@ -149,9 +149,13 @@ A lane's normalizer processed nothing for 3 minutes while that lane's capture st
 them, for 10 minutes. Usually Polymarket's side (a slow feed, or a burst), sometimes the
 host (capture short of CPU, so frames wait in the socket).
 
-- Capture's CPU (`pmrt:process_cpu:cores{job="capture"}`) and the host's load: if capture is
-  busy, frames queue before they're read.
-- If the host is quiet, it's the source: note the span; the data is late, not lost.
+- `pmrt_capture_unread_bytes`: megabytes that stay there mean that capture is too slow to read what
+  arrives. Look at its CPU (`pmrt:process_cpu:cores{job="capture"}`) and the host's load.
+- `rate(pmrt_capture_packets_out_of_order_total[5m]) / rate(pmrt_capture_packets_total[5m])`: over 1%
+  means that packets get lost on the way here, so everything behind them waits. That's the host's
+  network, or its machine.
+- If both are low, it's the source: note the span. The data is late, not lost. A connection that's
+  over 30 seconds behind is opened again, which leaves a gap.
 
 ## SourceGaps
 

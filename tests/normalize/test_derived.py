@@ -368,6 +368,25 @@ def test_a_gap_runs_from_the_last_thing_the_connection_received():
     ]
 
 
+def test_a_connection_that_had_fallen_behind_leaves_a_gap_from_where_it_had_got_to():
+    rows, emit = collect()
+    p = Processor(emit)
+    p.record("c0", DATA, snap("a", 1 * S), 1_000_000_000)
+    late = message(10 * S, change("a", 11, "BUY", "0.41", "1", "0.41", "0.42"))
+    p.record("c0", DATA, late, 45_000_000_000)  # it happened at 10 s and came at 45
+    closed = {"event": "closed", "reason": "4000 no PONG, but other frames", "last_recv_ns": 45_500_000_000}
+    p.record("c0", CONTROL, orjson.dumps(closed), 45_600_000_000)
+    p.record("c0", CONTROL, orjson.dumps({"event": "subscribed"}), 48_000_000_000)
+    # The next session is up to date, and its own end starts from there
+    p.record("c0", DATA, message(50 * S, change("a", 12, "BUY", "0.41", "2", "0.41", "0.42")), 50_000_000_000)
+    p.record("c0", CONTROL, orjson.dumps({"event": "closed", "reason": "1006"}), 51_000_000_000)
+    p.record("c0", CONTROL, orjson.dumps({"event": "subscribed"}), 53_000_000_000)
+    assert [(g["from_ns"], g["seconds"]) for g in of(rows, "gap")] == [
+        (10_500_000_000, 37.5),
+        (51_000_000_000, 2.0),
+    ]
+
+
 def test_a_session_that_ends_without_a_close_is_a_gap_from_its_last_record():
     rows, emit = collect()
     p = Processor(emit)

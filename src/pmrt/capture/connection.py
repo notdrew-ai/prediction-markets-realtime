@@ -2,8 +2,8 @@
 
 The connection reads frames as bytes (no decoding, no parsing), numbers them, and
 hands them to the sink. It sends the text ``PING`` every 10 seconds, as the market
-channel expects, and treats 30 seconds without a ``PONG`` as a dead connection. Before it gives
-that one up, it asks the kernel what still arrived, so the gap says whose silence it was. When
+channel expects, and gives a connection up after 30 seconds without a ``PONG``: it's dead, or so
+far behind that the answer waits in line behind old data. The gap's reason says which. When
 the server closes it (the 5-hour run saw 77 "1001 server shutting down" closes) or the
 network fails, it reconnects with exponential backoff and jitter, starts a new
 session, and subscribes to its whole token set again, which makes the server resend
@@ -24,9 +24,7 @@ import contextlib
 import functools
 import logging
 import random
-import socket
 import ssl
-import struct
 import time
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -35,6 +33,7 @@ import orjson
 from picows import WSFrame, WSListener, WSMsgType, WSTransport, ws_connect
 from picows.common import WSHandshakeError, WSProtocolError
 
+from pmrt.capture import sockets
 from pmrt.capture.frames import Session
 from pmrt.capture.sinks import Sink
 
@@ -44,7 +43,6 @@ WS_URL = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
 USER_AGENT = "pmrt-capture/0.1 (+https://github.com/notdrew-ai)"
 PONG = b"PONG"
 ABNORMAL = 1006  # the close code for a connection that ended without a close frame
-LAST_DATA_RECV = 52  # where Linux's struct tcp_info has the ms since the last packet with data
 
 
 def subscribe_message(tokens: Iterable[str], *, custom_features: bool = True) -> str:
@@ -67,17 +65,14 @@ def _tls() -> ssl.SSLContext:
 
 def silence(ws: WSTransport, heard_s: float, quiet_s: float) -> str:
     """Why a connection hasn't answered for ``quiet_s``, as far as this side can tell. ``heard_s``:
-    how long ago capture read anything from it. If the kernel had no packet either, the silence came
-    from the network or from the other side. If it had, capture didn't get around to reading it."""
-    try:
-        info = ws.underlying_transport.get_extra_info("socket").getsockopt(
-            socket.IPPROTO_TCP, socket.TCP_INFO, 256
-        )
-        packet_s = struct.unpack_from("I", info, LAST_DATA_RECV)[0] / 1000
-    except (AttributeError, OSError, struct.error):  # not Linux, or the socket is gone
+    how long ago capture read anything from it. If the kernel had no packet either, the connection is
+    dead. If it had, capture didn't get around to reading it. And if frames kept coming, it's behind:
+    the answer is in line after them."""
+    seen = sockets.state(ws)
+    if seen is None:
         return "4000 no PONG"
     long = 0.8 * quiet_s
-    if packet_s > long:
+    if seen.packet_s > long:
         return "4000 no PONG, nothing arrived"
     return "4000 no PONG, packets not read" if heard_s > long else "4000 no PONG, but other frames"
 
@@ -156,6 +151,8 @@ class Connection:
         self.frames = 0
         self.bytes = 0
         self.last_frame_ns = 0
+        self.packets, self.out_of_order, self.unread = 0, 0, 0  # what ``look`` saw
+        self._looked = (0, 0, 0)  # at which session's socket, and what it had
         self.closes: dict[str, int] = {}
         self.finished_sessions: list[dict[str, Any]] = []  # per-session counts, for the verifier
 
@@ -202,6 +199,18 @@ class Connection:
         if operation == "unsubscribe":
             fields["assets"] = tokens  # so the normalizer can drop their books
         self.sink.send(session.control(operation, **fields))
+
+    def look(self) -> None:
+        """Bring the packet counts up to date. The kernel's start again with every socket."""
+        seen = sockets.state(self.ws)
+        self.unread = seen.unread if seen else 0
+        if seen:
+            session, packets, out_of_order = self._looked
+            if session != self.sessions:
+                packets, out_of_order = 0, 0
+            self.packets += seen.packets - packets
+            self.out_of_order += seen.out_of_order - out_of_order
+            self._looked = (self.sessions, seen.packets, seen.out_of_order)
 
     async def _session(self, stop: asyncio.Event) -> str:
         """One WebSocket session, from connect to close. Returns why it ended."""

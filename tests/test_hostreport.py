@@ -243,3 +243,33 @@ def test_a_window_is_utc_and_in_the_past():
     assert args.end - args.start == 5 * 3600
     with pytest.raises(SystemExit):
         hostreport.parse_args(["--start", "2999-01-01T00:00Z", "--hours", "5"])
+
+
+def test_how_late_updates_arrive_and_what_the_sockets_say():
+    n = 61
+    report = hostreport.report(
+        answers(
+            **{
+                'le=~"1|1.0"': [({}, [2.5])],
+                'le=~"10|10.0"': [({}, [0.7])],
+                # By minute, two of them late. The last one stands for the whole window
+                'le=~"30|30.0"': [({}, [0.0] * 30 + [5.0, 1.2] + [0.0] * (n - 33) + [0.4567])],
+                "packets_out_of_order": [({}, [0.01] * 40 + [3.0] * (n - 40))],
+                "pmrt_capture_packets_total": [({}, [4000.0] * n)],
+                "pmrt_capture_unread_bytes": [({}, [2.0] * (n - 1) + [900.0])],
+            }
+        ),
+        START,
+        START + 3600,
+    )
+    assert report["how_late_updates_arrive"] == {
+        "over_1_s_pct": 2.5,
+        "over_10_s_pct": 0.7,
+        "over_30_s_pct": 0.457,
+        "minutes_with_over_1_pct_later_than_30_s": 2,
+        "of_minutes": n,
+    }
+    sockets = report["the_sockets"]
+    assert sockets["packets_a_second"]["mean"] == 4000
+    assert (sockets["out_of_order_pct"]["p50"], sockets["out_of_order_pct"]["max"]) == (0.01, 3.0)
+    assert sockets["kb_waiting_to_be_read"]["max"] == 900

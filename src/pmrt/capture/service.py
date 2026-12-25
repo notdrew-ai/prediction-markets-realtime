@@ -71,6 +71,9 @@ class Events(Protocol):
     def frames(self, conn: str, count: int, size: int, last_ns: int) -> None:
         """Frames and bytes a connection received since the last report (one a second)."""
 
+    def packets(self, count: int, out_of_order: int, unread: int) -> None:
+        """What arrived on every connection's socket together, so far, and what waits to be read."""
+
     def opened(self, conn: str) -> None: ...
 
     def closed(self, conn: str, reason: str) -> None: ...
@@ -275,6 +278,12 @@ class CaptureService:
             if conn.frames != frames:
                 self.events.frames(conn.name, conn.frames - frames, conn.bytes - size, conn.last_frame_ns)
                 self.reported[conn.name] = conn.frames, conn.bytes
+            conn.look()
+        self.events.packets(
+            sum(c.packets for c in self.connections),
+            sum(c.out_of_order for c in self.connections),
+            sum(c.unread for c in self.connections),
+        )
 
     async def _pace(self) -> None:
         """Between rounds of the event loop, sleep: on purpose without giving the loop back,
