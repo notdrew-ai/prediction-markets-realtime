@@ -31,23 +31,24 @@ jobs:
             echo "CLICKHOUSE_PASSWORD=x"; echo "CLICKHOUSE_GRAFANA_PASSWORD=x"; echo "LANES=2"
           } > .env
           id() { docker image inspect -f '{{.Id}}' pmrt-app:local; }
+          build() { "${c[@]}" build "$@" > build.log 2>&1 || { echo "failed:"; grep -v CACHED build.log | tail -4; }; }
           c=(docker compose --profile monitoring --profile lanes)
           echo "== as deploy.sh does it: every service builds"
-          for _ in 1 2 3; do "${c[@]}" build > /dev/null 2>&1; id; done
+          for _ in 1 2 3; do build; id; done
           echo "== one service builds, with attestations"
-          for _ in 1 2 3; do "${c[@]}" build capture > /dev/null 2>&1; id; done
+          for _ in 1 2 3; do build capture; id; done
           echo "== one service builds, without"
           export BUILDX_NO_DEFAULT_ATTESTATIONS=1
-          for _ in 1 2 3; do "${c[@]}" build capture > /dev/null 2>&1; id; sleep 2; done
+          for _ in 1 2 3; do build capture; id; sleep 2; done
           echo "== a changed README"
-          echo "x" >> README.md; "${c[@]}" build capture > /dev/null 2>&1; id
+          echo "x" >> README.md; build capture; id
           echo "== the same, with an image that doesn't read it"
           sed -i 's|^COPY README.md ./$|RUN touch README.md # pyproject.toml names it|' docker/pmrt.Dockerfile
-          "${c[@]}" build capture > /dev/null 2>&1; id
-          echo "x" >> README.md; "${c[@]}" build capture > /dev/null 2>&1; id
+          build capture; id
+          echo "x" >> README.md; build capture; id
           docker run --rm --entrypoint python pmrt-app:local -c 'import pmrt.capture, pmrt.normalize, importlib.metadata as m; print("runs", m.version("pmrt") if True else "")' || true
           echo "== what compose does with a container of it"
           docker compose up -d --no-deps --no-build alertlog 2>&1 | tail -3 || true
           "${c[@]}" up -d --no-deps alertlog 2>&1 | tail -3
-          "${c[@]}" build capture > /dev/null 2>&1
+          build capture
           "${c[@]}" up -d --no-deps alertlog 2>&1 | tail -3
