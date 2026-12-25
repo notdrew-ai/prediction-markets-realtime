@@ -10,7 +10,7 @@ DATE?" market's book from about a week out with the result.
 
 ADR 0001 captures markets once they've traded $1,000. Soccer trades late: of the 42 of these
 markets 7 to 14 days from kickoff, 1 had traded that much, and of the 316 that were 3 to 7
-days out, 14 ([51189727244](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51189727244)). The rest would have joined days
+days out, 14 ([51189727244](../../measurements/runs/51189727244.md)). The rest would have joined days
 later, after the books in question were gone.
 
 ## Decision
@@ -19,7 +19,7 @@ draw), with no volume cutoff: Gamma's `sports_market_types=moneyline` under its 
 
 ## Why
 - It's small: 695 markets on 7 more listing pages, 4 seconds (same run), next to the 15,844
-  above the cutoff ([51184753767](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51184753767)). They're quiet, so they add tokens, not load.
+  above the cutoff ([51184753767](../../measurements/runs/51184753767.md)). They're quiet, so they add tokens, not load.
 - Dropping the cutoff for all of soccer would add 27,833 markets (exact scores, corners,
   totals), most of the feed's cost for nothing the analysis asks.
 
@@ -28,5 +28,5 @@ draw), with no volume cutoff: Gamma's `sports_market_types=moneyline` under its 
   2.9 (same run). For them there's no book from 7 days out, whatever is captured, so the
   analysis has to allow a shorter horizon too.
 - A market's scheduled end (`outcomes.end_ts`) is its kickoff time: the two were equal for all
-  219 soccer markets compared ([51186196746](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51186196746)).
+  219 soccer markets compared ([51186196746](../../measurements/runs/51186196746.md)).
 - Other analyses need their own listing here, before their markets open.

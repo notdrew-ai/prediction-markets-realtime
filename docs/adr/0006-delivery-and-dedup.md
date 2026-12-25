@@ -23,4 +23,4 @@ Exactly-once transactions cover broker-to-broker hops only, not the insert into 
 The chaos test kills the normalizer, the sink and capture with `kill -9`, takes ClickHouse
 down, cuts the network and restarts the broker in one run. ClickHouse then holds exactly
 the rows a replay of the raw topic implies, in all six tables: 15,838,957 raw records,
-5,077,136 top-of-book rows ([50427894064](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50427894064)).
+5,077,136 top-of-book rows ([50427894064](../../measurements/runs/50427894064.md)).

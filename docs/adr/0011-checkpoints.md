@@ -23,6 +23,6 @@ Without saved state, a restarted normalizer rebuilds every book from the start o
 - Unit test: a processor restored at any of 11 cut points derives exactly the rows of one
   that never stopped.
 - Chaos test: after `kill -9` the normalizer logged "resumed from the checkpoint … at
-  offset 736,307", and the store check matched exactly ([50442316329](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50442316329)).
+  offset 736,307", and the store check matched exactly ([50442316329](../../measurements/runs/50442316329.md)).
 - A save is ~13–14 MB; processing pauses 0.18–0.31 s, against 1.1–1.7 s before the
-  writer thread ([50442316304](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50442316304)).
+  writer thread ([50442316304](../../measurements/runs/50442316304.md)).

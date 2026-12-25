@@ -13,7 +13,7 @@ change. For the others a sweep began 5 seconds after the minute and took 20.
 
 The first hour after [ADR 0026](0026-commit-when-delivered.md) and
 [ADR 0027](0027-five-on-the-way.md) showed what that costs
-([51418482296](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51418482296),
+([51418482296](../../measurements/runs/51418482296.md),
 [saved](../../measurements/2026-12-23-host-afternoon.json)). In the usual 15 seconds the normalizers
 processed 99% of the records within 2 seconds. In the first 30 after a fifth minute it took them up to
 5. And after the one full hour in it, lane 1 was 5 to 10 seconds behind.
@@ -48,9 +48,9 @@ processed 99% of the records within 2 seconds. In the first 30 after a fifth min
 - A checkpoint holds the same state as before, so a rollback needs nothing special.
 
 ## Measured on the server
-The evening before this was deployed ([51505531341](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51505531341),
+The evening before this was deployed ([51505531341](../../measurements/runs/51505531341.md),
 [saved](../../measurements/2026-12-23-host-evening.json)) and the first night after
-([51611419969](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51611419969),
+([51611419969](../../measurements/runs/51611419969.md),
 [saved](../../measurements/2026-12-24-host-night.json)):
 
 | | Evening before | First night after |

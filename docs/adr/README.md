@@ -1,7 +1,8 @@
 # Architecture decision records
 
 One file per decision that shapes the platform: the context, what was decided, what it
-costs, and the measurement behind it. Numbers link to the run they come from.
+costs, and the measurement behind it. Numbers link to what the run they come from printed
+([0030](0030-what-a-run-printed.md)).
 
 | ADR | Decision |
 | --- | --- |
@@ -34,3 +35,4 @@ costs, and the measurement behind it. Numbers link to the run they come from.
 | [0027](0027-five-on-the-way.md) | Capture has at most five messages on their way to the broker, and larger ones while it's slow |
 | [0028](0028-after-the-slow-half-minute.md) | The rows a minute leaves behind are written once the server's slow half minute is over |
 | [0029](0029-results-from-the-listing.md) | What a market paid is asked for once it has closed, instead of waiting for an announcement that can be missed |
+| [0030](0030-what-a-run-printed.md) | What the linked runs printed is kept in the repo, because GitHub deletes them after 90 days |

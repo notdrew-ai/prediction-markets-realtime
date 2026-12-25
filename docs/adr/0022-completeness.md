@@ -22,12 +22,12 @@ short of rows. Prometheus knows more, but it forgets after 15 days and isn't nex
   `PING`, which capture's `closed` record says. Capture gives up on a silent connection only
   after half a minute, and gaps used to start there: the chaos test's network cut of 60 s was
   in the table as 34 gaps of 40 s on average
-  ([51231681069](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51231681069)).
+  ([51231681069](../../measurements/runs/51231681069.md)).
   Now that test checks that each connection's gap covers the whole cut.
 - **If the connection had fallen behind, the gap starts that much earlier.** What came last may have
   happened half a minute before, and everything after it is lost with the connection. The server had
   about 100 of those a day, and the table said 2.6 seconds for each
-  ([51707641155](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51707641155)): just the time to reconnect.
+  ([51707641155](../../measurements/runs/51707641155.md)): just the time to reconnect.
 - **When a connection doesn't answer, the gap says what still arrived.** Before capture gives up on
   one, it asks the kernel when the last packet came. `nothing arrived`: the connection is dead.
   `packets not read`: capture was too slow. `but other frames`: the connection is behind, and the

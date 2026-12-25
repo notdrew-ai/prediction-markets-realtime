@@ -11,7 +11,7 @@ then committed the raw offsets behind them. A checkpoint waited the same way.
 On the server's first night the normalizers fell 10 to 30 s behind for a moment
 ([measured](../../measurements/2026-12-23-host-night.json)), and this wait was the first suspect. It
 wasn't the cause: the broker answered 99% of its requests within 18 ms that night
-([51406145636](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51406145636)).
+([51406145636](../../measurements/runs/51406145636.md)).
 But looking for it showed what the wait would do on a slow disk. The broker answers a request once
 it's on the disk, and each request holds the rows of one partition. There are 36 partitions, and a
 producer that never repeats or reorders a row has at most five requests on their way. So one wait can
@@ -38,7 +38,7 @@ The rollups' producer and the new number came second. The first version of this 
 it looked perfect in the only number there was, the delay until a record is processed. But its rows
 reached the broker later than before. This is how soon 99% of them did, at 4,500 records a second and
 through a full hour, against a stand-in for the broker that answers every request after the same time
-([51403326570](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51403326570),
+([51403326570](../../measurements/runs/51403326570.md),
 the first of its two rounds):
 
 | The broker answers after 500 ms | Before | Not waiting | Not waiting, and two producers |

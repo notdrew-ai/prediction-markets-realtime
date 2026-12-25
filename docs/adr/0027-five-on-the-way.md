@@ -8,7 +8,7 @@
 Capture gave what it read every 10 ms to its Kafka client, librdkafka, which sent what it had every
 50 ms. The broker answers a request once it's on the disk. On the server that takes about a
 millisecond, and up to 18 ms for 99% of them
-([its first night](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51406145636)).
+([its first night](../../measurements/runs/51406145636.md)).
 But it shares its disk with other customers' servers, and no one promises that it stays quick.
 
 Tried with a broker that answers late, two things went wrong. To never repeat or reorder a message,
@@ -23,7 +23,7 @@ one on its way:
   thread asks to be woken at once, over and over, until the answer comes.
 
 On the server the thread hardly uses any CPU
-([0.06 of a core](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51406771654)),
+([0.06 of a core](../../measurements/runs/51406771654.md)),
 as long as the answers are quick. A slow disk would have cost the server up to two cores of the six
 at the same moment.
 
@@ -36,7 +36,7 @@ at the same moment.
   of it were in the client.
 
 Capture's sender before and after, against a stand-in for the broker that answers every request after
-the same time ([51403326570](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51403326570)):
+the same time ([51403326570](../../measurements/runs/51403326570.md)):
 
 | The broker answers after | Frames a second | 99% in the broker within: before | after | The client's thread: before | after |
 | --- | --- | --- | --- | --- | --- |

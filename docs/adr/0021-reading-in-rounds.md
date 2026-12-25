@@ -7,11 +7,11 @@
 Capture parses nothing: it stamps each frame, numbers it and hands it to the broker. Yet on the
 server it cost 140 to 190 µs of CPU a frame, so a lane could fill its core at about 5,000 frames
 a second ([ADR 0017](0017-lanes.md)). The whole feed reached 12,000 on an ordinary Tuesday
-evening ([51204986589](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51204986589)),
+evening ([51204986589](../../measurements/runs/51204986589.md)),
 6,000 for each of two lanes.
 
 A profile of the running server that evening
-([51218579147](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51218579147),
+([51218579147](../../measurements/runs/51218579147.md),
 [saved](../../measurements/2026-12-23-host-profile-capture.txt)) says where 138 µs a frame went,
 at 4,818 frames a second. Nearly all of it was moving frames, one at a time:
 
@@ -32,7 +32,7 @@ at 4,818 frames a second. Nearly all of it was moving frames, one at a time:
   turns into metrics. The delivery-time histogram samples every 16th record, as before.
 
 CPU per frame, before and after, on the same machine
-([51208699184](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51208699184),
+([51208699184](../../measurements/runs/51208699184.md),
 [summary](../../measurements/2026-12-23-capture-cpu.json)):
 
 | Frames a second | Before | After | With 20 ms |
@@ -44,8 +44,8 @@ The Python thread, which is the part one core has to hold, fell from 40.9 to 15.
 from 33.7 to 12.7 µs.
 
 On the server, the evening it was deployed, at the same load before
-([51250516803](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51250516803)) and after
-([51250535681](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51250535681),
+([51250516803](../../measurements/runs/51250516803.md)) and after
+([51250535681](../../measurements/runs/51250535681.md),
 [both](../../measurements/2026-12-22-host-evening.json)):
 
 | Capture | Before, 3 hours | After, 2 hours |

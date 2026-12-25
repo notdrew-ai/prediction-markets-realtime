@@ -25,7 +25,7 @@ that fire with nobody acting on them for days.
 - Alerts go to the platform's own alert log until a phone or email channel is chosen.
 
 ## Evidence
-Chaos [50442301277](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50442301277): all 46 metrics present, all 13 recording rules with
+Chaos [50442301277](../../measurements/runs/50442301277.md): all 46 metrics present, all 13 recording rules with
 data, the required alerts fired, none forbidden, and the ClickHouse alert was logged
 firing and resolved.
 

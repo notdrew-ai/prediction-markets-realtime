@@ -8,9 +8,9 @@
 On its first evening the server's normalizers used 0.6 of a core each, at 9,832 frames a second,
 and their p99 delay was 3.3 and 3.4 s
 ([measured](../../measurements/2026-12-22-host-evening.json)). A Friday evening had up to 16,400
-([50433597593](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/50433597593)).
+([50433597593](../../measurements/runs/50433597593.md)).
 Going by how CPU grew with the load over the first night
-([51373874049](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51373874049)),
+([51373874049](../../measurements/runs/51373874049.md)),
 that takes each of them up to 0.8 of a core, which leaves little for the bursts that put them behind.
 
 A good part of the CPU, in capture as in the normalizer, handled messages, not frames. Every frame
@@ -29,7 +29,7 @@ turned into an object again in the normalizer.
   takes messages up to 4 MB.
 
 CPU per frame, a message for each frame against a message for each round, on the same machine
-([51369426294](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51369426294),
+([51369426294](../../measurements/runs/51369426294.md),
 [summary](../../measurements/2026-12-23-rounds-cpu.json)):
 
 | CPU per frame | Before | After | |
@@ -40,10 +40,10 @@ CPU per frame, a message for each frame against a message for each round, on the
 | Normalizer, 9,000 a second | 16.6 µs | 12.7 µs | −23% |
 
 The server's first two evenings had the same load, 9,832 and 9,846 frames a second. The first was
-before this ([51250535681](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51250535681)),
+before this ([51250535681](../../measurements/runs/51250535681.md)),
 the second after it, with [ADR 0026](0026-commit-when-delivered.md) and
 [ADR 0027](0027-five-on-the-way.md) in place as well
-([51505531341](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51505531341),
+([51505531341](../../measurements/runs/51505531341.md),
 [saved](../../measurements/2026-12-23-host-evening.json)). The two captures went from 0.54 and 0.50 of
 a core to 0.43 and 0.44, and the whole server from 2.6 cores to 2.2. The normalizers stayed at 0.6 each.
 

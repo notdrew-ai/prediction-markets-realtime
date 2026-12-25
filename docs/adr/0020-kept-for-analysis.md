@@ -67,7 +67,7 @@ at 70% and 85%.
 - The kept tables grow by under 3 GB a month.
 - They still answer quickly after a month. On five weeks of made-up rows at the server's rates, with
   the server's memory limit, the one query took 5.6 seconds and 0.6 GB for all 122,500 resolved markets
-  ([51719888483](https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/51719888483),
+  ([51719888483](../../measurements/runs/51719888483.md),
   [saved](../../measurements/2026-12-25-a-month-of-rows.json)). The hourly copy looks for a few hundred
   books among two weeks of them, 40 million. It used to read them all, on every core for 5.5 seconds.
   Now it reads their keys first, on one core for 8.
