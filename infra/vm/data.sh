@@ -34,10 +34,12 @@ LEFT JOIN
 ORDER BY day, lane"
 
 ask "Why connections closed over those days, and for how long each one was out: from the last thing
-it received until it was subscribed again" "
+it received until it was subscribed again. most_on_one: the five connections it happened to most" "
 SELECT
     reason, count() AS gaps, round(quantileExact(0.5)(seconds), 1) AS usual_seconds,
-    round(max(seconds), 1) AS longest_seconds, round(sum(seconds)) AS all_seconds
+    round(max(seconds), 1) AS longest_seconds, round(sum(seconds)) AS all_seconds,
+    uniqExact(conn) AS connections,
+    arraySlice(arrayReverseSort(mapValues(sumMap(map(assumeNotNull(conn), 1)))), 1, 5) AS most_on_one
 FROM pm.gaps FINAL
 WHERE kind = 'session' AND toDate(fromUnixTimestamp64Nano(assumeNotNull(from_ns), 'UTC')) >= toDate(now('UTC')) - 7
 GROUP BY reason ORDER BY gaps DESC"
