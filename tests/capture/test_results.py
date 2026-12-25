@@ -10,7 +10,7 @@ import orjson
 from pmrt import lanes
 from pmrt.capture.frames import CONTROL, Session
 from pmrt.capture.listing import LISTING
-from pmrt.capture.results import ASK, GIVE_UP_S, ResultRecorder, paid
+from pmrt.capture.results import ASK, GIVE_UP_S, MISSING, ResultRecorder, paid
 from pmrt.capture.sinks import MemorySink
 
 
@@ -158,6 +158,29 @@ def test_each_lane_asks_only_for_its_own_markets(tmp_path):
         recorder(gamma, path=path, lanes=2, lane=lane).look([])
         mine = [i for i in ids if lanes.lane_of(i, 2) == lane]
         assert [sorted(asked) for asked in gamma.asked] == [sorted(mine)]
+
+
+def test_the_markets_a_deploy_found_without_a_result_are_asked_for_too(tmp_path):
+    """Every lane gets the same list: it takes its own markets, and not the ones still listed."""
+    ids = [str(n) for n in range(40)]
+    for lane in (0, 1):
+        path, gamma = tmp_path / str(lane) / "waiting.json", Gamma()
+        missing = path.with_name(MISSING)
+        path.parent.mkdir()
+        missing.write_text(json.dumps(ids))
+        mine = [i for i in ids if lanes.lane_of(i, 2) == lane]
+        results = recorder(gamma, path=path, lanes=2, lane=lane)
+        results.look(mine[:5])
+        assert [sorted(asked) for asked in gamma.asked] == [sorted(mine[5:])]
+        assert missing.exists()  # until they're on the list capture keeps itself
+        results.record()
+        assert not missing.exists()
+        assert recorder(Gamma(), path=path, lanes=2, lane=lane).overdue() == len(mine[5:])
+
+        missing.write_text("not a list")
+        results.look(mine[:5])
+        results.record()
+        assert not missing.exists() and results.overdue() == len(mine[5:])
 
 
 def test_a_market_that_never_gets_a_result_is_given_up_after_a_month():

@@ -65,7 +65,7 @@ def test_service_reconnects_from_the_saved_listing_then_lists_again_at_once():
     assert len(fetched_at) == 1  # the new listing came after, not before
     ops = server.messages(lambda m: "operation" in m)
     assert {"assets_ids": ["a", "b"], "operation": "unsubscribe"} in ops
-    assert {"assets_ids": ["e", "f"], "operation": "subscribe"} in ops
+    assert {"assets_ids": ["e", "f"], "operation": "subscribe", "custom_feature_enabled": True} in ops
 
 
 def test_the_plan_round_trips_and_is_ignored_when_it_does_not_match_the_listing(tmp_path):

@@ -75,6 +75,7 @@ case "\$*" in
   *--health) echo '{"ntfy": {"sent": 2, "failed": 0, "dropped": 0}, "heartbeat": {"sent": 9, "failed": 0}}' ;;
   *"pmrt.hostreport --start 2026-12-23T00:00Z --hours 5") echo '{"frames_a_second": {}}' ;;
   *"exec -T clickhouse "*) read -r line; read -r line && echo "asked: \$line" ;;
+  *"exec -T capture "*missing-results.json) cat >$WORK/missing ;;
   *"run --rm -T restore") echo "Every table is the same as when it was backed up." ;;
   *py-spy*) printf '%s\n' "run (a.py:1);read (b.py:7) 30" "run (a.py:1);read (b.py:8) 10" ;;
   *"ps --services --status running") printf '%s\n' alertlog capture sink ;;
@@ -84,7 +85,7 @@ case "\$*" in
 esac
 EOF
   chmod +x /usr/local/sbin/docker
-  touch "$WORK/docker-calls" && chmod 666 "$WORK/docker-calls"
+  touch "$WORK/docker-calls" "$WORK/missing" && chmod 666 "$WORK/docker-calls" "$WORK/missing"
   python3 "$REPO/infra/vm/stand_in.py" serve "${WEB##*:}" "$WORK/docker-calls" &
   web=$!
 
@@ -105,6 +106,7 @@ EOF
   check "deploy started the stack" 0 "up -d --build --wait" cat "$WORK/docker-calls"
   check "it restarted Alertmanager, whose settings changed" 0 "restart alertmanager" cat "$WORK/docker-calls"
   check "and not Prometheus, whose settings didn't" refused "" grep "restart prometheus" "$WORK/docker-calls"
+  check "it handed capture the markets without a result" 0 "asked: SELECT toJSONString" cat "$WORK/missing"
   check "rollback goes to an earlier commit" 0 "-> ${first:0:7}" ask "rollback $first"
   check "the checkout is at that commit" 0 "$first" git -C /opt/pmrt rev-parse HEAD
 

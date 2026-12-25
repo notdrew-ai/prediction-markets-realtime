@@ -96,14 +96,16 @@ jobs:
       - name: Capture, with the normalizer and the sink running alongside
         # One capture and one normalizer per lane. The normalizers stop 45 s after their last
         # raw record and the sink 120 s after its last batch, so they drain everything
-        # capture wrote before the checks below. Capture starts with three markets on its list of
-        # results to ask for, as if they had closed while it was down: they were decided long ago.
+        # capture wrote before the checks below. Capture starts with three markets to ask the
+        # result of, decided long ago: two as if they had closed while it was down, and one
+        # as if a deploy had found that the store has no result for it.
         run: |
           set -a; source ./.env; set +a
           mkdir -p out
           for ((lane = 0; lane < LANES; lane++)); do
             mkdir "out/state-$lane"
-            echo '{"506747": 0, "507286": 0, "7865141": 0}' > "out/state-$lane/waiting-for-results.json"
+            echo '{"506747": 0, "507286": 0}' > "out/state-$lane/waiting-for-results.json"
+            echo '["7865141"]' > "out/state-$lane/missing-results.json"
           done
           normalizers=() captures=()
           for ((lane = 0; lane < LANES; lane++)); do

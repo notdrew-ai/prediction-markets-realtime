@@ -42,11 +42,20 @@ FROM pm.gaps FINAL
 WHERE kind = 'session' AND toDate(fromUnixTimestamp64Nano(assumeNotNull(from_ns), 'UTC')) >= toDate(now('UTC')) - 7
 GROUP BY reason ORDER BY gaps DESC"
 
-ask "Every token's book on the hour (pm.liquidity_1h, kept for good)" "
-SELECT count() AS rows, uniqExact(at) AS hours, uniqExact(asset_id) AS tokens,
-    min(fromUnixTimestamp64Milli(at, 'UTC')) AS first, max(fromUnixTimestamp64Milli(at, 'UTC')) AS last,
-    round(countIf(synced) / count() * 100, 2) AS live_on_the_hour_pct
-FROM pm.liquidity_1h FINAL"
+ask "Every token's book on the hour, by day (UTC; pm.liquidity_1h, kept for good). live: its connection
+was up at that moment" "
+SELECT
+    day, sum(books) AS rows, count() AS hours, max(books) AS most_tokens,
+    round(sum(live) / sum(books) * 100, 2) AS live_pct,
+    round(min(live / books) * 100, 2) AS worst_hour_pct, argMin(hour, live / books) AS worst_hour
+FROM
+(
+    SELECT
+        toDate(fromUnixTimestamp64Milli(at, 'UTC')) AS day, toHour(fromUnixTimestamp64Milli(at, 'UTC')) AS hour,
+        count() AS books, countIf(synced) AS live
+    FROM pm.liquidity_1h FINAL GROUP BY at
+)
+GROUP BY day HAVING day >= toDate(now('UTC')) - 7 ORDER BY day"
 
 ask "Resolved markets, by how long before their scheduled end the book is from (pm.resolved_markets,
 the one query the analysis starts from), and soccer's \"Will X win on DATE?\" among them" "

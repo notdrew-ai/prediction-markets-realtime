@@ -136,7 +136,7 @@ def test_add_and_remove_tokens_on_an_open_connection():
     sink, server, conn = asyncio.run(scenario())
     ops = server.messages(lambda m: "operation" in m)
     assert ops == [
-        {"assets_ids": ["t2", "t3"], "operation": "subscribe"},
+        {"assets_ids": ["t2", "t3"], "operation": "subscribe", "custom_feature_enabled": True},
         {"assets_ids": ["t1"], "operation": "unsubscribe"},
     ]
     assert list(conn.tokens) == ["t2", "t3"]
@@ -549,7 +549,7 @@ def test_service_subscribes_new_markets_and_unsubscribes_closed_ones():
     assert first == ["a", "b", "c", "d"]
     ops = server.messages(lambda m: "operation" in m)
     assert {"assets_ids": ["a", "b"], "operation": "unsubscribe"} in ops
-    assert {"assets_ids": ["e", "f"], "operation": "subscribe"} in ops
+    assert {"assets_ids": ["e", "f"], "operation": "subscribe", "custom_feature_enabled": True} in ops
     # m4 no longer fits on the full connection, so a second one opened for it
     assert len(service.connections) == 2
     assert list(service.connections[1].tokens) == ["g", "h"]
