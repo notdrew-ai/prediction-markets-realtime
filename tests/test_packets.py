@@ -59,3 +59,10 @@ def test_what_the_card_and_the_queues_dropped():
         "  the card: 1,000 packets, 6 dropped",
         "  the kernel's queue, CPU 0: 1,000 packets, 0 dropped, stopped early 7 times",
     ]
+
+
+def test_how_evenly_the_connections_share_the_frames():
+    assert packets().shared([100.0, 10.0, 40.0, 900.0, 20.0, 30.0]) == (
+        "6 connections got 1,100 frames a second in the last hour. "
+        "The busiest: 900, 100, 40, 30, 20. The one in the middle: 35"
+    )

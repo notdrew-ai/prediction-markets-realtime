@@ -9,21 +9,29 @@ counts what it drops. A packet that none of them dropped was lost before it reac
 only overtaken by the ones behind it. If it's overtaken for long, Polymarket's side sends it again and
 it comes twice, which TCP counts too.
 
+A missing packet holds up everything behind it on its own connection, and only there. So it also shows
+how evenly the connections share the frames.
+
 Prints no address: the Server workflow's log is public.
 """
 
 from __future__ import annotations
 
+import json
 import re
+import statistics
 import subprocess
 import sys
 import time
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 CAPTURES = ("capture", "capture-lane1")
 DROPPED = ("TCPRcvQDrop", "TCPOFODrop", "TCPBacklogDrop", "RcvPruned", "OfoPruned")  # for lack of room
 TWICE = ("TCPDSACKOldSent", "TCPDSACKOfoSent")
 SETTINGS = ("net.core.netdev_max_backlog", "net.core.netdev_budget", "net.ipv4.tcp_rmem")
+BY_CONNECTION = "rate(pmrt_capture_frames_total[1h])"
 
 
 def run(*command: str) -> str:
@@ -97,6 +105,22 @@ def describe(seen: dict[str, dict[str, int]]) -> list[str]:
     return lines
 
 
+def ask(promql: str) -> list[float]:
+    """The numbers Prometheus answers with."""
+    question = urllib.parse.urlencode({"query": promql})
+    with urllib.request.urlopen(f"http://127.0.0.1:9090/api/v1/query?{question}", timeout=10) as answer:
+        return [float(series["value"][1]) for series in json.load(answer)["data"]["result"]]
+
+
+def shared(frames: list[float]) -> str:
+    """How evenly the connections share the frames, from how many a second each one gets."""
+    most = ", ".join(f"{n:,.0f}" for n in sorted(frames, reverse=True)[:5])
+    return (
+        f"{len(frames)} connections got {sum(frames):,.0f} frames a second in the last hour. "
+        f"The busiest: {most}. The one in the middle: {statistics.median(frames):,.0f}"
+    )
+
+
 def main() -> int:
     seconds = int(sys.argv[1]) if len(sys.argv) > 1 else 20
     card = way_out(Path("/proc/net/route").read_text())
@@ -109,6 +133,11 @@ def main() -> int:
     print(f"The card: {driver}, {queues} queues in, each with {holds}")
     for name in SETTINGS:
         print(f"{name} = {' '.join(Path('/proc/sys', *name.split('.')).read_text().split())}")
+
+    try:
+        print(shared(ask(BY_CONNECTION)))
+    except (OSError, ValueError):
+        print("Prometheus doesn't answer, so nothing about the connections")
 
     running = run("docker", "compose", "--profile", "lanes", "ps", "--services", "--status", "running")
     captures = [service for service in CAPTURES if service in running.split()]
