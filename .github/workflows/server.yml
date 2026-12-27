@@ -3,13 +3,14 @@ name: Server
 # Asks the server for one of eight things: status, deploy (the latest main), rollback (an
 # earlier commit of main), drill (stop everything until the phone says the server is down,
 # then start it again: about 8 minutes of data), measure (what the platform did over some
-# hours: load, CPU, lag, gaps), profile (where a service spends its time now), data (what's
-# stored, in counts: how complete each day is, and what the analysis will find) or
-# restore-drill (the newest backup into an empty, throwaway ClickHouse, compared). Started by
-# hand, from main only, and nothing reaches the server until the run is approved: the key is
-# a secret of the "production" environment, which GitHub releases only after its required
-# reviewer says yes. The key can't ask for anything else (infra/vm/remote.sh, ADR 0018). The
-# log is public, so what the server prints has no address, setting or service log in it.
+# hours: load, CPU, lag, gaps), profile (where a service spends its time now, or where packets
+# get lost on the way in), data (what's stored, in counts: how complete each day is, and what
+# the analysis will find) or restore-drill (the newest backup into an empty, throwaway
+# ClickHouse, compared). Started by hand, from main only, and nothing reaches the server until
+# the run is approved: the key is a secret of the "production" environment, which GitHub
+# releases only after its required reviewer says yes. The key can't ask for anything else
+# (infra/vm/remote.sh, ADR 0018). The log is public, so what the server prints has no address,
+# setting or service log in it.
 run-name: "Server: ${{ inputs.action }}${{ inputs.what && format(' {0}', inputs.what) || '' }}"
 
 on:
@@ -25,7 +26,7 @@ on:
         description: >-
           rollback: the commit of main to go back to, its full hash.
           measure: a start (UTC) and a number of hours, such as 2026-12-23T00:00Z 5.
-          profile: capture, normalizer, capture-lane1, normalizer-lane1 or sink
+          profile: capture, normalizer, capture-lane1, normalizer-lane1, sink or network
         default: ""
         required: false
 
