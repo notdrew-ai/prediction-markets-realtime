@@ -40,6 +40,17 @@ def test_the_cards_ring_now_and_at_most():
     assert host.ring(ethtool.replace("1024", "256")) == "room for 256 packets, its most"
 
 
+def test_the_interrupt_of_the_cards_first_queue():
+    interrupts = (
+        "           CPU0       CPU1       \n"
+        " 47:          0          0 PCI-MSIX-0000:00:08.0   0-edge      virtio1-config\n"
+        " 48:       8587          0 PCI-MSIX-0000:00:08.0   1-edge      virtio1-input.0\n"
+        " 49:          0       6055 PCI-MSIX-0000:00:08.0   2-edge      virtio1-output.0\n"
+        "NMI:          0          0   Non-maskable interrupts\n"
+    )
+    assert packets().interrupt(interrupts, "virtio1") == "48"
+
+
 def test_tcp_says_whether_packets_were_lost_or_overtaken():
     host = packets()
     seen = host.tcp(

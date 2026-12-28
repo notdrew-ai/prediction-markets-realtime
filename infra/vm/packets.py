@@ -66,6 +66,22 @@ def ring(ethtool: str) -> str:
     return f"room for {now} packets" + (f", up to {most}" if most != now else ", its most")
 
 
+def interrupt(interrupts: str, device: str) -> str:
+    """The number of the interrupt with which a virtio card says that packets are here."""
+    rows = [line.split() for line in interrupts.splitlines()]
+    return next(row[0].rstrip(":") for row in rows if row and row[-1] == f"{device}-input.0")
+
+
+def taken_in_by(card: str) -> str:
+    """The CPU that empties the card."""
+    try:
+        device = Path(f"/sys/class/net/{card}/device").resolve().name
+        number = interrupt(Path("/proc/interrupts").read_text(), device)
+        return "CPU " + Path(f"/proc/irq/{number}/effective_affinity_list").read_text().strip()
+    except (OSError, StopIteration):
+        return "no CPU in particular, as far as this card says,"
+
+
 def look(card: str, captures: list[str]) -> dict[str, dict[str, int]]:
     """Every counter once, by step."""
     counters = Path(f"/sys/class/net/{card}/statistics")
@@ -130,7 +146,7 @@ def main() -> int:
         holds = ring(run("ethtool", "-g", card))
     except (OSError, ValueError, subprocess.CalledProcessError):
         holds = "ethtool doesn't say how much room"
-    print(f"The card: {driver}, {queues} queues in, each with {holds}")
+    print(f"The card: {driver}, {queues} queues in, each with {holds}. {taken_in_by(card)} takes packets in")
     for name in SETTINGS:
         print(f"{name} = {' '.join(Path('/proc/sys', *name.split('.')).read_text().split())}")
 

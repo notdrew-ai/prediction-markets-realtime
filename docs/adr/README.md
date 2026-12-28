@@ -36,4 +36,4 @@ costs, and the measurement behind it. Numbers link to what the run they come fro
 | [0028](0028-after-the-slow-half-minute.md) | The rows a minute leaves behind are written once the server's slow half minute is over |
 | [0029](0029-results-from-the-listing.md) | What a market paid is asked for once it has closed, instead of waiting for an announcement that can be missed |
 | [0030](0030-what-a-run-printed.md) | What the linked runs printed is kept in the repo, because GitHub deletes them after 90 days |
-| [0031](0031-packets-on-every-cpu.md) | Every CPU of the server takes packets, instead of the one behind the network card |
+| [0031](0031-a-cpu-for-the-card.md) | One CPU of the server only takes packets in, because what arrives while it is busy is lost |

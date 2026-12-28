@@ -156,9 +156,9 @@ host (capture short of CPU, so frames wait in the socket).
 - `rate(pmrt_capture_packets_out_of_order_total[5m]) / rate(pmrt_capture_packets_total[5m])`: over 1%
   means that packets get lost on the way here, so everything behind them waits. That's the host's
   network, or its machine. Actions → **Server** → `profile` with `network` shows which step on this
-  server drops them: the card, the kernel's queue for a CPU, or TCP. If one CPU handles far more
-  packets than the others, `infra/vm/network.sh` isn't in effect (ADR 0031): deploy again. If nothing
-  here drops them, they got lost before they reached the server.
+  server drops them: the card, the kernel's queue for a CPU, or TCP. Its first line should say that the
+  last CPU takes packets in. If it doesn't, `infra/vm/network.sh` isn't in effect (ADR 0031): deploy
+  again. If nothing here drops them, they got lost before the server took them in.
 - If both are low, it's the source: note the span. The data is late, not lost. A connection that's
   over 30 seconds behind is opened again, which leaves a gap.
 
