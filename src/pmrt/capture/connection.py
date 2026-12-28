@@ -63,6 +63,12 @@ def _tls() -> ssl.SSLContext:
     return ssl.create_default_context()
 
 
+async def _wait(stop: asyncio.Event, seconds: float) -> None:
+    """Sleep, or until ``stop`` is set."""
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(stop.wait(), timeout=seconds)
+
+
 def silence(ws: WSTransport, heard_s: float, quiet_s: float) -> str:
     """Why a connection hasn't answered for ``quiet_s``, as far as this side can tell. ``heard_s``:
     how long ago capture read anything from it. If the kernel had no packet either, the connection is
@@ -156,9 +162,11 @@ class Connection:
         self.closes: dict[str, int] = {}
         self.finished_sessions: list[dict[str, Any]] = []  # per-session counts, for the verifier
 
-    async def run(self, stop: asyncio.Event) -> None:
-        """Keep the connection open until ``stop`` is set."""
+    async def run(self, stop: asyncio.Event, wait_s: float = 0.0) -> None:
+        """Keep the connection open until ``stop`` is set. It opens after ``wait_s``."""
         backoff = self.backoff_s[0]
+        if wait_s:
+            await _wait(stop, wait_s)
         while not stop.is_set():
             started = time.monotonic()
             reason = await self._session(stop)
@@ -169,8 +177,7 @@ class Connection:
                 backoff = self.backoff_s[0]
             delay = backoff * self.rng.uniform(0.5, 1.0)
             log.info("%s closed (%s); reconnecting in %.1f s", self.name, reason, delay)
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), timeout=delay)
+            await _wait(stop, delay)
             backoff = min(self.backoff_s[1], backoff * 2)
 
     def add(self, tokens: Iterable[str]) -> list[str]:

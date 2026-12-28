@@ -15,7 +15,7 @@ from typing import Any
 
 import orjson
 
-from pmrt.normalize.book import SCALE, Book, to_units
+from pmrt.normalize.book import SCALE, Book, to_size, to_units
 
 TOPICS = {
     "trade": "pm.trades.v1",
@@ -75,6 +75,8 @@ def outcome(
         "group_title": market.get("group"),
         "slug": market.get("slug"),
         "category": market.get("category") or "unknown",
+        "kind": market.get("kind"),
+        "start_ts": iso_ms(market.get("start")),
         "end_ts": iso_ms(market.get("end")),
         "listed_ts": listed_ms,
     }
@@ -289,8 +291,9 @@ def _as_list(value: Any) -> list[str] | None:
 
 def market_closed(market: Any) -> dict[str, Any] | None:
     """What a share of each of a market's outcomes paid, as Gamma lists it once the market is
-    resolved (``pmrt.capture.results``). An outcome won if it paid a whole dollar. On a match that
-    was called off none did: each pays what it last traded at. None if the record isn't usable."""
+    resolved (``pmrt.capture.results``), and what the market had traded in all. An outcome won if it
+    paid a whole dollar. On a match that was called off none did: each pays what it last traded at.
+    None if the record isn't usable."""
     try:
         tokens, names, paid = market["tokens"], market["outcomes"], [to_units(p) for p in market["paid"]]
         condition = market["condition_id"]
@@ -309,6 +312,7 @@ def market_closed(market: Any) -> dict[str, Any] | None:
         "winning_asset_id": None if won is None else tokens[won],
         "winning_outcome": None if won is None else names[won],
         "payouts": paid,
+        "volume_usd": to_size(market.get("volume")),
     }
 
 

@@ -23,26 +23,21 @@ import os
 import signal
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from pmrt import lanes, measure
+from pmrt import lanes, measure, soccer
 from pmrt.capture import universe_cache
 from pmrt.capture.connection import WS_URL
 from pmrt.capture.listing import ListingRecorder
 from pmrt.capture.metrics import Metrics
-from pmrt.capture.results import ResultRecorder
+from pmrt.capture.results import PATIENCE, ResultRecorder
 from pmrt.capture.service import CaptureService
 from pmrt.capture.sinks import KafkaSink, MemorySink, Sink
 
 log = logging.getLogger("pmrt.capture")
-
-# Captured from the day they're listed, whatever their volume (ADR 0019): soccer's match
-# winners, "Will X win on DATE?" and the draw. A week before kickoff almost none of them has
-# traded $1,000 yet, and their thin books from then are what the analysis is about. About 700
-# markets at a time, and quiet ones.
-SOCCER_MATCH_WINNERS = {"tag_id": 100350, "sports_market_types": "moneyline"}
 
 
 def env(name: str, default: str | None = None) -> str | None:
@@ -103,6 +98,30 @@ def run_loop(main: Any) -> Any:
     except ImportError:
         return asyncio.run(main)
     return uvloop.run(main)
+
+
+class StoppedError(Exception):
+    """Capture has to stop, in the middle of a listing."""
+
+
+def gamma(stop: asyncio.Event) -> Callable[..., Any]:
+    """``measure.http_get_json`` until ``stop`` is set. A listing is hundreds of requests, which take
+    minutes, in a thread that has to end before the process can. Without this a stop in the middle
+    of one took that long, or until Docker lost patience, and every connection was down meanwhile."""
+
+    def wait(seconds: float) -> None:
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            if stop.is_set():
+                raise StoppedError
+            time.sleep(0.1)
+
+    def get_json(url: str, params: dict[str, Any], **kwargs: Any) -> Any:
+        if stop.is_set():
+            raise StoppedError
+        return measure.http_get_json(url, params, sleep=wait, **kwargs)
+
+    return get_json
 
 
 def make_sink(args: argparse.Namespace, metrics: Metrics) -> Sink:
@@ -170,10 +189,14 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
     for sig in (signal.SIGTERM, signal.SIGINT):
         with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(sig, stop.set)
+    get_json = gamma(stop)
 
     def fetch() -> measure.Universe:
         listed = measure.fetch_universe(
-            args.volume_min, max_markets=args.max_markets, also=(SOCCER_MATCH_WINNERS,)
+            args.volume_min,
+            max_markets=args.max_markets,
+            also=soccer.listings(datetime.now(UTC)),
+            get_json=get_json,
         )
         universe = lanes.keep(listed, args.lanes, args.lane)
         metrics.universe_refresh.set(time.time())
@@ -199,6 +222,7 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
         path=args.universe_cache and args.universe_cache.with_name("waiting-for-results.json"),
         lanes=args.lanes,
         lane=args.lane,
+        get_json=lambda url, params: get_json(url, params, **PATIENCE),
     )
 
     def on_planned(universe: measure.Universe, plan: list[list[str]]) -> None:

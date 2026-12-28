@@ -4,14 +4,19 @@ subscribe operations, the sink's overflow, and the verifier's checks."""
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
+import threading
+import time
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from prometheus_client import generate_latest
 
 from pmrt import measure
 from pmrt.capture import sinks, sockets
+from pmrt.capture.__main__ import StoppedError, gamma
 from pmrt.capture.connection import Connection, operation_message, subscribe_message
 from pmrt.capture.frames import CONTROL, DATA, Session, pack, read
 from pmrt.capture.metrics import Metrics
@@ -553,6 +558,114 @@ def test_service_subscribes_new_markets_and_unsubscribes_closed_ones():
     # m4 no longer fits on the full connection, so a second one opened for it
     assert len(service.connections) == 2
     assert list(service.connections[1].tokens) == ["g", "h"]
+
+
+def test_a_listing_with_thousands_of_new_markets_sends_each_connection_one_message():
+    """The first listing after an update that captures more: what fits joins the open connections,
+    in one message each, and the rest opens new ones, one after another, each subscribing once."""
+    before = {f"m{n}": [f"{n}y", f"{n}n"] for n in range(8)}
+    after = {f"m{n}": [f"{n}y", f"{n}n"] for n in range(2, 60)}  # 2 are gone, 52 are new
+    calls = iter([universe(before)] + [universe(after)] * 100)
+
+    async def scenario():
+        async with FakeMarketChannel(updates=0) as server:
+            service = CaptureService(
+                MemorySink(),
+                lambda: next(calls),
+                max_tokens=20,
+                refresh_s=0.3,
+                stagger_s=0.05,
+                url=server.url,
+                connection_kwargs=FAST,
+            )
+            stop = asyncio.Event()
+
+            def subscribed():
+                return len(server.messages(lambda m: m.get("type") == "market")) >= 6
+
+            await run_until(service, stop, lambda: service.refreshes >= 1 and subscribed(), timeout=10)
+            return server, service
+
+    server, service = asyncio.run(scenario())
+    assert len(service.connections) == 6  # 116 tokens, 20 to a connection
+    assert all(len(conn.tokens) <= 20 for conn in service.connections)
+    held = [t for conn in service.connections for t in conn.tokens]
+    assert sorted(held) == sorted(t for group in after.values() for t in group)
+    for group in after.values():  # a market's tokens stay together
+        assert len({conn.name for conn in service.connections if set(group) & set(conn.tokens)}) == 1
+
+    ops = server.messages(lambda m: "operation" in m)
+    assert [(m["operation"], len(m["assets_ids"])) for m in ops] == [("unsubscribe", 4), ("subscribe", 8)]
+    opened = server.messages(lambda m: m.get("type") == "market")
+    assert [len(m["assets_ids"]) for m in opened] == [16, 20, 20, 20, 20, 16]
+
+
+def test_a_listing_is_due_from_when_the_last_one_began():
+    """A listing takes minutes, and they shouldn't come on top of the five between two of them."""
+    began: list[float] = []
+
+    async def scenario():
+        async with FakeMarketChannel(updates=0) as server:
+
+            def fetch():
+                began.append(time.monotonic())
+                time.sleep(0.4 if len(began) < 4 else 1.2)  # the last one takes longer than there is
+                return universe({"m1": ["a", "b"]})
+
+            service = CaptureService(
+                MemorySink(), fetch, refresh_s=1.0, stagger_s=0.0, url=server.url, connection_kwargs=FAST
+            )
+            await run_until(service, asyncio.Event(), lambda: len(began) >= 5, timeout=15)
+
+    asyncio.run(scenario())
+    waits = [after - before for before, after in itertools.pairwise(began)]
+    assert waits[1:] == pytest.approx([1.0, 1.0, 1.4], abs=0.3)  # the first was the one it started with
+
+
+def test_a_stop_doesnt_wait_for_a_listing(caplog):
+    """A listing takes minutes, and it can be the first one or a later one."""
+
+    async def scenario(listings):
+        async with FakeMarketChannel(updates=0) as server:
+            stop, listing = asyncio.Event(), threading.Event()
+
+            def fetch():
+                if listings:
+                    return listings.pop(0)
+                listing.set()
+                while True:  # as a listing does it, page after page
+                    get_json("https://gamma.example/markets", {})
+
+            get_json = gamma(stop)
+            service = CaptureService(
+                MemorySink(), fetch, refresh_s=0.05, stagger_s=0.0, url=server.url, connection_kwargs=FAST
+            )
+            running = asyncio.create_task(service.run(stop))
+            assert await asyncio.to_thread(listing.wait, 5)
+            stop.set()
+            await asyncio.wait_for(running, timeout=5)
+            return service
+
+    def page(url, params, sleep):
+        sleep(60)  # it's been told to come back later
+
+    with mock.patch.object(measure, "http_get_json", page):
+        assert asyncio.run(scenario([])).connections == []
+        assert len(asyncio.run(scenario([universe({"m1": ["a", "b"]})])).connections) == 1
+    assert "refresh failed" not in caplog.text
+
+
+def test_gamma_isnt_asked_once_capture_has_to_stop():
+    async def scenario():
+        stop = asyncio.Event()
+        with mock.patch.object(measure, "http_get_json", return_value={"markets": []}) as asked:
+            assert gamma(stop)("https://gamma.example/markets", {}, attempts=2) == {"markets": []}
+            stop.set()
+            with pytest.raises(StoppedError):
+                gamma(stop)("https://gamma.example/markets", {}, attempts=2)
+            assert asked.call_count == 1
+
+    asyncio.run(scenario())
 
 
 # --- the verifier --------------------------------------------------------------------

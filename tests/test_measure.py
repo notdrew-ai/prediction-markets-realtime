@@ -70,6 +70,8 @@ def test_market_info_names_each_token_and_leaves_volume_out():
         "outcomes": '["Lakers", "Celtics"]',
         "events": [{"title": "Lakers vs. Celtics", "slug": "nba-lal-bos-2026-12-17"}],
         "groupItemTitle": "",
+        "sportsMarketType": "moneyline",
+        "startDate": "2026-12-11T17:00:00Z",
         "endDate": "2026-12-18T03:00:00Z",
         "volumeNum": 12_345,
     }
@@ -82,8 +84,12 @@ def test_market_info_names_each_token_and_leaves_volume_out():
         "category": "nba",
         "tokens": ["t1", "t2"],
         "outcomes": ["Lakers", "Celtics"],
+        "kind": "moneyline",
+        "start": "2026-12-11T17:00:00Z",
         "end": "2026-12-18T03:00:00Z",
     }
+    not_a_game = {**market, "sportsMarketType": None}
+    assert measure.market_info(not_a_game, ["t1", "t2"])["kind"] is None
     # Names that don't line up with the tokens aren't guessed
     assert measure.market_info({**market, "outcomes": '["Yes"]'}, ["t1", "t2"])["outcomes"] == [None, None]
     assert measure.market_info({**market, "outcomes": "not json"}, ["t1", "t2"])["outcomes"] == [None, None]

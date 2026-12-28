@@ -89,3 +89,8 @@ FROM
     FROM pm.lifecycle FINAL WHERE kind IN ('market_resolved', 'market_closed') GROUP BY market
 )
 GROUP BY day HAVING day >= toDate(now('UTC')) - 7 ORDER BY day"
+
+for check in soccer prices; do # against Polymarket's list, and its price history
+  printf '\n'
+  docker compose exec -T sink python -m "pmrt.$check" || echo "Couldn't compare with Polymarket."
+done

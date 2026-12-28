@@ -1,0 +1,97 @@
+"""The store's price against Polymarket's own history: what counts as the same, and what's counted."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from pmrt import prices
+
+MARK = 1_798_632_000  # 2026-12-30 12:00 UTC
+ROWS = [  # kind, first outcome, best bid and ask in millionths
+    ("totals", "same", 400_000, 450_000),
+    ("totals", "nobody-bids", None, 970_000),
+    ("spreads", "moved", 300_000, 500_000),
+    ("soccer_team_totals", "stood-still", 300_000, 500_000),
+    ("moneyline", "a-cent-off", 480_000, 500_000),
+    ("moneyline", "far-off", 480_000, 500_000),
+    ("first_half_totals", "empty", None, None),
+]
+
+
+def bucket(price, at=MARK, seconds=43_200):
+    return {"timestamp": at, "price": price, "resolution_seconds": seconds}
+
+
+HISTORY = {
+    "same": [bucket(0.9, MARK - 43_200), bucket(0.425), bucket(0.6, MARK + 43_200), bucket(0.7, MARK, 0)],
+    "nobody-bids": [bucket(0.485)],
+    "moved": [bucket(0.55)],  # it stood still at first, and then moved
+    "stood-still": [bucket(0.4, MARK - 43_200)],
+    "a-cent-off": [bucket(0.5)],
+    "far-off": [bucket(0.7)],
+    "empty": [bucket(0.485)],
+}
+
+
+class ClickHouse:
+    def __init__(self):
+        self.asked = []
+
+    def query(self, sql):
+        self.asked.append(sql)
+        if "pm.liquidity_1h" in sql:
+            return "\n".join(
+                json.dumps(
+                    {
+                        "kind": kind,
+                        "asset": asset,
+                        "bid": bid,
+                        "ask": ask,
+                        "price": None if bid is ask is None else prices.middle(bid, ask),
+                    }
+                )
+                for kind, asset, bid, ask in ROWS
+            )
+        return json.dumps({"asset": "moved", "top": [540_000, 560_000]}) + "\n"
+
+
+def test_a_side_without_anyone_counts_as_nothing_or_a_dollar():
+    assert prices.middle(400_000, 450_000) == 425_000
+    assert prices.middle(None, 970_000) == 485_000
+    assert prices.middle(20_000, None) == 510_000
+
+
+def test_each_kind_says_how_many_agree_and_why_the_others_dont(monkeypatch, capsys):
+    clickhouse = ClickHouse()
+    monkeypatch.setattr(prices, "ClickHouseHttp", lambda *args: clickhouse)
+    assert prices.main(["--at", "2026-12-30T12:00Z"], ask=HISTORY.get) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "2026-12-30 12:00 UTC" in lines[0] and "7 first outcomes" in lines[1]
+    assert [line.split() for line in lines[3:]] == [
+        # compared, of them nobody bids, within a cent, %, as its first change, other, no price
+        ["totals", "2", "1", "2", "100.0", "0", "0", "0"],
+        ["spreads", "1", "0", "0", "0.0", "1", "0", "0"],
+        ["team", "totals", "0", "0", "0", "-", "0", "0", "1"],
+        ["first-half", "totals", "0", "0", "0", "-", "0", "0", "1"],
+        ["match", "winners", "2", "0", "1", "50.0", "0", "1", "0"],
+        ["all", "of", "them", "5", "1", "3", "60.0", "1", "1", "2"],
+    ]
+    books, changes = clickhouse.asked
+    assert f"at = {MARK * 1000})" in books and "LIMIT 250 BY kind" in books
+    assert "'moved', 'far-off'" in changes  # only what differs is looked up
+
+
+def test_nothing_from_that_time_is_said_and_no_one_is_asked(monkeypatch, capsys):
+    monkeypatch.setattr(prices, "ClickHouseHttp", lambda *a: type("Empty", (), {"query": lambda s, q: ""})())
+    assert prices.main([], ask=pytest.fail) == 0
+    assert "0 first outcomes" in capsys.readouterr().out
+
+
+def test_the_newest_mark_is_at_least_six_hours_old():
+    hour = 3_600
+    assert prices.newest_mark(MARK + 6 * hour - 1) == MARK - 12 * hour
+    assert prices.newest_mark(MARK + 6 * hour) == MARK
+    with pytest.raises(SystemExit):
+        prices.main(["--at", "2026-12-30T13:00Z"])

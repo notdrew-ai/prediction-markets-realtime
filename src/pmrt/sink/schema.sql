@@ -133,8 +133,9 @@ ENGINE = ReplacingMergeTree(_inserted)
 ORDER BY (kind, id);
 
 -- What a market paid is its 'market_closed' row, from the listing (ADR 0029): `payouts` has what
--- a share of each outcome paid, in the order of assets_ids. Until 2026-12-25 there are results as
--- announced on the market channel too ('market_resolved'), which can be missed.
+-- a share of each outcome paid, in the order of assets_ids, and `volume_usd` what the market had
+-- traded in all. Until 2026-12-25 there are results as announced on the market channel too
+-- ('market_resolved'), which can be missed.
 CREATE TABLE IF NOT EXISTS pm.lifecycle
 (
     id FixedString(32),
@@ -148,6 +149,7 @@ CREATE TABLE IF NOT EXISTS pm.lifecycle
     winning_asset_id Nullable(String),
     winning_outcome Nullable(String),
     payouts Array(UInt32),
+    volume_usd Nullable(Float64),
     asset_id Nullable(String),
     old_tick_size Nullable(String),
     new_tick_size Nullable(String),
@@ -157,6 +159,7 @@ ENGINE = ReplacingMergeTree(_inserted)
 ORDER BY (kind, market, id);
 
 ALTER TABLE pm.lifecycle ADD COLUMN IF NOT EXISTS payouts Array(UInt32) AFTER winning_outcome;
+ALTER TABLE pm.lifecycle ADD COLUMN IF NOT EXISTS volume_usd Nullable(Float64) AFTER payouts;
 
 -- What each outcome token's market is called, from capture's listing: one row per token.
 -- A newer listing replaces the row (the version is when it was listed, so a late
@@ -175,6 +178,8 @@ CREATE TABLE IF NOT EXISTS pm.outcomes
     group_title Nullable(String),
     slug Nullable(String),
     category LowCardinality(String),
+    kind LowCardinality(Nullable(String)), -- what a market about a game asks: moneyline, totals, ...
+    start_ts Nullable(Int64), -- when Polymarket listed it
     end_ts Nullable(Int64),
     listed_ts Int64,
     _inserted DateTime64(3, 'UTC') DEFAULT now64(3)
@@ -182,11 +187,16 @@ CREATE TABLE IF NOT EXISTS pm.outcomes
 ENGINE = ReplacingMergeTree(listed_ts)
 ORDER BY asset_id;
 
+ALTER TABLE pm.outcomes ADD COLUMN IF NOT EXISTS kind LowCardinality(Nullable(String)) AFTER category;
+ALTER TABLE pm.outcomes ADD COLUMN IF NOT EXISTS start_ts Nullable(Int64) AFTER kind;
+
 -- What analysis reads once the tables above have expired (ADR 0020): every token's book on
 -- the hour, changed or not, with the price its market last traded at (in this token's terms;
 -- last_trade_ts is NULL while that's still the listing's) and the token's trades since the row
 -- before. Kept for good. `synced` is false when the token's connection was down on the
 -- hour, so the book may have moved without us.
+-- `history_price` is what Polymarket's own price history has: the middle of the best bid and ask, with
+-- an empty side as 0 or $1. `full_spread` is measured the same way (ADR 0034). They cost no storage.
 CREATE TABLE IF NOT EXISTS pm.liquidity_1h
 (
     id String EPHEMERAL,
@@ -216,11 +226,19 @@ CREATE TABLE IF NOT EXISTS pm.liquidity_1h
     trades UInt32 CODEC(ZSTD(1)),
     volume Float64 CODEC(ZSTD(1)),
     volume_usd Float64 CODEC(ZSTD(1)),
+    history_price Nullable(UInt32)
+        ALIAS if(bid IS NULL AND ask IS NULL, NULL, intDiv(ifNull(bid, 0) + ifNull(ask, 1000000), 2)),
+    full_spread Nullable(UInt32) ALIAS ifNull(ask, 1000000) - ifNull(bid, 0),
     _inserted DateTime64(3, 'UTC') DEFAULT now64(3) CODEC(Delta, ZSTD(1))
 )
 ENGINE = ReplacingMergeTree(_inserted)
 PARTITION BY toYYYYMM(fromUnixTimestamp64Milli(at))
 ORDER BY (asset_id, at);
+
+ALTER TABLE pm.liquidity_1h ADD COLUMN IF NOT EXISTS history_price Nullable(UInt32)
+    ALIAS if(bid IS NULL AND ask IS NULL, NULL, intDiv(ifNull(bid, 0) + ifNull(ask, 1000000), 2)) AFTER volume_usd;
+ALTER TABLE pm.liquidity_1h ADD COLUMN IF NOT EXISTS full_spread Nullable(UInt32)
+    ALIAS ifNull(ask, 1000000) - ifNull(bid, 0) AFTER history_price;
 
 -- What each lane's capture received, one row a minute, by receive time (ADR 0022). A minute
 -- with no row had no frames. books_unsynced: books whose connection had closed and not sent
@@ -413,11 +431,18 @@ ALTER TABLE pm.keep_books_before_end MODIFY QUERY SELECT * FROM pm.books_to_keep
 
 -- For every resolved market: what each outcome's book looked like 7, 6 and 3 days and 24
 -- hours before the scheduled end, and whether that outcome won. One row per outcome and
--- time, from tables that never expire. `shown` is the price Polymarket displays: the midpoint,
--- or the last trade when the spread is over 10 cents or a side is empty. Prices are
--- millionths of a dollar. NULLs mean the platform has no book from that time.
--- `payout` is what a share of the outcome paid in the end, and `won` is NULL if that was neither
--- everything nor nothing: a match that was called off pays each side what it last traded at.
+-- time, from tables that never expire. Prices are millionths of a dollar. NULLs mean the
+-- platform has no book from that time.
+--   history_price  the price in Polymarket's own history, which my first project's forecasts are
+--                  made of: the middle of the best bid and ask, with an empty side as 0 or $1. With
+--                  both sides empty it keeps its last price (ADR 0034). full_spread goes with it.
+--   shown          the price Polymarket's site shows: the middle, or the last trade when the spread
+--                  is over 10 cents or a side is empty.
+--   payout, won    what a share of the outcome paid in the end. `won` is NULL if that was neither
+--                  everything nor nothing: a match that was called off pays each side what it last
+--                  traded at.
+--   match          the slug up to its date, the same for all of a match's markets.
+--   hours_listed   how long Polymarket had listed the market by then.
 CREATE OR REPLACE VIEW pm.resolved_markets AS
 WITH
     resolved AS -- what the listing says it paid, or else who won as announced
@@ -425,6 +450,7 @@ WITH
         SELECT
             market,
             anyIf(mapFromArrays(assets_ids, payouts), kind = 'market_closed') AS paid,
+            anyIf(volume_usd, kind = 'market_closed') AS traded_usd,
             anyIf(winning_asset_id, kind = 'market_resolved') AS announced,
             coalesce(anyIf(ts, kind = 'market_closed'), anyIf(ts, kind = 'market_resolved')) AS resolved_ts
         FROM pm.lifecycle FINAL
@@ -434,9 +460,10 @@ WITH
     outcome_at AS
     (
         SELECT
-            o.market AS market, o.asset_id AS asset_id, o.outcome AS outcome, o.question AS question,
-            o.event AS event, o.group_title AS group_title, o.slug AS slug, o.category AS category,
-            o.end_ts AS end_ts, r.resolved_ts AS resolved_ts,
+            o.market AS market, o.asset_id AS asset_id, o.outcome AS outcome, o.outcome_index AS outcome_index,
+            o.question AS question, o.event AS event, o.group_title AS group_title, o.slug AS slug,
+            o.category AS category, o.kind AS kind, o.start_ts AS start_ts,
+            o.end_ts AS end_ts, r.resolved_ts AS resolved_ts, r.traded_usd AS traded_usd,
             multiIf(
                 mapContains(r.paid, o.asset_id), r.paid[o.asset_id],
                 r.announced IS NULL, NULL,
@@ -447,15 +474,35 @@ WITH
         FROM (SELECT * FROM pm.outcomes FINAL) AS o
         INNER JOIN resolved AS r ON r.market = o.market
         ARRAY JOIN [168, 144, 72, 24] AS hours_before
+    ),
+    emptied AS -- the books among them with nobody on either side, which are few
+    (
+        SELECT asset_id, at FROM pm.liquidity_1h FINAL
+        WHERE (asset_id, at) IN (SELECT asset_id, hour FROM outcome_at) AND bid IS NULL AND ask IS NULL
+    ),
+    last_price AS -- and the last price each of those had
+    (
+        SELECT e.asset_id AS asset_id, e.at AS at, argMax(p.history_price, p.at) AS price
+        FROM emptied AS e
+        INNER JOIN
+        (
+            SELECT asset_id, at, history_price FROM pm.liquidity_1h
+            WHERE asset_id IN (SELECT asset_id FROM emptied) AND history_price IS NOT NULL
+        ) AS p ON p.asset_id = e.asset_id
+        WHERE p.at < e.at
+        GROUP BY asset_id, at
     )
 SELECT
     t.market AS market, t.event AS event, t.question AS question, t.group_title AS group_title,
-    t.slug AS slug, t.category AS category, t.asset_id AS asset_id, t.outcome AS outcome,
+    t.slug AS slug, nullIf(extract(t.slug, '^(.+?-\\d{4}-\\d{2}-\\d{2})'), '') AS match, t.category AS category, t.kind AS kind,
+    t.asset_id AS asset_id, t.outcome AS outcome, t.outcome_index AS outcome_index,
     multiIf(t.payout = 1000000, true, t.payout = 0, false, NULL) AS won, t.payout AS payout,
+    t.traded_usd AS market_volume_usd,
     fromUnixTimestamp64Milli(t.end_ts, 'UTC') AS ends,
     fromUnixTimestamp64Milli(t.resolved_ts, 'UTC') AS resolved,
     t.hours_before AS hours_before,
-    l.time AS book_time, l.synced AS synced,
+    l.time AS book_time, round((l.at - t.start_ts) / 3600000, 1) AS hours_listed, l.synced AS synced,
+    if(l.bid IS NULL AND l.ask IS NULL, p.price, l.history_price) AS history_price, l.full_spread AS full_spread,
     l.mid AS mid, l.spread AS spread, l.last_trade AS last_trade,
     fromUnixTimestamp64Milli(l.last_trade_ts, 'UTC') AS last_trade_time,
     if(l.spread <= 100000, l.mid, l.last_trade) AS shown,
@@ -469,9 +516,10 @@ SELECT
 FROM outcome_at AS t
 LEFT JOIN
 (
-    SELECT *, time FROM pm.liquidity_1h FINAL
+    SELECT *, time, history_price, full_spread FROM pm.liquidity_1h FINAL
     WHERE (asset_id, at) IN (SELECT asset_id, hour FROM outcome_at)
 ) AS l ON l.asset_id = t.asset_id AND l.at = t.hour
+LEFT JOIN last_price AS p ON p.asset_id = t.asset_id AND p.at = t.hour
 LEFT JOIN (SELECT *, time FROM pm.books_before_end FINAL) AS b
     ON b.asset_id = t.asset_id AND b.hours_before = t.hours_before
 SETTINGS join_use_nulls = 1;

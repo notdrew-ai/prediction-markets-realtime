@@ -43,7 +43,7 @@ import urllib.parse
 import urllib.request
 import zlib
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -218,7 +218,8 @@ def market_tokens(market: dict[str, Any]) -> list[str]:
 def market_info(market: dict[str, Any], tokens: list[str]) -> dict[str, Any]:
     """What a market is called, to show next to its tokens: the question, each token's
     outcome name (in token order; None where Gamma's lists don't line up), the parent
-    event's title, the group label inside a multi-market event, and the scheduled end.
+    event's title, the group label inside a multi-market event, what a market about a game asks
+    (its kind: "moneyline", "totals", ...), when it was listed, and the scheduled end.
     Text as Gamma sends it. Volume is left out on purpose: it changes on every listing."""
     events = market.get("events") or []
     event = events[0] if events and isinstance(events[0], dict) else {}
@@ -237,6 +238,8 @@ def market_info(market: dict[str, Any], tokens: list[str]) -> dict[str, Any]:
         "category": market_category(market),
         "tokens": tokens,
         "outcomes": [None if o is None else str(o) for o in outcomes],
+        "kind": market.get("sportsMarketType") or None,
+        "start": market.get("startDate"),
         "end": market.get("endDate"),
     }
 
@@ -257,6 +260,35 @@ class Universe:
     seconds: float = 0.0
 
 
+def market_pages(
+    filters: dict[str, Any],
+    get_json: JsonGetter | None = None,
+    *,
+    base_url: str = GAMMA_URL,
+    page_pause_s: float = 0.25,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Iterator[list[dict[str, Any]]]:
+    """The open markets Gamma lists for these filters, page by page."""
+    getter: JsonGetter = get_json or (lambda url, params: http_get_json(url, params))
+    params: dict[str, Any] = {"limit": 100, "closed": "false", **filters}
+    cursor: str | None = None
+    seen_cursors: set[str] = set()
+    while True:
+        page_params = params if cursor is None else {**params, "after_cursor": cursor}
+        body = getter(f"{base_url}{MARKETS_PATH}", page_params)
+        if not isinstance(body, dict):
+            raise TypeError(f"Expected a JSON object from {MARKETS_PATH}, got {type(body).__name__}")
+        markets = body.get("markets") or []
+        yield markets
+        cursor = body.get("next_cursor")
+        if not cursor or not markets:
+            return
+        if cursor in seen_cursors:
+            raise RuntimeError(f"Pagination cursor repeated: {cursor!r}")
+        seen_cursors.add(cursor)
+        sleep(page_pause_s)
+
+
 def fetch_universe(
     volume_min: float,
     *,
@@ -271,21 +303,14 @@ def fetch_universe(
 
     ``also``: more listings to add, each a set of Gamma's filters, whatever their markets'
     volume. A capped listing (``max_markets``, for tests) leaves them out."""
-    getter: JsonGetter = get_json or (lambda url, params: http_get_json(url, params))
     started = time.monotonic()
     rows: list[tuple[float, str, list[str], str, str, dict[str, Any], Any]] = []
     universe = Universe(tokens=[], token_category={}, token_market={}, market_slug={})
     listed: set[str] = set()  # a market can be in more than one listing
     for filters in ({"volume_num_min": volume_min}, *(also if max_markets is None else ())):
-        params: dict[str, Any] = {"limit": 100, "closed": "false", **filters}
-        cursor: str | None = None
-        seen_cursors: set[str] = set()
-        while True:
-            page_params = params if cursor is None else {**params, "after_cursor": cursor}
-            body = getter(f"{base_url}{MARKETS_PATH}", page_params)
-            if not isinstance(body, dict):
-                raise TypeError(f"Expected a JSON object from {MARKETS_PATH}, got {type(body).__name__}")
-            markets = body.get("markets") or []
+        for markets in market_pages(
+            filters, get_json, base_url=base_url, page_pause_s=page_pause_s, sleep=sleep
+        ):
             universe.pages += 1
             for market in markets:
                 market_id = str(market.get("id"))
@@ -311,13 +336,6 @@ def fetch_universe(
                 )
             if max_markets is not None and len(rows) >= max_markets:
                 break
-            cursor = body.get("next_cursor")
-            if not cursor or not markets:
-                break
-            if cursor in seen_cursors:
-                raise RuntimeError(f"Pagination cursor repeated: {cursor!r}")
-            seen_cursors.add(cursor)
-            sleep(page_pause_s)
 
     rows.sort(key=lambda row: row[0], reverse=True)
     if max_markets is not None:

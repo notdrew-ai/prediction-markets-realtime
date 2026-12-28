@@ -110,6 +110,7 @@ asks Polymarket's Gamma API for each of them after every listing
 
 - `docker compose logs capture | grep -i result`: is the API refusing the question, or down?
 - If it answers, a field may have changed: `paid` in `src/pmrt/capture/results.py` says which it reads.
+- A market that's still open isn't counted, though it left the listing: a match that was put off.
 - Nothing is lost while this lasts. The list is kept for 30 days, restarts included, and all of it is
   asked for again every 5 minutes.
 - If the list itself is lost, `infra/vm/missing-results.sh` makes a new one from the markets that the

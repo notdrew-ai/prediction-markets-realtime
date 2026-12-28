@@ -133,6 +133,7 @@ def report(get: Get, start: int, end: int) -> dict[str, Any]:
         "sum(node_filesystem_size_bytes{mountpoint='/'} - node_filesystem_avail_bytes{mountpoint='/'})"
     )
     used = list(disk.get("all", {}).values())
+    memory = window.series("min_over_time(node_memory_MemAvailable_bytes[1m]) / 1e9")
     minutes, looks = _measured(window, MINUTE_S), _measured(window, LOOK_S)
     out: dict[str, Any] = {
         "from": utc(start),
@@ -154,6 +155,7 @@ def report(get: Get, start: int, end: int) -> dict[str, Any]:
             stage: _delay(window, metric) for stage, metric in STAGES.items()
         },
         "least_cpu_time_the_host_was_given": least(given.get("all", {})),
+        "least_memory_available_gb": least(memory.get("all", {})),
         "the_broker": _broker(window),
         "the_disk": _disk(window),
         "the_usual_minute_after_a_quarter_hour": _rhythm(minutes, every_s=15 * MINUTE_S, step_s=MINUTE_S),

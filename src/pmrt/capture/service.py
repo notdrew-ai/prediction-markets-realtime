@@ -8,13 +8,14 @@ any of them: split across two connections, each update arrived twice (measured
 Connections hold at most 494 tokens, under the ~500 where the source stops sending
 books.
 
-Every ``refresh_s`` the universe is listed again. New markets go to the connection
-with the most room (or a new one), and markets that closed are unsubscribed, all on
-the open sockets. Given the last listing (``cached``), the service connects from it
-without waiting for a new one, and lists again at once (see ``universe_cache``). Given
-the connections' last token lists too (``cached_plan``), it opens the same connections
-with the same tokens, so a restart moves none of them. After every listing it applies,
-it reports the listing and the plan (``on_planned``), so they can be saved together.
+Every ``refresh_s`` the universe is listed again, however long the last listing took. New
+markets go to the connection with the most room (or a new one), and markets that closed are
+unsubscribed, all on the open sockets, with one message each. Given the last listing
+(``cached``), the service connects from it without waiting for a new one, and lists again at
+once (see ``universe_cache``). Given the connections' last token lists too (``cached_plan``),
+it opens the same connections with the same tokens, so a restart moves none of them. After
+every listing it applies, it reports the listing and the plan (``on_planned``), so they can be
+saved together.
 
 All connections share one thread, which sleeps ``pause_s`` between rounds of reading.
 Handled one at a time, as it arrives, every frame wakes this process and costs a few system
@@ -135,7 +136,12 @@ class CaptureService:
             universe = self.cached  # reconnect now; the fresh listing follows at once
             self.started_from_cache, first_refresh_s = True, 0.0
         else:
-            universe = await asyncio.to_thread(self.fetch_universe)
+            try:
+                universe = await asyncio.to_thread(self.fetch_universe)
+            except Exception:
+                if stop.is_set():  # that's why it ended
+                    return
+                raise
         markets = Markets.from_universe(universe)
         shards = self._resumable(self.cached_plan) if self.started_from_cache else None
         self.resumed_plan = shards is not None
@@ -164,28 +170,38 @@ class CaptureService:
                     await task
 
     def apply(self, markets: Markets, stop: asyncio.Event) -> dict[str, int]:
-        """Subscribe new markets and unsubscribe closed ones on the open connections."""
+        """Subscribe new markets and unsubscribe closed ones on the open connections, with one
+        message each: the first listing after an update can bring thousands."""
         gone = [m for m in self.markets.tokens if m not in markets.tokens]
         new = [m for m in markets.tokens if m not in self.markets.tokens]
+        leaving: dict[Connection, list[str]] = {}
         for market in gone:
             conn = self.market_conn.pop(market, None)
             if conn is not None:
-                conn.remove(self.markets.tokens[market])
+                leaving.setdefault(conn, []).extend(self.markets.tokens[market])
+        for conn, tokens in leaving.items():
+            conn.remove(tokens)
+
+        held = {conn: len(conn.tokens) for conn in self.connections}
+        joining: dict[Connection, list[str]] = {}
         created = 0
         for market in new:
             tokens = markets.tokens[market]
-            conn = self._room_for(len(tokens))
-            if conn is None:
-                conn = self._start(tokens, stop)
+            conn = min(held, key=held.__getitem__, default=None)  # the one with the most room
+            if conn is None or held[conn] + len(tokens) > self.max_tokens:
+                conn = self._start([], stop, wait_s=created * self.stagger_s)
+                held[conn] = 0
                 created += 1
-            else:
-                conn.add(tokens)
+            held[conn] += len(tokens)
+            joining.setdefault(conn, []).extend(tokens)
             self.market_conn[market] = conn
+        for conn, tokens in joining.items():
+            conn.add(tokens)  # a new one isn't open yet: it subscribes to all of these when it is
         self.markets = markets
         self._report_plan()
         return {"new_markets": len(new), "closed_markets": len(gone), "new_connections": created}
 
-    def _start(self, tokens: list[str], stop: asyncio.Event) -> Connection:
+    def _start(self, tokens: list[str], stop: asyncio.Event, wait_s: float = 0.0) -> Connection:
         conn = Connection(
             f"{self.name_prefix}{len(self.connections):03d}",
             tokens,
@@ -196,7 +212,7 @@ class CaptureService:
             **self.connection_kwargs,
         )
         self.connections.append(conn)
-        self.tasks.append(asyncio.create_task(conn.run(stop), name=conn.name))
+        self.tasks.append(asyncio.create_task(conn.run(stop, wait_s=wait_s), name=conn.name))
         return conn
 
     def _resumable(self, saved: list[list[str]] | None) -> list[list[str]] | None:
@@ -216,13 +232,6 @@ class CaptureService:
         except Exception:  # saving is a convenience; capture carries on without it
             log.exception("couldn't hand over the plan")
 
-    def _room_for(self, size: int) -> Connection | None:
-        """The connection with the most room that still fits ``size`` more tokens."""
-        best = min(self.connections, key=lambda c: len(c.tokens), default=None)
-        if best is None or len(best.tokens) + size > self.max_tokens:
-            return None
-        return best
-
     def _index(self) -> None:
         owner = {t: c for c in self.connections for t in c.tokens}
         self.market_conn = {
@@ -238,22 +247,26 @@ class CaptureService:
         while not stop.is_set():
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), timeout=wait_s)
-            wait_s = self.refresh_s
             if stop.is_set():
                 return
+            began = time.monotonic()
             try:
                 universe = await asyncio.to_thread(self.fetch_universe)
                 markets = Markets.from_universe(universe)
             except Exception:  # a failed listing keeps the current universe
+                if stop.is_set():  # and one that ended because of that is no failure
+                    return
                 log.exception("universe refresh failed; keeping the current one")
-                continue
-            if not markets.tokens:
-                log.warning("universe refresh returned no markets; keeping the current one")
-                continue
-            change = self.apply(markets, stop)
-            self._planned(universe)
-            self.refreshes += 1
-            log.info("universe refreshed: %s", change)
+            else:
+                if markets.tokens:
+                    change = self.apply(markets, stop)
+                    self._planned(universe)
+                    self.refreshes += 1
+                    log.info("universe refreshed: %s", change)
+                else:
+                    log.warning("universe refresh returned no markets; keeping the current one")
+            # From when this one began, because it takes minutes itself. A slow API still gets a break
+            wait_s = max(self.refresh_s - (time.monotonic() - began), self.refresh_s / 5)
 
     async def _poll(self, stop: asyncio.Event) -> None:
         """Serve the sink's delivery callbacks and drain its overflow."""

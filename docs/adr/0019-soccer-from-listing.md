@@ -1,6 +1,6 @@
 # 0019. Soccer's match winners from the day they're listed
 
-- **Status:** accepted (adds to the universe of [ADR 0001](0001-source-universe-and-sharding.md))
+- **Status:** superseded by [ADR 0033](0033-soccer-totals-and-spreads.md)
 - **Date:** 2026-12-22
 
 ## Context
