@@ -251,12 +251,20 @@ CREATE TABLE IF NOT EXISTS pm.coverage_1m
     minute Int64 CODEC(DoubleDelta, ZSTD(1)),
     time DateTime64(3, 'UTC') ALIAS fromUnixTimestamp64Milli(minute),
     frames UInt32 CODEC(ZSTD(1)),
+    updates UInt32 CODEC(ZSTD(1)),
+    updates_late UInt32 CODEC(ZSTD(1)),
     books UInt32 CODEC(ZSTD(1)),
     books_unsynced UInt32 CODEC(ZSTD(1)),
+    connections UInt16 CODEC(ZSTD(1)), -- 0 in rows from before they were counted here
     _inserted DateTime64(3, 'UTC') DEFAULT now64(3) CODEC(ZSTD(1))
 )
 ENGINE = ReplacingMergeTree(frames)
 ORDER BY (lane, minute);
+
+ALTER TABLE pm.coverage_1m
+    ADD COLUMN IF NOT EXISTS updates UInt32 CODEC(ZSTD(1)) AFTER frames,
+    ADD COLUMN IF NOT EXISTS updates_late UInt32 CODEC(ZSTD(1)) AFTER updates,
+    ADD COLUMN IF NOT EXISTS connections UInt16 CODEC(ZSTD(1)) AFTER books_unsynced;
 
 -- How complete each day (UTC) is, per lane: what to check before trusting a time window.
 -- minutes_streaming is out of 1,440. A gap is a connection that closed and came back, on the

@@ -25,6 +25,10 @@ class LagHistogram:
         self.total += count
         self.sum_ms += ms * count
 
+    def over(self, bound: int) -> int:
+        """How many values were more than one of the bounds."""
+        return sum(self.counts[self.BOUNDS.index(bound) + 1 :])
+
     def quantile(self, q: float) -> float | None:
         """The bucket bound below which ``q`` of the values fall (an upper estimate)."""
         if not self.total:

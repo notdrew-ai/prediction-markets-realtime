@@ -291,6 +291,25 @@ def test_books_are_compared_with_polymarkets_own():
     }
 
 
+def test_each_day_by_lane():
+    asked = []
+
+    def get(path, params):
+        if path == "query" and "by (lane)" in params["query"]:
+            value = "36.04" if "avg_over_time" in params["query"] else "35"
+            value = "1.2345" if "source_lag" in params["query"] else value
+            if "avg_over_time" in params["query"]:
+                asked.append((params["query"].partition("[")[2], params["time"]))
+            return [{"metric": {"lane": "1"}, "value": [0, value]}]
+        return []
+
+    midnight = START // 86_400 * 86_400 + 86_400
+    found = hostreport.report(get, START, midnight + 3600)["by_day"]
+    assert asked == [(f"{midnight - START}s:1m]))", midnight), ("3600s:1m]))", midnight + 3600)]
+    here = {"lane": "1", "connections": 36.0, "fewest_connections": 35, "over_5_s_pct": 1.234}
+    assert found == [{"day": day, **here} for day in ("2026-12-23", "2026-12-24")]
+
+
 def test_a_long_window_is_asked_for_in_pieces():
     asked = []
 

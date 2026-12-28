@@ -30,7 +30,15 @@ from pmrt.normalize import checkpoint, derived
 from pmrt.normalize.book import Book
 from pmrt.normalize.derived import TOPICS
 from pmrt.normalize.service import Normalizer
-from pmrt.sink.clickhouse import DLQ_TOPIC, TABLE_FOR_TOPIC, ClickHouseHttp, Loader, apply_schema, run
+from pmrt.sink.clickhouse import (
+    DLQ_TOPIC,
+    TABLE_FOR_TOPIC,
+    ClickHouseHttp,
+    Loader,
+    apply_schema,
+    run,
+    schema_statements,
+)
 from pmrt.verify_store import IDENTITY_SQL, Expected, compare
 from pmrt.verify_store import stored as stored_fingerprints
 
@@ -239,7 +247,7 @@ def stored(ch: ClickHouseHttp, table: str, ids: dict[str, str]) -> tuple[int, in
 
 def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
     ch = clickhouse()
-    assert apply_schema(ch) == 24
+    assert apply_schema(ch) == len(schema_statements())
     apply_schema(ch)  # idempotent
 
     tag = uuid.uuid4().hex[:8]
@@ -721,7 +729,9 @@ def test_a_days_completeness_is_counted_per_lane_and_matches_the_gaps_table():
     yesterday = (int(time.time() * 1000) // day - 1) * day
     ch.query("DELETE FROM pm.coverage_1m WHERE lane != 1000")  # the other test's lane would count as one
     coverage = [
-        derived.coverage_1m(lane, yesterday + minute * MIN, 100, 50, 50 if lane and minute < 141 else 0)
+        derived.coverage_1m(
+            lane, yesterday + minute * MIN, 100, books=50, unsynced=50 if lane and minute < 141 else 0
+        )
         for lane in (0, 1)
         for minute in range(1_440)
         if not (lane == 1 and 600 <= minute < 630)

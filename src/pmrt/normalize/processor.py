@@ -139,7 +139,7 @@ class Processor:
         self.sweep_done = 0  # ... how many of them have had their turn
         self.sweep_from = 0  # ... and the event time it began
         self.minute_end_ns = 0  # the minute frames are being received in ends here ...
-        self.minute_frames = 0  # ... and began at this count of frames
+        self.minute_from = (0, 0, 0)  # ... and began at these counts (_received)
         self.first_ms: int | None = None
         self.last_ms: int | None = None
 
@@ -179,7 +179,8 @@ class Processor:
             "closed_at": {conn: [ns, reason] for conn, (ns, reason) in self.closed_at.items()},
             "last_recv_ns": self.last_recv_ns,
             "behind_ms": self.behind_ms,
-            "receiving": [self.minute_end_ns, self.counts["frames"] - self.minute_frames],
+            "receiving": [self.minute_end_ns, self._this_minute()[0]],
+            "receiving_updates": self._this_minute()[1:],  # apart, for a rollback, like the trades
             "clock": self.clock,
             "swept_minute": self.swept_minute,
             "swept_quarter": self.swept_quarter,
@@ -216,8 +217,9 @@ class Processor:
         self.closed_at = {conn: (ns, reason) for conn, (ns, reason) in state["closed_at"].items()}
         self.last_recv_ns = dict(state["last_recv_ns"])
         self.behind_ms = dict(state.get("behind_ms", {}))
-        self.minute_end_ns, so_far = state.get("receiving", (0, 0))
-        self.minute_frames = self.counts["frames"] - so_far
+        self.minute_end_ns, frames = state.get("receiving", (0, 0))
+        so_far = (frames, *state.get("receiving_updates", (0, 0)))
+        self.minute_from = tuple(all_ - n for all_, n in zip(self._received(), so_far, strict=True))
         self.clock, self.swept_minute, self.swept_quarter = (
             state["clock"],
             state["swept_minute"],
@@ -294,13 +296,22 @@ class Processor:
         """The first frame received in a new minute."""
         self._write_coverage()
         self.minute_end_ns = (recv_ns // MINUTE_NS + 1) * MINUTE_NS
-        self.minute_frames = self.counts["frames"]
+        self.minute_from = self._received()
+
+    def _received(self) -> tuple[int, int, int]:
+        """What has come in so far: frames, updates, and the updates that came late."""
+        return self.counts["frames"], self.source_lag.total, self.source_lag.over(derived.LATE_UPDATE_MS)
+
+    def _this_minute(self) -> tuple[int, ...]:
+        return tuple(now - then for now, then in zip(self._received(), self.minute_from, strict=True))
 
     def _write_coverage(self) -> None:
         if self.minute_end_ns:
             minute = (self.minute_end_ns - MINUTE_NS) // 1_000_000
-            frames = self.counts["frames"] - self.minute_frames
-            row = derived.coverage_1m(self.lane, minute, frames, len(self.tracks), len(self.unsynced))
+            books, connections = len(self.tracks), len(set(self.asset_conn.values()))
+            row = derived.coverage_1m(
+                self.lane, minute, *self._this_minute(), books, len(self.unsynced), connections
+            )
             self._emit("coverage_1m", row)
 
     def _control(self, conn: str, payload: bytes, recv_ns: int) -> None:

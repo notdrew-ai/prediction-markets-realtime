@@ -36,7 +36,7 @@ STEP_S = 60
 LOOK_S = 15  # how often Prometheus looks at the host
 MOST_POINTS = 10_000  # in one answer; Prometheus gives at most 11,000
 BUSIEST = 15  # minutes
-MINUTE_S = 60
+MINUTE_S, DAY_S = 60, 86_400
 BAND = 1000  # frames a second: minutes this close in load are looked at together ...
 FEWEST = 5  # ... if there are at least this many of them
 SLOWEST = 3  # moments to look at closely, at least APART_S from each other
@@ -155,6 +155,7 @@ def report(get: Get, start: int, end: int, store: ClickHouseHttp | None = None) 
             for lane, values in sorted(frames.items())
         },
         "how_late_updates_arrive": _lateness(window),
+        "by_day": _days(window),
         "the_sockets": _sockets(window),
         "cores": {name: spread(values, 2) for name, values in sorted(cores.items())}
         | {
@@ -218,6 +219,32 @@ def _lateness(window: Window) -> dict[str, Any]:
         f"minutes_with_over_1_pct_later_than_{LATE_S[-1]}_s": sum(value > 1 for value in minutes.values()),
         "of_minutes": len(minutes),
     }
+
+
+def _days(window: Window) -> list[dict[str, Any]]:
+    """Each day (UTC) of the window, by lane: how many connections it had, and how many of its price
+    changes came more than 5 seconds after Polymarket's own time on them."""
+    metric, days = "pmrt_normalizer_source_lag_seconds", []
+    for start in range(window.start // DAY_S * DAY_S, window.end, DAY_S):
+        day = Window(window.get, max(start, window.start), min(start + DAY_S, window.end))
+        usual = day.total("avg by (lane) (avg_over_time((pmrt_capture_connections > 0)[$:1m]))", "lane")
+        fewest = day.total("min by (lane) (min_over_time((pmrt_capture_connections > 0)[$:1m]))", "lane")
+        late = day.total(
+            f'100 * (1 - sum by (lane) (increase({metric}_bucket{{le=~"5|5.0"}}[$])) '
+            f"/ sum by (lane) (increase({metric}_count[$])))",
+            "lane",
+        )
+        days += [
+            {
+                "day": utc(start)[:10],
+                "lane": lane,
+                "connections": round(usual[lane], 1),
+                "fewest_connections": round(fewest.get(lane, 0)),
+                "over_5_s_pct": round(late[lane], 3) if lane in late else None,
+            }
+            for lane in sorted(usual)
+        ]
+    return days
 
 
 def _sockets(window: Window) -> dict[str, Any]:
