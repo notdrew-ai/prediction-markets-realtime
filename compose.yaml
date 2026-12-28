@@ -309,6 +309,7 @@ services:
       - --collector.meminfo
       - --collector.netdev
       - --collector.pressure
+      - --collector.softnet # packets the kernel dropped, per CPU (ADR 0031)
       - --collector.stat
       - --collector.uname
     pid: host

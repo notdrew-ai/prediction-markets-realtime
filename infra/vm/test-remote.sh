@@ -3,8 +3,8 @@
 # add-actions-key.sh makes can ask for what remote.sh lists, over a real sshd and sudo, and
 # can't do anything else (ADR 0018); alerts.sh asks for its settings without showing them;
 # harden.sh moves it all from root to pmrt, then shuts root out; and the server restarts itself
-# for updates (ADR 0023). Docker is a stand-in that notes its calls, and stand_in.py poses as
-# ntfy and the check outside.
+# for updates (ADR 0023) and lets every CPU take packets (ADR 0031). Docker is a stand-in that
+# notes its calls, and stand_in.py poses as ntfy and the check outside.
 #
 #   sudo infra/vm/test-remote.sh    # needs openssh-server; changes the machine
 set -euo pipefail
@@ -272,6 +272,15 @@ EOF
   check "the status says so" 0 "Root logins: no, password logins: no" ask status
   check "and that updates install themselves" 0 "Automatic security updates: on" ask status
   check "a deploy still works" 0 "Deploying ${first:0:7}" ask deploy
+  local queue
+  queue=/sys/class/net/$(ip -o route show default | sed -n '1s/.* dev \([^ ]*\).*/\1/p')/queues/rx-0
+  check "every CPU takes packets" 0 "$(printf '%x' $(((1 << $(nproc)) - 1)))" cat "$queue/rps_cpus"
+  check "after a restart too" 0 "enabled" systemctl is-enabled pmrt-network.service
+  check "and more of them can wait" 0 "= 10000" sysctl net.core.netdev_max_backlog
+  check "that can be undone" 0 "One CPU per queue" \
+    admin_ssh pmrt@127.0.0.1 bash /opt/pmrt/infra/vm/network.sh undo
+  check "to the way Ubuntu comes" 0 "= 1000" sysctl net.core.netdev_max_backlog
+  check "with nothing left of it" 0 "no" bash -c "grep -q '[1-9a-f]' $queue/rps_cpus && echo yes || echo no"
   check "a rollback too" 0 "-> ${first:0:7}" ask "rollback $first"
   check "but not to scripts that only root can run" refused "older than infra/vm/harden.sh" ask "rollback $older"
   admin_ssh pmrt@127.0.0.1 bash /opt/pmrt/infra/vm/add-actions-key.sh >"$WORK/secret"
