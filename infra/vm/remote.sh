@@ -11,6 +11,7 @@
 #   drill               stop everything until the phone says so, then start it (infra/vm/drill.sh)
 #   measure <start> <hours>   what the platform did then: load, CPU, lag, gaps (pmrt.hostreport)
 #   profile <service>   where that service spends its time now (infra/vm/profile.py)
+#   profile network     where packets get lost on the way to capture (infra/vm/packets.py)
 #   data                what's stored, in counts: how complete each day is (infra/vm/data.sh)
 #   restore-drill       the newest backup, into an empty ClickHouse (infra/vm/restore-drill.sh)
 #
@@ -122,11 +123,15 @@ main() {
       cd "$DIR"
       python3 "$DIR/infra/vm/profile.py" "${request#profile }"
       ;;
+    "profile network")
+      cd "$DIR"
+      python3 "$DIR/infra/vm/packets.py"
+      ;;
     data) bash "$DIR/infra/vm/data.sh" ;;
     restore-drill) detached bash "$DIR/infra/vm/restore-drill.sh" ;;
     *)
       echo "Not allowed. This key can ask for: status, deploy, rollback <commit>, drill," \
-        "measure <start> <hours>, profile <service>, data, restore-drill"
+        "measure <start> <hours>, profile <service or network>, data, restore-drill"
       exit 1
       ;;
   esac

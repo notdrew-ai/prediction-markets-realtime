@@ -102,7 +102,8 @@ To see how the server is doing, pick `status`. For numbers to quote, `measure` w
 a number of hours, such as `2026-12-23T00:00Z 5`, gives the load, each process's CPU, how far
 behind the normalizers ran and what was going on when they were slowest, how fast the broker and
 the disk answered, and what went wrong (`python -m pmrt.hostreport`). `profile` with a service's
-name shows where it spends its time right now, and in which threads. `data` counts what's stored:
+name shows where it spends its time right now, and in which threads, and `profile network` where
+packets get lost on the way to capture. `data` counts what's stored:
 how complete each of the last days is, how many resolved markets the analysis can use, and where
 their results came from.
 

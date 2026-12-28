@@ -94,6 +94,7 @@ case "\$*" in
   *"pmrt.hostreport --start 2026-12-23T00:00Z --hours 5") echo '{"frames_a_second": {}}' ;;
   *"exec -T clickhouse "*) read -r line; read -r line && echo "asked: \$line" ;;
   *"exec -T capture "*missing-results.json) cat >$WORK/missing ;;
+  *"exec -T capture"*" cat "*) cat /proc/net/snmp /proc/net/netstat ;;
   *"run --rm -T restore") echo "Every table is the same as when it was backed up." ;;
   *py-spy*) printf '%s\n' "run (a.py:1);read (b.py:7) 30" "run (a.py:1);read (b.py:8) 10" ;;
   *"ps --services --status running") printf '%s\n' alertlog capture sink ;;
@@ -155,6 +156,9 @@ EOF
   check "and says what a frame cost" 0 "50 us of CPU a frame" ask "profile capture-lane1"
   check "and which threads used it" 0 "Cores by thread: " ask "profile capture-lane1"
   kill "$metrics"
+  ask "profile network" >"$WORK/packets" || true
+  check "profile network says what the card drops" 0 "the card: " cat "$WORK/packets"
+  check "and what TCP makes of the packets capture gets" 0 "TCP in capture: " cat "$WORK/packets"
   check "data asks ClickHouse how complete each day is" 0 "How complete each day (UTC) is" ask data
   check "and shows what it answers" 0 "asked: SELECT" ask data
 

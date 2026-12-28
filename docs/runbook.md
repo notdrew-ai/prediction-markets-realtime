@@ -155,7 +155,9 @@ host (capture short of CPU, so frames wait in the socket).
   arrives. Look at its CPU (`pmrt:process_cpu:cores{job="capture"}`) and the host's load.
 - `rate(pmrt_capture_packets_out_of_order_total[5m]) / rate(pmrt_capture_packets_total[5m])`: over 1%
   means that packets get lost on the way here, so everything behind them waits. That's the host's
-  network, or its machine.
+  network, or its machine. Actions → **Server** → `profile` with `network` shows which step on this
+  server drops them: the card, the kernel's queue for a CPU, or TCP. If none of them does, they got
+  lost before they reached it.
 - If both are low, it's the source: note the span. The data is late, not lost. A connection that's
   over 30 seconds behind is opened again, which leaves a gap.
 
