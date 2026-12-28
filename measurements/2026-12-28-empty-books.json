@@ -1,0 +1,82 @@
+{
+  "what": "How many open soccer markets were priced 40-50% that day, how wide their order books were, and in how many nobody bid (scripts/empty_books.py)",
+  "run": "https://github.com/notdrew-ai/prediction-markets-realtime/actions/runs/52363717995",
+  "at": "2026-12-28T19:00:03Z",
+  "markets_listed": 7828,
+  "kinds": {
+    "totals, spreads, team totals, first-half totals": {
+      "5 to 7 days": {
+        "matches": 52,
+        "markets": 1855,
+        "priced_40_to_50": 938,
+        "of_those_wider_than_10_cents": 902,
+        "of_those_nobody_bids": 642
+      },
+      "3 to 5 days": {
+        "matches": 74,
+        "markets": 2664,
+        "priced_40_to_50": 1282,
+        "of_those_wider_than_10_cents": 1215,
+        "of_those_nobody_bids": 952
+      },
+      "2 to 3 days": {
+        "matches": 21,
+        "markets": 739,
+        "priced_40_to_50": 53,
+        "of_those_wider_than_10_cents": 35,
+        "of_those_nobody_bids": 26
+      },
+      "1 to 2 days": {
+        "matches": 44,
+        "markets": 1545,
+        "priced_40_to_50": 97,
+        "of_those_wider_than_10_cents": 48,
+        "of_those_nobody_bids": 45
+      },
+      "0 to 1 days": {
+        "matches": 16,
+        "markets": 559,
+        "priced_40_to_50": 18,
+        "of_those_wider_than_10_cents": 0,
+        "of_those_nobody_bids": 0
+      }
+    },
+    "match winners": {
+      "5 to 7 days": {
+        "matches": 52,
+        "markets": 104,
+        "priced_40_to_50": 51,
+        "of_those_wider_than_10_cents": 46,
+        "of_those_nobody_bids": 0
+      },
+      "3 to 5 days": {
+        "matches": 89,
+        "markets": 178,
+        "priced_40_to_50": 60,
+        "of_those_wider_than_10_cents": 34,
+        "of_those_nobody_bids": 0
+      },
+      "2 to 3 days": {
+        "matches": 21,
+        "markets": 42,
+        "priced_40_to_50": 7,
+        "of_those_wider_than_10_cents": 1,
+        "of_those_nobody_bids": 0
+      },
+      "1 to 2 days": {
+        "matches": 55,
+        "markets": 110,
+        "priced_40_to_50": 22,
+        "of_those_wider_than_10_cents": 1,
+        "of_those_nobody_bids": 0
+      },
+      "0 to 1 days": {
+        "matches": 16,
+        "markets": 32,
+        "priced_40_to_50": 9,
+        "of_those_wider_than_10_cents": 0,
+        "of_those_nobody_bids": 0
+      }
+    }
+  }
+}

@@ -12,7 +12,27 @@ the order books live, 24/7: every market once it has traded $1,000, which it loo
 minutes, and in soccer, whatever they've traded, match winners from the day they're listed and totals
 and spreads from 8 days before kickoff ([ADR 0033](docs/adr/0033-soccer-totals-and-spreads.md)). It
 rebuilds the books, keeps what the answer needs for good, and proves that it loses nothing that it
-received. The analysis comes once there's about a month of data.
+received. The answer is due in the first days of February, once every match through January 31 has
+been played. How it will be calculated was written down before the first of them kicked off
+([ADR 0035](docs/adr/0035-the-method.md)).
+
+## The first finding: a week out, most of these books are empty
+
+Every open soccer market of these kinds on December 28. The price is the one my first project used: the
+middle of the best bid and the best ask, with an empty side counted as 0 or $1
+([ADR 0034](docs/adr/0034-the-price-of-the-history.md)).
+
+| Kickoff in | Markets | How many, in matches | Priced 40–50% | Of those, over 10 cents wide | Of those, nobody bids |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 5 to 7 days | Totals, spreads, team totals, first-half totals | 1,855 in 52 | 938 | 96% | 68% |
+| 5 to 7 days | Match winners | 104 in 52 | 51 | 90% | 0% |
+| Under a day | Totals, spreads, team totals, first-half totals | 559 in 16 | 18 | 0% | 0% |
+| Under a day | Match winners | 32 in 16 | 9 | 0% | 0% |
+
+So in two of three of the markets that looked like a coin flip, nobody was buying. Somebody asked between 80
+cents and a dollar, and the middle between that and nothing is the "price". On the last day that's gone
+([run 52363717995](measurements/runs/52363717995.md), with the days between). Whether it explains why these
+prices miss takes the results.
 
 **What it is:** WebSocket capture → broker → stream processing → tick store, with replay,
 checkpoints, monitoring, phone alerts and a chaos test, on a small server for $11.95 a month

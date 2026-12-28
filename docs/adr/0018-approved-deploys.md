@@ -9,12 +9,13 @@ fix waited until someone sat at that PC, and what the server measured reached th
 copy and paste instead of from a run anyone can open.
 
 ## Decision
-The `Server` workflow asks the server for one of eight things: `status`, `deploy` (the latest
+The `Server` workflow asks the server for one of nine things: `status`, `deploy` (the latest
 `main`), `rollback <commit>`, `drill` (stop everything until the phone says so, then start it
 again: [ADR 0015](0015-phone-alerts.md)), `measure` (what the platform did over some hours:
 load, CPU, lag, gaps), `profile` (where a service spends its time now, or where packets get
-lost on the way in), `data` (what's stored, in counts) or `restore-drill` (the newest backup
-into an empty ClickHouse, compared: [ADR 0024](0024-backups.md)). The last four are why a number
+lost on the way in), `data` (what's stored, in counts), `analysis` (the answer, once it may be
+known: [ADR 0035](0035-the-method.md)) or `restore-drill` (the newest backup
+into an empty ClickHouse, compared: [ADR 0024](0024-backups.md)). The last five are why a number
 about the server can link to a run.
 
 - **Nothing happens without an approval.** The key is a secret of the `production`
