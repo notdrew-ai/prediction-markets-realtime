@@ -29,7 +29,22 @@ check() { # description, wanted exit (0, or "refused" for any other), text the o
   fi
 }
 
-ask() { HOST_ACCESS=$(cat "$WORK/secret") timeout 60 "$REPO/infra/ask-server.sh" "$1"; }
+ask() {
+  local status=0
+  # A deploy waits around a quarter hour, so it's asked at a quiet time unless a test sets the clock
+  if [[ $1 =~ ^(deploy|rollback) && ! -s $WORK/clock ]]; then
+    date -u -d 2026-12-24T18:50:00Z +%s >"$WORK/clock"
+    ask "$1" || status=$?
+    : >"$WORK/clock"
+    return "$status"
+  fi
+  HOST_ACCESS=$(cat "$WORK/secret") timeout 60 "$REPO/infra/ask-server.sh" "$1"
+}
+
+order() { # what a deploy did, in order: "build slept up"
+  sed -nE 's/.* (build) capture$/\1/p; s/.* (slept) .*/\1/p; s/.* (up) -d .*/\1/p' "$WORK/docker-calls" |
+    uniq | xargs
+}
 
 ssh_with() { # a private key's file, then what ssh takes
   local key=$1
@@ -104,7 +119,20 @@ case "\$*" in
 esac
 EOF
   chmod +x /usr/local/sbin/docker
-  touch "$WORK/docker-calls" "$WORK/missing" && chmod 666 "$WORK/docker-calls" "$WORK/missing"
+  # A clock that a test can set, for as long as $WORK/clock has a time in it: sleeping moves it on
+  cat >/usr/local/sbin/date <<EOF
+#!/bin/sh
+if [ "\$*" = +%s ] && [ -s $WORK/clock ]; then cat $WORK/clock; else exec /usr/bin/date "\$@"; fi
+EOF
+  cat >/usr/local/sbin/sleep <<EOF
+#!/bin/sh
+[ -s $WORK/clock ] || exec /usr/bin/sleep "\$@"
+echo "0 slept \$1" >>$WORK/docker-calls
+echo \$((\$(cat $WORK/clock) + \$1)) >$WORK/clock
+EOF
+  chmod +x /usr/local/sbin/date /usr/local/sbin/sleep
+  touch "$WORK/docker-calls" "$WORK/missing" "$WORK/clock"
+  chmod 666 "$WORK/docker-calls" "$WORK/missing" "$WORK/clock"
   python3 "$REPO/infra/vm/stand_in.py" serve "${WEB##*:}" "$WORK/docker-calls" &
   web=$!
 
@@ -129,6 +157,24 @@ EOF
   check "it handed capture the markets without a result" 0 "asked: SELECT toJSONString" cat "$WORK/missing"
   check "rollback goes to an earlier commit" 0 "-> ${first:0:7}" ask "rollback $first"
   check "the checkout is at that commit" 0 "$first" git -C /opt/pmrt rev-parse HEAD
+
+  echo "== Keeping away from the quarter hour"
+  local asked
+  for asked in "2026-12-24T18:58:00Z 240" "2026-12-24T19:01:30Z 30" "2026-12-24T19:14:59Z 121"; do
+    date -u -d "${asked% *}" +%s >"$WORK/clock"
+    : >"$WORK/docker-calls"
+    check "a deploy asked for at ${asked:11:8} waits ${asked#* } s" 0 "Waiting ${asked#* } s" ask deploy
+    check "after the build, and before anything restarts" 0 "build slept up" order
+  done
+  for asked in 2026-12-24T18:56:59Z 2026-12-24T19:02:00Z; do
+    date -u -d "$asked" +%s >"$WORK/clock"
+    : >"$WORK/docker-calls"
+    check "one asked for at ${asked:11:8} goes ahead" 0 "Deploying" ask deploy
+    check "without waiting" refused "" grep slept "$WORK/docker-calls"
+  done
+  check "the sink comes first, with the tables' new columns" 0 " sink" sed -n '/ up -d/{p;q}' "$WORK/docker-calls"
+  : >"$WORK/clock"
+  check "back to the first commit" 0 "-> ${first:0:7}" ask "rollback $first"
 
   echo "== Restarting for an update"
   local morning='TZ="America/Chicago" 08:20'

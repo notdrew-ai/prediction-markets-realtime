@@ -98,9 +98,11 @@ and each run waits until you approve it ([ADR 0018](../docs/adr/0018-approved-de
 Actions → **Server** → Run workflow, pick `deploy`, then approve the run (the GitHub app
 sends a notification). It moves `/opt/pmrt` to the latest `main` and restarts what changed: nothing,
 if only the documentation did.
+It restarts nothing within 3 minutes before or 2 minutes after a quarter hour, when every book is
+stored: it waits, and says so ([ADR 0032](../docs/adr/0032-deploys-wait.md)).
 Capture reconnects from its saved market list and the normalizer resumes from its
-checkpoint, so a deploy costs seconds of data, recorded as gaps. It also has capture ask what
-every market paid that the store has no result for
+checkpoint, so a restart costs about 40 seconds on every connection, recorded as gaps. A deploy also
+has capture ask what every market paid that the store has no result for
 ([ADR 0029](../docs/adr/0029-results-from-the-listing.md)).
 
 To roll back, pick `rollback` and give the full hash of the commit of `main` to go back to.

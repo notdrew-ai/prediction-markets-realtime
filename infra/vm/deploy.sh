@@ -6,10 +6,25 @@
 #   ssh -i ~/.ssh/pmrt_vps pmrt@<server-ip> bash /opt/pmrt/infra/vm/deploy.sh
 #
 # Restarts only the services whose image or settings changed, so a deploy that brings no
-# new code restarts nothing.
+# new code restarts nothing, and never around a quarter hour (ADR 0032).
 # Capture reconnects from its saved market list and the normalizer resumes from
-# its checkpoint, so a restart costs seconds of data, recorded as gaps.
+# its checkpoint, so a restart costs about 40 seconds on every connection, recorded as gaps.
 set -euo pipefail
+
+# On the quarter hour every token's book is stored, and on the hour a row that's kept for good. A
+# restart then marks them as not live, so nothing restarts from 3 minutes before to 2 after.
+wait_for_a_quiet_moment() {
+  local into left=0
+  into=$(($(date +%s) % 900))
+  if ((into >= 720)); then
+    left=$((900 - into + 120))
+  elif ((into < 120)); then
+    left=$((120 - into))
+  fi
+  ((left)) || return 0
+  echo "Waiting $left s before anything restarts, to keep away from the quarter hour."
+  sleep "$left"
+}
 
 main() {
   local want=${1:-}
@@ -62,6 +77,9 @@ main() {
   # The Python services share one image, so it's built once. An attestation would put the time
   # in it: without one, an unchanged image keeps its id, and compose leaves its services alone
   BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose "${profiles[@]}" build capture
+  wait_for_a_quiet_moment
+  # The sink first: it adds a table's new column before the others write it
+  docker compose "${profiles[@]}" up -d --wait --wait-timeout 300 sink
   docker compose "${profiles[@]}" up -d --wait --wait-timeout 900 --remove-orphans
 
   # These read their files when they start, and compose doesn't notice a change inside a
