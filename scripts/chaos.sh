@@ -52,6 +52,25 @@ store() { # a query, answered by ClickHouse
     'exec clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --query "$1"' sh "$1"
 }
 
+written() { # a topic: how many messages it has had so far. Fails while the broker doesn't answer
+  broker topic describe "$1" -p 2>/dev/null | awk '
+    NR == 1 {for (i = 1; i <= NF; i++) if ($i == "HIGH-WATERMARK") column = i}
+    NR > 1 && column {n += $column; found = 1}
+    END {if (!found) exit 1; print n}'
+}
+
+arriving() { # seconds: wait until every lane's messages reach the broker again
+  local deadline=$((SECONDS + $1)) topic from now
+  for topic in "${topics[@]}"; do
+    from=""
+    until now=$(written "$topic") && [[ -n "$from" ]] && ((now > from + 20)); do
+      ((SECONDS < deadline)) || return 1
+      from=${from:-$now}
+      sleep 1
+    done
+  done
+}
+
 counted() { # a metrics port and a metric: its value now, or 0
   { curl -fs "127.0.0.1:$1/metrics" || true; } | awk -v m="$2" '$1 == m {n = $2} END {printf "%.0f", n}'
 }
@@ -120,10 +139,13 @@ fi
 
 sleep "$STEP_S"; log "kill -9 Redpanda, back in 10 s"
 "${COMPOSE[@]}" kill -s SIGKILL redpanda; sleep 10; "${COMPOSE[@]}" start redpanda
-log "Redpanda back"
+log "Redpanda back"; back=$SECONDS
+arriving 120 || { log "120 s later a lane's messages still don't arrive"; exit 1; }
+log "every lane's messages arrive again $((SECONDS - back)) s later"
 
-# What a power cut leaves behind: ClickHouse had answered, so the sink had committed its offsets, but
-# the last rows weren't on the disk yet (ADR 0036). Then it starts as after a restart of the server.
+# What a power cut leaves behind in the store: ClickHouse had answered, so the sink had committed its
+# offsets, but the last rows weren't on the disk yet (ADR 0036). Then it starts as after a restart of the
+# server.
 sleep "$STEP_S"; log "a power cut: the sink stops, and what ClickHouse got in the last 5 minutes is gone"
 "${COMPOSE[@]}" stop sink
 since="fromUnixTimestamp64Milli($((($(date +%s) - 300) * 1000)))"

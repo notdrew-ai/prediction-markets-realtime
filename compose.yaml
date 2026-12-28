@@ -50,6 +50,8 @@ services:
       - --memory=${REDPANDA_MEMORY:-1536M}
       - --reserve-memory=0M
       - --check=false
+      # The image starts in development mode, which answers before a message is on the disk (ADR 0036)
+      - --unsafe-bypass-fsync=false
       - --default-log-level=warn
       - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
       - --advertise-kafka-addr=internal://redpanda:9092,external://127.0.0.1:19092

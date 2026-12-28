@@ -10,6 +10,8 @@ Capture gave what it read every 10 ms to its Kafka client, librdkafka, which sen
 millisecond, and up to 18 ms for 99% of them
 ([its first night](../../measurements/runs/51406145636.md)).
 But it shares its disk with other customers' servers, and no one promises that it stays quick.
+(*Corrected on 2026-12-28:* it answered from memory then, and only waits for the disk since
+[ADR 0036](0036-after-a-power-cut.md).)
 
 Tried with a broker that answers late, two things went wrong. To never repeat or reorder a message,
 librdkafka

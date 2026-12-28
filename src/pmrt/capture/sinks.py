@@ -10,6 +10,9 @@ while the broker is slow the next one gets bigger instead (ADR 0027).
 oldest first. Past ``max_overflow_bytes`` a message is dropped and its records counted.
 Their numbers are already taken, so the drop shows up as a gap in the raw topic instead of
 disappearing.
+
+If the broker has lost a message that it had answered for, librdkafka can't promise the order
+any more, and never sends again. ``broken`` says so, and capture starts again (ADR 0036).
 """
 
 from __future__ import annotations
@@ -20,6 +23,8 @@ import time
 from collections import deque
 from collections.abc import Callable
 from typing import Any, NamedTuple, Protocol
+
+from confluent_kafka import KafkaError, KafkaException
 
 from pmrt.capture.frames import ROUND, Record, pack
 
@@ -33,6 +38,8 @@ ON_THE_WAY = 5
 
 
 class Sink(Protocol):
+    broken: str | None  # why it can't send anything any more
+
     def send(self, record: Record) -> None: ...
 
     def end_round(self) -> None:
@@ -50,6 +57,7 @@ class MemorySink:
 
     def __init__(self) -> None:
         self.records: list[Record] = []
+        self.broken: str | None = None
 
     def send(self, record: Record) -> None:
         self.records.append(record)
@@ -110,6 +118,7 @@ class KafkaSink:
         self.failed = 0
         self.dropped = 0
         self.dropped_bytes = 0
+        self.broken: str | None = None
 
     @classmethod
     def connect(
@@ -154,7 +163,7 @@ class KafkaSink:
 
     def end_round(self) -> None:
         if self.on_the_way:
-            self.producer.poll(0)  # each of the broker's answers makes room for a message
+            self._hear(0)  # each of the broker's answers makes room for a message
         room = self.on_the_way < ON_THE_WAY and not self.overflow
         if self.next and room and (time.monotonic() - self.next_since) * 1000 >= self.message_ms:
             self._pack()
@@ -172,9 +181,9 @@ class KafkaSink:
         while True:
             self._drain()
             left = until - time.monotonic()
-            if left <= 0 or not (self.on_the_way or self.overflow):
+            if left <= 0 or self.broken or not (self.on_the_way or self.overflow):
                 return self.on_the_way + len(self.overflow)
-            self.producer.poll(min(left, 0.1))
+            self._hear(min(left, 0.1))
 
     def stats(self) -> dict[str, int]:
         return {
@@ -190,6 +199,8 @@ class KafkaSink:
         }
 
     def _produce(self, packed: Packed) -> bool:
+        if self.broken:
+            return False
         try:
             self.producer.produce(
                 self.topic,
@@ -200,8 +211,23 @@ class KafkaSink:
             )
         except BufferError:
             return False
+        except KafkaException as exc:
+            self._is_it_broken(exc)
+            return False
         self.on_the_way += 1  # before the answer: that only comes from poll()
         return True
+
+    def _hear(self, timeout: float) -> None:
+        try:
+            self.producer.poll(timeout)
+        except KafkaException as exc:  # it raises this once, and then never sends again
+            self._is_it_broken(exc)
+
+    def _is_it_broken(self, exc: KafkaException) -> None:
+        error = exc.args[0]
+        if not (error.fatal() or error.code() == KafkaError._FATAL):
+            raise exc
+        self.broken = self.broken or error.str()
 
     def _pack(self) -> None:
         """What came in becomes a message, behind the ones that still wait for their turn."""

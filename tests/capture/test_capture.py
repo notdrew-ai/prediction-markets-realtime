@@ -9,9 +9,11 @@ import json
 import threading
 import time
 from types import SimpleNamespace
+from typing import Any
 from unittest import mock
 
 import pytest
+from confluent_kafka import KafkaError, KafkaException
 from prometheus_client import generate_latest
 
 from pmrt import measure
@@ -480,6 +482,70 @@ def test_kafka_sink_drops_past_its_limit_and_counts_failures(caplog):
     assert sink.flush(1.0) == 0
     assert sink.stats()["failed"] == 3 and sink.stats()["delivered"] == 3
     assert "delivery failed for 3 records, from c000 seq 1 on: broker down" in caplog.text
+
+
+class LostItsPlace(FakeProducer):
+    """The broker came back without a message that it had answered for. librdkafka hears that the next
+    one is out of order, and gives up for good."""
+
+    broken = False
+
+    def poll(self, timeout: float = 0) -> int:
+        if not self.broken:  # it raises that once ...
+            self.broken = True
+            out_of_order = KafkaError.OUT_OF_ORDER_SEQUENCE_NUMBER
+            raise KafkaException(KafkaError(out_of_order, "Broker: out of order", fatal=True))
+        self.fail_next = True  # ... and what was on its way fails after that
+        return super().poll(timeout)
+
+    def produce(self, topic: str, **kwargs: Any) -> None:
+        if self.broken:
+            raise KafkaException(KafkaError(KafkaError._FATAL, "Local: Fatal error"))
+        super().produce(topic, **kwargs)
+
+
+def test_a_client_that_gave_up_for_good_is_noticed():
+    sink = KafkaSink(LostItsPlace(), "pm.raw.v1", message_ms=0)
+    session = Session("c0")
+    sink.send(session.data(b"[]"))
+    sink.end_round()
+    assert sink.broken is None
+    sink.send(session.data(b"[]"))
+    sink.end_round()  # hears about the first one
+    assert sink.broken == "Broker: out of order"
+    sink.send(session.data(b"[]"))
+    began = time.monotonic()
+    assert sink.flush(30) > 0  # there's nothing to wait for
+    assert time.monotonic() - began < 1
+
+
+def test_a_client_that_only_says_so_when_its_asked_to_send_is_noticed_too():
+    producer = LostItsPlace()
+    producer.broken = True
+    sink = KafkaSink(producer, "pm.raw.v1", message_ms=0)
+    sink.send(Session("c0").data(b"[]"))
+    sink.end_round()
+    assert sink.broken == "Local: Fatal error"
+
+
+def test_capture_stops_when_it_cant_send_any_more():
+    """Docker starts it again. Before, it went on for good with every connection failing in turn."""
+
+    async def scenario():
+        sink = MemorySink()
+        async with FakeMarketChannel(updates=1) as server:
+            service = CaptureService(
+                sink, lambda: universe({"m1": ["a", "b"]}), url=server.url, connection_kwargs=FAST
+            )
+            stop = asyncio.Event()
+            running = asyncio.create_task(service.run(stop))
+            while not service.connections or not service.connections[0].frames:
+                await asyncio.sleep(0.01)
+            sink.broken = "Broker: out of order"
+            await asyncio.wait_for(running, timeout=5)
+            assert stop.is_set()
+
+    asyncio.run(scenario())
 
 
 def test_a_message_that_isnt_a_whole_round_is_refused():
