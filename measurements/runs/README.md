@@ -63,3 +63,5 @@ What each run that the docs link to printed ([ADR 0030](../../docs/adr/0030-what
 | [51728961670](51728961670.md) | Scratch (do added tokens get the custom events?) | 2026-12-25 05:04 UTC, 10 minutes | success |
 | [51810879373](51810879373.md) | Live pipeline smoke test | 2026-12-25 15:58 UTC, 23 minutes | success |
 | [51843934683](51843934683.md) | Server: status | 2026-12-25 20:38 UTC, 1 minute | success |
+| [52180230515](52180230515.md) | Server: measure 2026-12-27T00:00Z 5 | 2026-12-27 22:30 UTC, 1 minute | success |
+| [52194769058](52194769058.md) | Server: profile network | 2026-12-28 00:27 UTC, 1 minute | success |

@@ -83,6 +83,9 @@ main() {
   if [[ -f infra/vm/updates.sh ]]; then
     bash infra/vm/updates.sh || echo "Couldn't set up the server's own updates. The next deploy will try again."
   fi
+  if [[ -f infra/vm/network.sh ]]; then
+    bash infra/vm/network.sh || echo "Couldn't let every CPU take packets. The next deploy will try again."
+  fi
 
   # Every deploy leaves the image it replaced, and build steps, on the disk
   docker image prune -f >/dev/null

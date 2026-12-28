@@ -59,6 +59,11 @@ needs a restart, the server restarts itself at the next 8:20 in the morning in T
 shows when. The stack starts again by itself, which the smoke test proves by restarting Docker.
 `sudo shutdown -c` calls a planned restart off, and `sudo reboot` does it now.
 
+**Packets** go to all of the server's CPUs. Its network card has one queue, so one CPU used to take
+them all, and dropped some when it was busy ([ADR 0031](../docs/adr/0031-packets-on-every-cpu.md)).
+Every deploy sets this (`network.sh`), at once and without restarting anything, and it's set again
+when the server restarts. `bash /opt/pmrt/infra/vm/network.sh undo` puts back what Ubuntu comes with.
+
 One thing stays yours to time, because it restarts every service: `sudo apt-get update && sudo
 apt-get upgrade` now and then for Docker, which comes from Docker's own repository.
 

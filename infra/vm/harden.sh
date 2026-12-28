@@ -9,8 +9,9 @@
 # As root: makes the account, with root's SSH keys, sudo and Docker; gives it /opt/pmrt; and
 # has GitHub Actions' key run infra/vm/remote.sh as that account instead of as root (same key,
 # so its secret on GitHub stays as it is). As pmrt, over SSH: no root logins, no passwords.
-# Both see to it that security updates install themselves (updates.sh). Safe to run again. The
-# second command with "undo" after it lets root log in again, by key.
+# Both see to it that security updates install themselves (updates.sh) and that every CPU takes
+# packets (network.sh). Safe to run again. The second command with "undo" after it lets root log
+# in again, by key.
 set -euo pipefail
 
 ACCOUNT=pmrt
@@ -59,6 +60,7 @@ main() {
     root)
       make_account
       bash "$DIR/infra/vm/updates.sh"
+      bash "$DIR/infra/vm/network.sh"
       echo "The account $ACCOUNT runs $DIR now. Log in as it to finish:"
       echo "  ssh -i ~/.ssh/pmrt_vps $ACCOUNT@<server-ip> bash $DIR/infra/vm/harden.sh"
       ;;
@@ -71,6 +73,7 @@ main() {
       fi
       sudo -n true && docker info >/dev/null
       bash "$DIR/infra/vm/updates.sh"
+      bash "$DIR/infra/vm/network.sh"
       root_logins no
       grep -qx 'permitrootlogin no' <<<"$(sudo sshd -T -C user=root,host=x,addr=192.0.2.1)" ||
         { echo "sshd still lets root in: look at $SSHD"; exit 1; }
