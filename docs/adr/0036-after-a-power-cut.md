@@ -53,9 +53,12 @@ inserts is up to 5 minutes of messages. 15 leaves room.
 
 ## What it costs
 On a GitHub runner the broker answers half of the messages within 6.4 ms instead of 6.0, and 90% within 7.0
-instead of 6.4 (52381011625). The server's disk takes 3.4 ms over a flush in the usual minute and 23 in a slow
-one ([52313964864](../../measurements/runs/52313964864.md)). Neither capture nor the normalizers stand still
-meanwhile ([ADR 0026](0026-commit-when-delivered.md), [ADR 0027](0027-five-on-the-way.md)).
+instead of 6.4 (52381011625). With the whole platform on that disk, 99% of what capture received was with the
+broker after 0.43 s in the slower of two runs (52382752324 below), instead of 0.10
+([52367075343](../../measurements/runs/52367075343.md)). The server's disk takes 3.4 ms over a flush in the usual
+minute and 23 in a slow one ([52313964864](../../measurements/runs/52313964864.md)). Neither capture nor the
+normalizers stand still meanwhile ([ADR 0026](0026-commit-when-delivered.md),
+[ADR 0027](0027-five-on-the-way.md)), and the goal is 5 s until every row is in the broker.
 
 ## Alternatives
 - **`fsync_after_insert` in ClickHouse:** closes that gap at the source. ClickHouse's documentation advises
@@ -69,7 +72,17 @@ meanwhile ([ADR 0026](0026-commit-when-delivered.md), [ADR 0027](0027-five-on-th
 - **Committing half a minute late:** then every restart of the sink stores that half minute twice.
 
 ## Checked
-CHAOS
+The chaos test kills ClickHouse and Redpanda with `kill -9` now. A new step imitates the power cut: the sink
+stops, every row that ClickHouse got in the last 5 minutes is deleted, and the sink starts as on a server that
+has just booted. With two lanes on the live channel it ran twice:
+
+| Run | Raw records | Rows deleted | Messages read again | In the end |
+| --- | ---: | ---: | ---: | --- |
+| [52382752324](../../measurements/runs/52382752324.md) | 8,610,719 | 979,888 | 2,456,554 | every table the same as a replay |
+| [52382748942](../../measurements/runs/52382748942.md) | 8,448,518 | 938,403 | 2,522,353 | every table the same as a replay |
+
+Still to come is the real one: between January 6 and 12 the server is switched off hard, once, and the daily check
+([ADR 0037](0037-the-daily-check.md)) goes over the time around it.
 
 ## Consequences
 - The hourly views' own tables (`pm.coverage_daily`, `pm.books_before_end`) don't come from a topic. Their next

@@ -100,3 +100,5 @@ What each run that the docs link to printed ([ADR 0030](../../docs/adr/0030-what
 | [52367075343](52367075343.md) | Chaos test | 2026-12-28 19:18 UTC, 31 minutes | success |
 | [52372858736](52372858736.md) | Chaos test | 2026-12-28 19:52 UTC, 34 minutes | failure |
 | [52381011625](52381011625.md) | Scratch (what the broker loses when it's killed) | 2026-12-28 20:39 UTC, 6 minutes | success |
+| [52382748942](52382748942.md) | Chaos test | 2026-12-28 20:49 UTC, 34 minutes | success |
+| [52382752324](52382752324.md) | Chaos test | 2026-12-28 20:49 UTC, 36 minutes | success |
