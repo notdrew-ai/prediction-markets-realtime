@@ -96,3 +96,4 @@ What each run that the docs link to printed ([ADR 0030](../../docs/adr/0030-what
 | [52346828825](52346828825.md) | Scratch (what the price in the history is) | 2026-12-28 17:23 UTC, 4 minutes | success |
 | [52352085768](52352085768.md) | Scratch (load test, soccer's totals and spreads) | 2026-12-28 17:53 UTC, 108 minutes | success |
 | [52355390859](52355390859.md) | Scratch (what soccer lists of totals and spreads) | 2026-12-28 18:12 UTC, 5 minutes | success |
+| [52363717995](52363717995.md) | How empty soccer's order books are | 2026-12-28 18:59 UTC, 2 minutes | success |
