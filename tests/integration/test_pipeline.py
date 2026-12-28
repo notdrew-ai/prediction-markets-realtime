@@ -21,7 +21,7 @@ from typing import Any
 import orjson
 import pytest
 
-from pmrt import lanes, prices, soccer
+from pmrt import analysis, lanes, prices, soccer
 from pmrt.capture.frames import Session
 from pmrt.capture.sinks import KafkaSink
 from pmrt.kafka import DERIVED_CONFIG, client_config, ensure_topics
@@ -527,6 +527,57 @@ def test_the_one_query_has_the_price_of_the_first_project_and_what_the_market_is
         f"FROM pm.resolved_markets WHERE market = 'm-{tag}' FORMAT TSV"
     )
     assert what.splitlines() == [f"epl-ars-che-{tag}-2026-12-30\ttotals\t1234.5"]
+
+
+def test_the_analysis_finds_its_sample_and_nothing_else():
+    ch = clickhouse()
+    apply_schema(ch)
+    tag = uuid.uuid4().hex[:8]
+    first, last = (int(when.timestamp() * 1000) for when in (analysis.FIRST, analysis.LAST))
+    kickoff = first + 3 * 24 * HOUR
+    waiting = analysis.undecided(ch)
+    empty, close = (None, "0.97"), ("0.44", "0.48")
+    quiet = {"last_trade": None, "last_trade_ts": None, "trades": 0, "shares": 0.0, "usd": 0.0}
+    rows = {table: [] for table in ("pm.outcomes", "pm.liquidity_1h", "pm.lifecycle")}
+    for name, kind, question, end, paid, books in (
+        ("over", "totals", "A vs. B: O/U 2.5", kickoff, ["1", "0"], {144: empty, 72: close}),
+        ("win", "moneyline", "Will A win on 2027-01-09?", kickoff, ["0", "1"], {144: close}),
+        ("draw", "moneyline", "Will A vs. B end in a draw?", kickoff, ["0", "1"], {144: close}),
+        ("score", "soccer_exact_score", "A 1 - 0 B?", kickoff, ["0", "1"], {144: close}),
+        ("early", "totals", "?", first - 1, ["0", "1"], {144: close}),
+        ("late", "totals", "?", last, ["0", "1"], {144: close}),
+        ("off", "totals", "?", kickoff, ["0.5", "0.5"], {144: close}),  # called off: nobody won
+        ("unlisted", "spreads", "?", kickoff, ["0", "1"], {}),
+        ("open", "spreads", "?", kickoff, None, {144: close}),
+    ):
+        market, tokens = f"{name}-{tag}", [f"{name}-{side}-{tag}" for side in (0, 1)]
+        slug = f"epl-aaa-bbb-{tag}-2027-01-09-{name}"
+        info = {"condition_id": market, "id": "1", "question": question, "slug": slug, "kind": kind}
+        for index, token in enumerate(tokens):
+            row = derived.outcome(token, index, "Yes" if index == 0 else "No", info, 1)
+            rows["pm.outcomes"].append(row | {"end_ts": end})
+            for hours, (bid, ask) in books.items():
+                book = Book(token)
+                book.load(*([{"price": p, "size": "5"}] if p else [] for p in (bid, ask)))
+                at = (end - hours * HOUR) // HOUR * HOUR
+                rows["pm.liquidity_1h"].append(derived.liquidity_1h(market, book, at, synced=True, **quiet))
+        if paid:
+            closed = {"condition_id": market, "tokens": tokens, "outcomes": ["Yes", "No"], "paid": paid}
+            closed |= {"closed": "2027-01-09 17:10:26+00", "volume": 1234.5}
+            rows["pm.lifecycle"].append(derived.market_closed(closed))
+    for table, found in rows.items():
+        ch.insert(table, [orjson.dumps(row) for row in found])
+
+    match = f"epl-aaa-bbb-{tag}-2027-01-09"
+    sample = [market for market in analysis.markets(ch) if market.match == match]
+    near = analysis.Book(460_000, 40_000, True)
+    assert sorted(sample, key=lambda market: market.kind) == [
+        analysis.Market("match winners", match, 1234.5, False, {144: near}),
+        analysis.Market(
+            "totals", match, 1234.5, True, {144: analysis.Book(485_000, 970_000, False), 72: near}
+        ),
+    ]
+    assert analysis.undecided(ch) == waiting + 1
 
 
 def test_the_checks_against_polymarket_find_their_rows():

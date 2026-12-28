@@ -77,8 +77,8 @@ lane 1's services whenever `.env` says `LANES=2`.
 ## 5. Let GitHub Actions deploy, with your approval (once)
 
 The [`Server` workflow](../.github/workflows/server.yml) can ask the server for `status`,
-`deploy`, `rollback`, `drill`, `measure`, `profile`, `data` or `restore-drill`, and nothing else,
-and each run waits until you approve it ([ADR 0018](../docs/adr/0018-approved-deploys.md)).
+`deploy`, `rollback`, `drill`, `measure`, `profile`, `data`, `analysis` or `restore-drill`, and
+nothing else, and each run waits until you approve it ([ADR 0018](../docs/adr/0018-approved-deploys.md)).
 
 1. On GitHub: Settings → Environments → New environment, named `production`. Turn on
    **Required reviewers** and add yourself. Under **Deployment branches and tags**, choose
@@ -115,7 +115,9 @@ packets get lost on the way to capture. `data` counts what's stored:
 how complete each of the last days is, how many resolved markets the analysis can use, and where
 their results came from. Then it compares the store with Polymarket: how many of the soccer markets it
 lists for the next 6 days have a book (`pmrt.soccer`), and how close the one query's price is to its
-price history (`pmrt.prices`).
+price history (`pmrt.prices`). `analysis` does the calculation of
+[ADR 0035](../docs/adr/0035-the-method.md): on shuffled results until every match has been played,
+and then on the real ones.
 
 From your PC instead, for example if GitHub is down:
 

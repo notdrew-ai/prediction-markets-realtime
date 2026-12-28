@@ -111,6 +111,7 @@ case "\$*" in
   *"exec -T sink python -m pmrt.soccer") echo "soccer: compared" ;;
   *"exec -T sink python -m pmrt.prices") echo "prices: Polymarket doesn't answer" >&2; exit 1 ;;
   *"exec -T capture "*missing-results.json) cat >$WORK/missing ;;
+  *"exec -T sink nice -n 19 python -m pmrt.analysis") echo "The results stay closed" ;;
   *"exec -T capture"*" cat "*) cat /proc/net/snmp /proc/net/netstat ;;
   *"run --rm -T restore") echo "Every table is the same as when it was backed up." ;;
   *py-spy*) printf '%s\n' "run (a.py:1);read (b.py:7) 30" "run (a.py:1);read (b.py:8) 10" ;;
@@ -211,6 +212,7 @@ EOF
   check "and shows what it answers" 0 "asked: SELECT" ask data
   check "data compares soccer's markets with Polymarket's list" 0 "soccer: compared" ask data
   check "and goes on when Polymarket doesn't answer" 0 "Couldn't compare with Polymarket." ask data
+  check "analysis runs behind everything else" 0 "The results stay closed" ask analysis
 
   echo "== Where alerts go"
   check "a drill stops nothing until both are set" refused "nothing was stopped" ask drill
