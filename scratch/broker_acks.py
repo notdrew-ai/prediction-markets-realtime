@@ -63,15 +63,19 @@ for n in range(ROUNDS):
         elif error.fatal():
             broke.append(error.name())
 
-    kill_at = time.monotonic() + 6 + random.random() * 3
-    while time.monotonic() < kill_at:
+    kill_at, kill = time.monotonic() + 6 + random.random() * 3, None
+    while kill is None or kill.poll() is None:  # it goes on until the broker is gone
+        if kill is None and time.monotonic() > kill_at:
+            kill = subprocess.Popen(["docker", "compose", "kill", "-s", "SIGKILL", "redpanda"], stderr=subprocess.DEVNULL)
         sent = time.monotonic()
-        producer.produce(TOPIC, os.urandom(150_000), on_delivery=lambda e, m, s=sent: delivered(e, m, s))
-        producer.poll(0)
-        time.sleep(0.04)
-    subprocess.run(["docker", "compose", "kill", "-s", "SIGKILL", "redpanda"], check=True, capture_output=True)
-    killed = time.monotonic()
-    producer.poll(0.2)
+        try:
+            size = random.randrange(20_000, 150_000)
+            producer.produce(TOPIC, os.urandom(size), on_delivery=lambda e, m, s=sent: delivered(e, m, s))
+        except BufferError:
+            pass
+        while time.monotonic() < sent + 0.04:
+            producer.poll(0.002)
+    producer.poll(0.1)
     before = {offset for offset, at in acked.items()}
     compose("up", "-d", "--wait", "--no-deps", "redpanda")
     high = end()
