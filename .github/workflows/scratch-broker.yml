@@ -36,10 +36,10 @@ jobs:
             echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)"
           } > .env
           docker compose pull -q redpanda
-          echo "== the image's own configuration"
-          docker compose run --rm --no-deps -T --entrypoint cat redpanda /etc/redpanda/redpanda.yaml
+          image=$(docker compose config --images redpanda | grep redpandadata | head -n 1)
           echo "== what rpk says about the flag"
-          docker compose run --rm --no-deps -T --entrypoint rpk redpanda redpanda start --help 2>&1 | grep -iE "fsync|mode|cache" || true
+          docker run --rm --entrypoint rpk "$image" redpanda start --help > help.txt 2>&1 || true
+          grep -iE "fsync|--mode" help.txt || true
           if [ "$MODE" != "as it is" ]; then
             sed -i 's/^      - --check=false$/      - --check=false\n      - --unsafe-bypass-fsync=false/' compose.yaml
             python3 - <<'P'
@@ -53,7 +53,8 @@ jobs:
           git diff | cat
           docker compose up -d --wait --no-deps redpanda
           echo "== how it runs"
-          docker compose top redpanda | grep -o "redpanda redpanda --redpanda-cfg.*" | head -n 1
+          docker compose top redpanda > top.txt || true
+          grep -o "redpanda redpanda --redpanda-cfg.*" top.txt || true
           docker compose exec -T redpanda bash -c 'for p in write_caching_default raft_replica_max_flush_delay_ms raft_replica_max_pending_flush_bytes; do echo "$p: $(rpk cluster config get $p)"; done'
       - name: Kill it
         run: |
