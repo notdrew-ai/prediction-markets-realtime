@@ -55,12 +55,13 @@ on Polymarket to every connection. Without it, everything else still comes, the 
 
 The live test starts with three markets decided long ago: one that paid Yes, one that paid No and one
 that was called off. All three have to end up in the store as they were decided. The chaos test reads
-the one query for the markets that closed while it ran.
+the one query for the markets that closed while it broke things: 25 the last time, and it had a
+winner for each ([51809871592](../../measurements/runs/51809871592.md)).
 
 ## Alternatives
 - **Asking for the events too,** in every message. It was built that way first, and it worked: they come
-  within a second, and they never disagreed with the listing about a winner (301 markets,
-  [51707641155](../../measurements/runs/51707641155.md)).
+  within a second, and they never disagreed with the listing about a winner (4,423 markets,
+  [51803638592](../../measurements/runs/51803638592.md)).
   But the analysis waits a month for its data and doesn't need its results in a second, and the
   messages that come with them cost CPU time all day.
 - **A job that asks about every market ClickHouse has no result for:** a second way into the store,
@@ -80,9 +81,12 @@ the one query for the markets that closed while it ran.
 - Message counts from before this include those messages. In the feed's first measurement they were 19%
   of the 11,040 a second
   ([50386014868](../../measurements/runs/50386014868.md)).
-- What closed on the server before 2026-12-24 19:00 UTC has a result only if it was announced. The
-  others get theirs with the first deploy after the one that brings this. None of those markets
-  had a book from a week before its end anyway: the server had run for two days.
+- The server's first two days had results only for what was announced. The deploy of 2026-12-25 had
+  capture look the others up. By 15:03 UTC that day 8,300 markets had closed since the server
+  started, and every one had its result: 3,877 of them were never announced, and 26 paid no winner
+  ([51803638592](../../measurements/runs/51803638592.md)). Three days later it was 18,561 markets, still
+  with a result for every one, 40 of them without a winner
+  ([52313990294](../../measurements/runs/52313990294.md)).
 - A market that left the listing and never closes is asked for during 30 days.
 - The Server workflow's `data` shows, for each of the last days, how many markets closed, where their
   results came from and how many paid no winner.

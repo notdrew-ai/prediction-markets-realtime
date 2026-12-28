@@ -6,9 +6,9 @@
 ## Context
 Capture and the normalizer each run in one Python process, so each can use one core at
 most. On the VPS (ADR 0016) that was the limit from the start: at 6,848 frames a second, both
-used a whole core, and 15% of the records took the normalizer more than 5 s. The feed averaged
-11,040 messages a second on a Friday and peaks near 18,000 (ADR 0008). The host had cores to
-spare: of the 4.5 it was given, 2 were idle.
+used a whole core, and 15% of the records took the normalizer more than 5 s. The feed had averaged
+11,040 messages a second on a Friday, with 17,968 in its busiest second (ADR 0008). The host had
+cores to spare: of the 4.5 it was given, 2 were idle.
 
 ADR 0007 named the way out: lanes, "a partition per group of markets, chosen by capture,
 so a market never changes partition".
@@ -101,14 +101,30 @@ the usual minute of the night and morning after
 | 5,000 to 6,000 | 0.56 | 0.64 | 1.4 s |
 
 A straight line through these minutes puts an evening like that Friday at 0.7 to 0.8 of a core
-for each normalizer, 0.6 for each capture, and 3 of the 4.35 cores the host is given. That's a
-forecast from half the load: such an evening still has to be measured.
+for each normalizer, 0.6 for each capture, and 3 of the 4.35 cores the host is given.
+
+**The Christmas weekend** was the first real test, three busy days in a row
+([all 53 hours](../../measurements/runs/52313964864.md)):
+
+| | Frames a second: average, busiest minute | Capture, per lane | Normalizer, per lane | Its p99 delay, per lane | In its worst 5 minutes |
+| --- | --- | --- | --- | --- | --- |
+| Friday evening ([51979525537](../../measurements/runs/51979525537.md)) | 7,214, 10,020 | 0.41, 0.41 cores | 0.48, 0.49 cores | 1.3, 1.3 s | 3.6 s |
+| Saturday evening ([52180230515](../../measurements/runs/52180230515.md)) | 7,741, 10,548 | 0.43, 0.43 | 0.52, 0.54 | 1.6, 1.8 s | 4.1 s |
+| Football Sunday, 11 hours ([52312924700](../../measurements/runs/52312924700.md)) | 8,497, 11,636 | 0.40, 0.41 | 0.42, 0.45 | 0.9, 0.9 s | 2.2 s |
+
+In none of them did a frame wait in capture's buffer, get dropped, or go missing from a book's
+sequence, and no alert fired. The busiest minute of the weekend was on Saturday morning: 12,169 frames
+a second. A fifth of the messages no longer comes since 12-25
+([ADR 0029](0029-results-from-the-listing.md)), so on that Friday it would have counted as about 15,200.
+In the quarter of an hour around it, 11,317 a second took 0.37 cores in each capture, 67 and 65 µs a
+frame, where it was 185 when the lanes were new. Each process uses about half a core at most, so two
+lanes hold the feed's peaks with room to spare. The load needs neither a third lane nor a bigger server.
 
 ## Consequences
 - Each lane lists the Gamma API itself: with two lanes, two listings every 5 minutes.
 - The raw topic's size cap (40 GiB) is split evenly across the lanes.
-- Lanes remove the one-core ceiling, not the CPU cost. At the evening peaks, the host's
-  total CPU can still be the limit.
+- Lanes remove the one-core ceiling, not the CPU cost. The whole server uses about 2 cores
+  on a busy evening, and has been given 3.4 to 4.3 on average (ADR 0016).
 - Changing the lane count moves about half the markets to another lane. Their books
   rebuild from fresh snapshots, so change it rarely, and stop the lane-1 services by hand
   when going back to one lane.

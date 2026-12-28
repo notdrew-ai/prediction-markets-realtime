@@ -65,6 +65,8 @@ at 70% and 85%.
 
 ## Consequences
 - The kept tables grow by under 3 GB a month.
+- After five and a half days, on the evening of 2026-12-27, 57.8 GB of the disk were in use
+  ([52313964864](../../measurements/runs/52313964864.md)). The estimates above allow 88 by then.
 - They still answer quickly after a month. On five weeks of made-up rows at the server's rates, with
   the server's memory limit, the one query took 5.6 seconds and 0.6 GB for all 122,500 resolved markets
   ([51719888483](../../measurements/runs/51719888483.md),

@@ -1,17 +1,20 @@
 # Prediction Markets Realtime
 
-A real-time market data platform over Polymarket's public order-book WebSocket. Capture
-→ broker → stream processing → tick store, with replay, checkpoints, monitoring and a
-chaos test. It's the streaming companion to the [Prediction Markets Pipeline](https://github.com/notdrew-ai/prediction-markets-pipeline),
-which loads the same markets once a day.
+**The question:** a week out, Polymarket's "Will this team win?" soccer markets were priced
+around 47%, and those teams won only 18–35% of the time
+([my first project](https://github.com/notdrew-ai/prediction-markets-pipeline#results) found
+that). Do thin order books explain it? When hardly anyone is quoting, the price on the screen
+can be the middle of a wide gap that nobody trades in.
 
-**Status:** the platform is built and tested on live data on GitHub-hosted runners: capture
-(M1), books and the tick store (M2), failure tests, checkpoints and monitoring (M3), and
-market names, dashboards and phone alerts (M4). Since 2026-12-22 it runs 24/7 on a small
-paid VPS ([ADR 0016](docs/adr/0016-paid-vps.md)), after Oracle's free tier stayed full. That
-host's cores are slower than the runners', so the markets are split into two lanes there
-([ADR 0017](docs/adr/0017-lanes.md)): with one lane, 15% of the records took the normalizer
-more than 5 s, and with two, 0.5%.
+A daily snapshot of prices can't tell. It takes the order books as they were, a week before
+each match. So this platform captures them live, 24/7: every market with $1,000 traded, and
+every soccer match from the day it's listed. It rebuilds the books, keeps what the answer needs
+for good, and proves that it lost nothing on the way. The analysis comes once there's about a
+month of data.
+
+**What it is:** WebSocket capture → broker → stream processing → tick store, with replay,
+checkpoints, monitoring, phone alerts and a chaos test, on a small server for $11.95 a month
+([ADR 0016](docs/adr/0016-paid-vps.md)).
 
 ## Demo
 
@@ -25,21 +28,25 @@ sweeps a market's price chart and clicks into another market, which Grafana load
 time. Every frame is a screenshot of Grafana, and the captions quote only what the
 dashboards showed while they were on screen.
 
-## What's measured
+## What it proves
 
-Every number comes from a run, and each link shows what that run printed. (GitHub deletes a public
-repo's runs after 90 days, so the pages are kept here, and each one links to its run.) Runners are
-2 vCPUs shared by every service.
+Every number comes from a run, most of them on GitHub's runners with the live feed, and each link
+shows what that run printed. GitHub deletes a public repo's runs after 90 days, so the pages are
+kept here, each with a link to its run ([ADR 0030](docs/adr/0030-what-a-run-printed.md)).
 
 | | Result | Run |
 | --- | --- | --- |
-| The feed | 16,102 markets, 32,204 tokens on 66 connections; 11,040 messages a second on average (p99 15,327), ~568 GB of JSON a day | [50386014868](measurements/runs/50386014868.md) |
-| Nothing lost from capture to the broker | 3,579,697 records numbered by capture, 3,579,697 on the broker, none missing or repeated | [50389547992](measurements/runs/50389547992.md) |
-| Six failures in one run | Normalizer, sink and capture killed with `kill -9`, ClickHouse down 3 minutes, capture's network cut for 60 s, Redpanda restarted: 15,838,957 raw records, none missing or repeated inside a session, and ClickHouse held exactly the rows a replay of the raw topic implies, in all six tables | [50427894064](measurements/runs/50427894064.md) |
-| Restarts | Capture streams again 14 s after a `kill -9` (it used to list every market first: gaps averaged 109 s, now 28 s), and the normalizer resumes from its checkpoint instead of replaying the buffer | [50442316329](measurements/runs/50442316329.md) |
+| The feed | 16,102 markets, 32,204 tokens on 66 connections; 11,040 messages a second on average (p99 15,327), ~568 GB of JSON a day. A fifth of them only repeated the best prices, and capture no longer asks for those ([ADR 0029](docs/adr/0029-results-from-the-listing.md)) | [50386014868](measurements/runs/50386014868.md) |
+| **24/7 on the server** | The Christmas weekend, 53 hours in a row: 7,488 messages a second, and 12,169 in the busiest minute. It streamed in 99.94% of the minutes, all but the two of its own restart for security updates. A connection was cut 535 times, usually for two seconds, so the books were out of date 0.02% of the time. The normalizers were 1.0 s behind at p99, and the disk went from 48.2 to 57.8 GB, 4.3 GB a day | [52313964864](measurements/runs/52313964864.md), day by day: [52313990294](measurements/runs/52313990294.md) |
+| **Nothing lost, nothing stored twice,** through every failure I could cause | Two lanes, on live data: a normalizer, the sink, both lanes at once and both captures again killed with `kill -9`, ClickHouse down 3 minutes, a capture cut off the network, Redpanda restarted. 7,463,254 raw records, none missing or repeated inside a session; every table exactly the rows a replay implies; each lane's alerts rang and cleared; and all 25 markets that closed meanwhile have their winner | [51809871592](measurements/runs/51809871592.md) |
+| A dead server rings my phone | With everything on the server stopped on purpose, a check outside it rang after 6 min 19 s, and gave the all-clear 21 s after the restart | [51364727420](measurements/runs/51364727420.md) |
+| Backups that restore | The server's own backup, a day's changes on top of the week's full one, downloaded into an empty database: 2.8 million rows, all eight tables identical, in 146 s | [51631711755](measurements/runs/51631711755.md) |
+| Restarts | Capture streams again 14 s after a `kill -9` (it used to list every market first: gaps averaged 109 s, now 28 s), and the normalizer resumes from its checkpoint instead of replaying the buffer | [50442316329](measurements/runs/50442316329.md), before: [50442301277](measurements/runs/50442301277.md) |
 | Books rebuilt correctly | The rebuilt best bid and ask equal the ones Polymarket sends with each change on 5,819,852 of 5,819,852 messages | [50394243182](measurements/runs/50394243182.md) |
-| Latency | Polymarket's event time to stored: p50 0.70 s, p99 1.37 s at 15,600 records a second (that includes Polymarket's own lag, which varies: on some later runs its p99 alone was 10–30 s) | [50430117746](measurements/runs/50430117746.md) |
-| Storage | ~3.9 GB a day of derived data (top of book at 6.2 bytes a row); the retention plan fits a 200 GB disk | [50423646617](measurements/runs/50423646617.md) |
+| Latency | Polymarket's event time to stored: p50 0.70 s, p99 1.37 s at 14,000 records a second (that includes Polymarket's own lag, which varies: on some later runs its p99 alone was 10–30 s) | [50430117746](measurements/runs/50430117746.md) |
+| Every result found | 18,561 markets closed in the server's first six days, and the one query has what each of them paid: a winner for 18,521, and what both sides got for the other 40, such as matches that were called off | [52313990294](measurements/runs/52313990294.md) |
+| Storage | A change of a best price takes 6.2 bytes. The detail expires after two to four weeks and what the analysis needs never does, which should level the disk off at about 64% ([ADR 0020](docs/adr/0020-kept-for-analysis.md)) | [50423646617](measurements/runs/50423646617.md) |
+| Ready for a month of data | With five weeks of made-up rows at the server's rates, the one query the analysis starts from takes 5.6 s and 0.6 GB of memory for all 122,500 resolved markets | [51719888483](measurements/runs/51719888483.md) |
 
 ## The dashboards
 
@@ -58,33 +65,35 @@ flowchart LR
     WS["Polymarket market WebSocket"] -->|"66 connections × ≤494 tokens,<br/>each market on one"| CAP["capture"]
     CAP -->|"raw frames, numbered"| RAW[("pm.raw.v1<br/>one partition, 6 h")]
     RAW --> NORM["normalizer<br/>books in memory, checkpoints"]
-    NORM --> OUT[("trades, top of book,<br/>1-min depth, 15-min books,<br/>gaps, lifecycle, names")]
+    NORM --> OUT[("trades, top of book,<br/>1-min depth, 15-min books,<br/>hourly liquidity, gaps,<br/>lifecycle, names")]
     NORM -->|"unreadable"| DLQ[("pm.dlq.v1")]
     OUT --> SINK["sink"] --> CH[("ClickHouse")]
     CAP & NORM & SINK -.->|"metrics"| PROM["Prometheus,<br/>Alertmanager, Grafana"]
     CH -.->|"read-only user"| PROM
+    CH -->|"daily"| B2[("private bucket")]
 ```
 
 | Piece | What it does |
 | --- | --- |
-| `pmrt.capture` | Opens one WebSocket per group of markets (≤ 494 tokens, a market's tokens together), stamps and numbers every frame, and writes it unparsed to `pm.raw.v1`. Lists the markets again every 5 minutes, writes their names to the raw topic too ([ADR 0014](docs/adr/0014-market-names.md)), and after a restart reconnects from the last list |
-| Redpanda | The broker, with SASL on. The raw topic has one partition, so its order is capture's receive order (replays need it), kept 6 hours or 40 GiB. Derived topics are kept 24 hours |
-| Lanes | Optional: `LANES=2` splits the markets in two by a hash of their id, each half with its own capture, raw topic and normalizer, so each stage can use two cores. Every lane keeps the one-partition order ([ADR 0017](docs/adr/0017-lanes.md)) |
-| `pmrt.normalize` | Rebuilds every order book, checks it against `seq` and Polymarket's own best prices, and publishes trades, top-of-book changes, per-minute depth, 15-minute books, gaps, market events and each outcome's name. Saves a checkpoint every 5 minutes, so a restart doesn't replay the buffer |
+| `pmrt.capture` | Opens one WebSocket per group of markets (≤ 494 tokens, a market's tokens together), stamps and numbers every frame, and writes it unparsed to `pm.raw.v1`. Lists the markets again every 5 minutes, and writes their names, and what each one paid once it closed, to the raw topic too (ADRs [0014](docs/adr/0014-market-names.md) and [0029](docs/adr/0029-results-from-the-listing.md)). After a restart it reconnects from the last list |
+| Redpanda | The broker, with SASL on. The raw topic has one partition, so its order is capture's receive order (replays need it), kept 6 hours or 40 GiB. Derived topics are kept 12 hours |
+| Lanes | Two on the server. Optional: `LANES=2` splits the markets in two by a hash of their id, each half with its own capture, raw topic and normalizer, so each stage can use two cores. Every lane keeps the one-partition order ([ADR 0017](docs/adr/0017-lanes.md)) |
+| `pmrt.normalize` | Rebuilds every order book, checks it against `seq` and Polymarket's own best prices, and publishes trades, top-of-book changes, per-minute depth, 15-minute books, hourly liquidity, gaps, what was received each minute, market events and each outcome's name. Saves a checkpoint every 5 minutes, so a restart doesn't replay the buffer |
 | `pmrt.sink` | Loads the derived topics into ClickHouse, committing offsets only after the insert. Rows ClickHouse rejects go to `pm.dlq.v1` |
-| ClickHouse | The tick store. Each table's sorting key is the row's identity, so a replay or redelivery stores a row once |
-| Monitoring | Prometheus, 26 alerts each with a [runbook](docs/runbook.md) section, Alertmanager, alerts to a phone through the ntfy app, and two generated Grafana dashboards: the platform (from Prometheus) and the markets (prices, trades and liquidity per market, from ClickHouse through a read-only user) |
+| ClickHouse | The tick store. Each table's sorting key is the row's identity, so a replay or redelivery stores a row once. The detail expires after weeks; what the analysis needs is kept for good, behind one view: every resolved market's books from 7, 6, 3 and 1 days before its end, with what it paid ([ADR 0020](docs/adr/0020-kept-for-analysis.md)). A daily count per lane says how complete each day is ([ADR 0022](docs/adr/0022-completeness.md)) |
+| `pmrt.backup` | Every day, the tables kept for good go to a private bucket: in full once a week, and only what changed on the days between. Each backup is restored into a scratch database and compared, table by table, before it counts ([ADR 0024](docs/adr/0024-backups.md)) |
+| Monitoring | Prometheus, 29 alerts each with a [runbook](docs/runbook.md) section, Alertmanager, alerts to a phone through the ntfy app, a check outside the server that rings it when the whole server goes quiet ([ADR 0015](docs/adr/0015-phone-alerts.md)), and two generated Grafana dashboards: the platform (from Prometheus) and the markets (prices, trades and liquidity per market, from ClickHouse through a read-only user) |
 
 ## How it's checked
 
 - **`pmrt.verify_raw`** reads the raw topic back. Every session must be numbered 1..N with nothing missing or repeated, and match capture's own count.
 - **`pmrt.verify_store`** replays the raw topic through the normalizer's own code and compares, per table, the number of distinct rows and a fingerprint of their identities with ClickHouse. It reads no service's counters, so it holds across crashes.
-- **The chaos test** (`scripts/chaos.sh`) runs everything from compose on live data and breaks each part in turn. Then both checks above must pass, and the alerts must behave: the outages must raise their alerts and deliver them, all the way to a phone channel (a throwaway ntfy topic, read back after), and no alert that means lost data may fire.
-- **Every pull request** that touches the pipeline runs a 5-minute live smoke test (twice: with one lane and with two), integration tests against a real Redpanda and ClickHouse, and the alert rules' unit tests. The smoke test also checks that every token stored has a name, and runs every query of the Markets dashboard through Grafana, which must return rows.
+- **The chaos test** (`scripts/chaos.sh`) runs everything from compose on live data, with two lanes like the server, and breaks each part in turn, both lanes at once included. Then both checks above must pass, and the alerts must behave: the outages must raise their alerts and deliver them, all the way to a phone channel (a throwaway ntfy topic, read back after), and no alert that means lost data may fire.
+- **Every pull request** that touches the pipeline runs a 5-minute live smoke test (twice: with one lane and with two), integration tests against a real Redpanda and ClickHouse, and the alert rules' unit tests. The smoke test also checks that every token stored has a name, that three markets decided long ago come out as they were decided, and that every query of the Markets dashboard returns rows through Grafana.
 
 ## How I built this
 
-My first project, a [daily Polymarket pipeline](https://github.com/notdrew-ai/prediction-markets-pipeline), left a question it couldn't answer: did thin order books make soccer markets priced near 47% a week out win only 18–35% of the time? A once-a-day snapshot can't see order books. So this platform captures all of them live without losing any, and it proves that with measurements instead of claims.
+My first project, a [daily Polymarket pipeline](https://github.com/notdrew-ai/prediction-markets-pipeline), left the question at the top of this page, and a once-a-day snapshot can't see order books. So this platform captures them live and loses nothing it receives, and it proves that with measurements instead of claims.
 
 I built it with Claude (Anthropic's AI), which wrote most of the code, tests and docs. I owned the what and the why: the goal, the rules, the big calls, and the sign-off on every change. The design decisions and their reasoning are in [docs/adr](docs/adr).
 
@@ -96,15 +105,32 @@ What went wrong, and what changed:
 
 - The first capture got every update twice: dealing tokens out one at a time split markets across connections. Keeping each market on one connection cut the same test from 570 to 235 messages a second ([ADR 0001](docs/adr/0001-source-universe-and-sharding.md)).
 - The first chaos test failed: after capture restarted, replays applied some updates out of order. The raw topic now has one partition, so it keeps capture's order ([ADR 0007](docs/adr/0007-raw-topic.md)), and the chaos test passes on `main` ([50522167745](measurements/runs/50522167745.md)).
-- The first dashboard picture showed the normalizer a flat 11.6 s behind while it was keeping up. The rule compared two different clocks; it now measures at scrape time ([bc4af10](https://github.com/notdrew-ai/prediction-markets-realtime/commit/bc4af10baf5866c1b5e2e8c326b8e5732762ab14)), and the picture above shows 61 ms.
+- About a hundred connections a day were closed because they had stopped answering, and I took them for dead. The first full day's count showed that data had kept coming, 45 seconds late, so the record of those gaps started 45 seconds late as well. A gap now starts at the time of the last update ([ADR 0022](docs/adr/0022-completeness.md)).
+- On its first night the server fell 10 to 30 s behind for a moment. A slow disk was the obvious
+  suspect, and the wrong one: its own numbers showed a quick disk, and a rented machine that gave it
+  up to a quarter less CPU time for half a minute after every fifth minute
+  ([ADR 0016](docs/adr/0016-paid-vps.md)).
+- On the evening after Christmas a fifth of the updates came over a second late. I blamed the rented
+  machine again, but this time I had every step on the way in counted. One of the server's six CPUs took
+  in every network packet, and had dropped 154,000 of them in 34 hours. That's fixed, and it was the
+  smaller part: the rest follows the CPU time the provider gives, half hour by half hour
+  ([ADR 0031](docs/adr/0031-a-cpu-for-the-card.md)).
+- The first fix for a slow broker looked 13 times better in the one number it was judged by, and
+  made the data arrive later. The delay is now measured until the broker has every row
+  ([ADR 0026](docs/adr/0026-commit-when-delivered.md)).
+- In the server's first days, half of the markets that closed were never announced to it, though no
+  connection had been down. One message that didn't ask for announcements switched them off for
+  others on the same connection. Every result is looked up now, which can't miss one
+  ([ADR 0029](docs/adr/0029-results-from-the-listing.md)).
 
 ## Run it
 
 ```bash
 cp .env.example .env                        # then set the passwords: openssl rand -hex 24
+docker compose build capture                # one image for every Python service
 docker compose up -d --wait                 # broker, ClickHouse, capture, normalizer, sink
 docker compose --profile monitoring up -d   # Grafana on 127.0.0.1:3000 (platform, markets), Prometheus on :9090
-# two lanes: LANES=2 in .env, then add --profile lanes to both commands
+# two lanes: LANES=2 in .env, then add --profile lanes to both "up" commands
 ```
 
 Every port is bound to 127.0.0.1. On a server, reach Grafana through an SSH tunnel.

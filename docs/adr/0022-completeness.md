@@ -28,6 +28,8 @@ short of rows. Prometheus knows more, but it forgets after 15 days and isn't nex
   happened half a minute before, and everything after it is lost with the connection. The server had
   about 100 of those a day, and the table said 2.6 seconds for each
   ([51707641155](../../measurements/runs/51707641155.md)): just the time to reconnect.
+  Now it says 47 ([51803638592](../../measurements/runs/51803638592.md)), so those
+  connections were about 45 seconds late.
 - **When a connection doesn't answer, the gap says what still arrived.** Before capture gives up on
   one, it asks the kernel when the last packet came. `nothing arrived`: the connection is dead.
   `packets not read`: capture was too slow. `but other frames`: the connection is behind, and the
@@ -40,6 +42,22 @@ short of rows. Prometheus knows more, but it forgets after 15 days and isn't nex
   counted again from `pm.gaps` ([ADR 0018](0018-approved-deploys.md)).
 - **Rows are counted per lane from the market,** not from a lane column in the big tables: a
   market's lane is the CRC-32 of its id modulo the lanes, in ClickHouse as in Python.
+
+## What it shows
+The first days on the server ([52313990294](../../measurements/runs/52313990294.md)), lane 0 and lane 1:
+
+| Day (UTC) | Minutes with data, of 1,440 | Gaps | Books out of date |
+| --- | --- | --- | --- |
+| 12-23, not from its start | 1,266 and 1,266 | 627 and 600 | 0.667 and 0.656% |
+| 12-24 | 1,440 and 1,440 | 216 and 219 | 0.164 and 0.167% |
+| 12-25 | 1,439 and 1,439 | 181 and 180 | 0.340 and 0.344% |
+| 12-26 | 1,440 and 1,440 | 43 and 43 | 0.006 and 0.009% |
+| 12-27 | 1,440 and 1,440 | 227 and 219 | 0.017 and 0.023% |
+
+On every one of these days the gaps and their seconds equal the ones listed in `pm.gaps`. The first
+three days had deploys, and each restarts capture, which cuts every connection for about 38 seconds. On
+the last two there was only the server's own restart for security updates. What's left are connections
+that Polymarket's side or the network cuts, usually for 1.7 seconds.
 
 ## Alternatives
 - **Counting in the normalizer only:** it knows what it published, not what was stored.

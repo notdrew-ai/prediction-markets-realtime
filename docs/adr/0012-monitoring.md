@@ -22,7 +22,8 @@ that fire with nobody acting on them for days.
   - A contract test: no rule or dashboard may use a metric no service exports.
   - The chaos test, which must raise the alerts its failures cause, must raise none that
     mean lost data, and must deliver the ClickHouse alert firing and resolved.
-- Alerts go to the platform's own alert log until a phone or email channel is chosen.
+- Alerts go to the platform's own alert log, and from there to a phone since
+  [ADR 0015](0015-phone-alerts.md).
 
 ## Evidence
 Chaos [50442301277](../../measurements/runs/50442301277.md): all 46 metrics present, all 13 recording rules with
