@@ -113,6 +113,8 @@ FORBIDDEN = {
     "RulesFailing",
     "SinkDeadLetters",
     "SinkStalled",
+    "StoreDiffers",
+    "StoreUnchecked",
 }
 FORBIDDEN_SEVERITIES = {"NormalizerBehind": "critical"}
 
@@ -179,7 +181,7 @@ def api(base: str, path: str, **params: Any) -> Any:
     return body["data"]
 
 
-OURS = ("capture", "normalizer", "sink", "backup")
+OURS = ("capture", "normalizer", "sink", "backup", "verifier")
 
 
 def external(name: str) -> bool:

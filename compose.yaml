@@ -4,7 +4,8 @@
 #
 #   docker compose up -d --wait            # start, and wait until healthy
 #   docker compose logs -f capture normalizer sink
-#   curl -s localhost:9108/metrics | grep pmrt_    # capture; 9109 normalizer, 9110 sink, 9111 backup
+#   curl -s localhost:9108/metrics | grep pmrt_    # capture; 9109 normalizer, 9110 sink, 9111 backup,
+#                                                  # 9112 verifier
 #
 # Lanes split the markets so capture and the normalizer each use more than one core
 # (src/pmrt/lanes.py, ADR 0017). With LANES=2 in .env, the profile "lanes" adds lane 1's
@@ -215,6 +216,36 @@ services:
       - "127.0.0.1:9111:9111"
     restart: unless-stopped
 
+  verifier: # every day, what's stored against a replay of what was received (ADR 0037)
+    image: pmrt-app:local
+    build:
+      context: .
+      dockerfile: docker/pmrt.Dockerfile
+    command: ["pmrt.verify_live"]
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:?set it in .env}
+      KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:?set it in .env}
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-pmrt}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set it in .env}
+      LANES: ${LANES:-1}
+      METRICS_PORT: "9112"
+    volumes:
+      - normalizer-state:/state/0:ro # each lane's older checkpoints
+      - normalizer-lane1-state:/state/1:ro
+      - verifier-state:/var/lib/pmrt # what the checks found
+    ports:
+      - "127.0.0.1:9112:9112"
+    cpu_shares: 128 # an eighth of what each of the others gets when the CPUs are busy ...
+    cpus: 1 # ... and never more than one
+    restart: unless-stopped
+
   # --- monitoring (profile) ---------------------------------------------------------
   prometheus:
     image: prom/prometheus:v3.13.5 # the long-term-support line, supported to July 2027
@@ -333,6 +364,7 @@ volumes:
   normalizer-lane1-state:
   capture-lane1-state:
   sink-state:
+  verifier-state:
   prometheus-data:
   alertmanager-data:
   alertlog-data:

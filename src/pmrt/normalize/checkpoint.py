@@ -9,6 +9,9 @@ a crash while saving leaves the previous checkpoint whole. The offset is the nex
 record to process; everything derived from the records before it was delivered before
 the save, and everything after it is derived again (row identities absorb repeats).
 
+The daily check of the store (``pmrt.verify_live``) starts from an older one, so every half hour's
+first is held on to for as long as the raw topic goes back (``keep``).
+
 Saving is two steps: ``encode`` turns the state into bytes and must run before the
 processor changes again (the state shares its live books, so nothing is copied); ``write``
 compresses and stores those bytes and can run on another thread, since zlib and file
@@ -28,6 +31,9 @@ import orjson
 
 log = logging.getLogger(__name__)
 FILE_VERSION = 1
+OLDER = "older"  # the folder next to the checkpoint, with one file per half hour, named by its time
+KEEP_EVERY_S, KEEP_AFTER_S = 1800, 600  # the first after 10 and after 40 past each hour ...
+KEEP_FOR_S = 6 * 3600  # ... for as long as the raw topic goes back
 
 
 def encode(topic: str, offset: int, state: dict[str, Any]) -> bytes:
@@ -82,3 +88,26 @@ def load(path: Path, topic: str) -> dict[str, Any] | None:
         )
         return None
     return saved
+
+
+def keep(path: Path, now: float) -> bool:
+    """Hold on to the checkpoint just written, if it's the first of its half hour, and drop the
+    ones from before the raw topic begins. It costs nothing: the next save puts a new file in
+    this one's place, and until then both names are the same file. Returns whether it was."""
+    folder = path.with_name(OLDER)
+    folder.mkdir(exist_ok=True)
+    there = sorted(int(file.name.split(".")[0]) for file in folder.glob("[0-9]*.json.gz"))
+    for saved in there:
+        if now - saved > KEEP_FOR_S:
+            (folder / f"{saved}.json.gz").unlink()
+    if there and (there[-1] - KEEP_AFTER_S) // KEEP_EVERY_S == (int(now) - KEEP_AFTER_S) // KEEP_EVERY_S:
+        return False
+    os.link(path, folder / f"{int(now)}.json.gz")
+    return True
+
+
+def newest_before(path: Path, at: float) -> Path | None:
+    """The newest of the kept checkpoints that was saved by then."""
+    saved = [int(file.name.split(".")[0]) for file in path.with_name(OLDER).glob("[0-9]*.json.gz")]
+    fit = [when for when in saved if when <= at]
+    return path.with_name(OLDER) / f"{max(fit)}.json.gz" if fit else None

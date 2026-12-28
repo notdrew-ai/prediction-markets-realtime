@@ -14,6 +14,8 @@
 #   profile network     where packets get lost on the way to capture (infra/vm/packets.py)
 #   data                what's stored, in counts: how complete each day is (infra/vm/data.sh)
 #   analysis            whether thin books explain the miss, once it may say so (pmrt.analysis)
+#   verify              what the daily checks of the store found (pmrt.verify_live)
+#   verify <start>      check the 35 minutes from then on, now; it takes up to an hour
 #   restore-drill       the newest backup, into an empty ClickHouse (infra/vm/restore-drill.sh)
 #
 # Everything it prints lands in a public Actions log, so it prints no address, no setting
@@ -143,10 +145,22 @@ main() {
       cd "$DIR"
       docker compose exec -T sink nice -n 19 python -m pmrt.analysis
       ;;
+    verify)
+      cd "$DIR"
+      docker compose exec -T verifier python -m pmrt.verify_live --last
+      ;;
+    "verify "*)
+      if [[ ! $request =~ ^verify\ [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z$ ]]; then
+        echo "Verify takes nothing, or a start within the last 6 hours, such as: verify 2027-01-08T06:55Z"
+        exit 1
+      fi
+      cd "$DIR"
+      docker compose exec -T verifier python -m pmrt.verify_live --start "${request#verify }"
+      ;;
     restore-drill) detached bash "$DIR/infra/vm/restore-drill.sh" ;;
     *)
       echo "Not allowed. This key can ask for: status, deploy, rollback <commit>, drill," \
-        "measure <start> <hours>, profile <service or network>, data, analysis, restore-drill"
+        "measure <start> <hours>, profile <service or network>, data, analysis, verify, verify <start>, restore-drill"
       exit 1
       ;;
   esac

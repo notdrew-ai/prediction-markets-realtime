@@ -112,6 +112,8 @@ case "\$*" in
   *"exec -T sink python -m pmrt.prices") echo "prices: Polymarket doesn't answer" >&2; exit 1 ;;
   *"exec -T capture "*missing-results.json) cat >$WORK/missing ;;
   *"exec -T sink nice -n 19 python -m pmrt.analysis") echo "The results stay closed" ;;
+  *"exec -T verifier python -m pmrt.verify_live --last") echo "Days in a row without a difference: 7" ;;
+  *"exec -T verifier python -m pmrt.verify_live --start 2027-01-08T06:55Z") echo "No difference." ;;
   *"exec -T capture"*" cat "*) cat /proc/net/snmp /proc/net/netstat ;;
   *"run --rm -T restore") echo "Every table is the same as when it was backed up." ;;
   *py-spy*) printf '%s\n' "run (a.py:1);read (b.py:7) 30" "run (a.py:1);read (b.py:8) 10" ;;
@@ -223,6 +225,9 @@ EOF
   check "data compares soccer's markets with Polymarket's list" 0 "soccer: compared" ask data
   check "and goes on when Polymarket doesn't answer" 0 "Couldn't compare with Polymarket." ask data
   check "analysis runs behind everything else" 0 "The results stay closed" ask analysis
+  check "verify shows what the daily checks found" 0 "in a row without a difference: 7" ask verify
+  check "or checks a window" 0 "No difference." ask "verify 2027-01-08T06:55Z"
+  check "and only that" refused "Verify takes nothing, or a start" ask "verify 2027-01-08T06:55Z; id"
 
   echo "== Where alerts go"
   check "a drill stops nothing until both are set" refused "nothing was stopped" ask drill

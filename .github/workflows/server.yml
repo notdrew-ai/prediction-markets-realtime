@@ -1,13 +1,14 @@
 name: Server
 
-# Asks the server for one of nine things: status, deploy (the latest main), rollback (an
+# Asks the server for one of ten things: status, deploy (the latest main), rollback (an
 # earlier commit of main), drill (stop everything until the phone says the server is down,
 # then start it again: about 8 minutes of data), measure (what the platform did over some
 # hours: load, CPU, lag, gaps), profile (where a service spends its time now, or where packets
 # get lost on the way in), data (what's stored, in counts: how complete each day is, and what
 # the analysis will find), analysis (whether thin books explain the miss: on shuffled results
-# until every match has been played, ADR 0035) or restore-drill (the newest backup into an empty,
-# throwaway ClickHouse, compared). Started by hand, from main only, and nothing reaches the server
+# until every match has been played, ADR 0035), verify (what the daily checks of the store found, or
+# one of a window named: ADR 0037) or restore-drill (the newest backup into an empty, throwaway
+# ClickHouse, compared). Started by hand, from main only, and nothing reaches the server
 # until the run is approved: the key is a secret of the "production" environment, which GitHub
 # releases only after its required reviewer says yes. The key can't ask for anything else
 # (infra/vm/remote.sh, ADR 0018). The log is public, so what the server prints has no address,
@@ -20,13 +21,14 @@ on:
       action:
         description: What to ask for
         type: choice
-        options: [status, deploy, rollback, drill, measure, profile, data, analysis, restore-drill]
+        options: [status, deploy, rollback, drill, measure, profile, data, analysis, verify, restore-drill]
         default: status
         required: true
       what:
         description: >-
           rollback: the commit of main to go back to, its full hash.
           measure: a start (UTC) and a number of hours, such as 2026-12-23T00:00Z 5.
+          verify: nothing, or a start (UTC) within the last 6 hours, such as 2027-01-08T06:55Z.
           profile: capture, normalizer, capture-lane1, normalizer-lane1, sink or network
         default: ""
         required: false
@@ -46,7 +48,7 @@ jobs:
   ask:
     if: github.repository == 'notdrew-ai/prediction-markets-realtime' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 100
     environment: production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,6 +63,7 @@ jobs:
         run: |
           request=$ACTION
           case $ACTION in rollback | measure | profile) request="$ACTION $WHAT" ;; esac
+          if [[ $ACTION == verify && -n $WHAT ]]; then request="verify $WHAT"; fi
           status=0
           infra/ask-server.sh "$request" | tee "$RUNNER_TEMP/answer.txt" || status=$?
           { echo "## $request"; echo '```'; grep -v '^::' "$RUNNER_TEMP/answer.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

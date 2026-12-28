@@ -77,8 +77,8 @@ lane 1's services whenever `.env` says `LANES=2`.
 ## 5. Let GitHub Actions deploy, with your approval (once)
 
 The [`Server` workflow](../.github/workflows/server.yml) can ask the server for `status`,
-`deploy`, `rollback`, `drill`, `measure`, `profile`, `data`, `analysis` or `restore-drill`, and
-nothing else, and each run waits until you approve it ([ADR 0018](../docs/adr/0018-approved-deploys.md)).
+`deploy`, `rollback`, `drill`, `measure`, `profile`, `data`, `analysis`, `verify` or
+`restore-drill`, and nothing else, and each run waits until you approve it ([ADR 0018](../docs/adr/0018-approved-deploys.md)).
 
 1. On GitHub: Settings → Environments → New environment, named `production`. Turn on
    **Required reviewers** and add yourself. Under **Deployment branches and tags**, choose
@@ -118,6 +118,9 @@ lists for the next 6 days have a book (`pmrt.soccer`), and how close the one que
 price history (`pmrt.prices`). `analysis` does the calculation of
 [ADR 0035](../docs/adr/0035-the-method.md): on shuffled results until every match has been played,
 and then on the real ones.
+`verify` prints what the daily checks of the store found, or, with a start such as `2027-01-08T06:55Z`
+within the last 6 hours, checks the 35 minutes from then on, which takes up to an hour
+([ADR 0037](../docs/adr/0037-the-daily-check.md)).
 
 From your PC instead, for example if GitHub is down:
 

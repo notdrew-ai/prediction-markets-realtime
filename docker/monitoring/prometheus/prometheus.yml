@@ -29,6 +29,9 @@ scrape_configs:
   - job_name: backup
     static_configs:
       - targets: [backup:9111]
+  - job_name: verifier
+    static_configs:
+      - targets: [verifier:9112]
 
   # The broker's public metrics: low cardinality, meant for dashboards and alerts
   - job_name: redpanda
