@@ -1,0 +1,61 @@
+name: Scratch (what makes Docker stop slowly)
+on:
+  push:
+    branches: [scratch/docker-stops-slowly]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  restart:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Passwords, two lanes and the image
+        run: |
+          umask 077
+          {
+            echo "KAFKA_SASL_USERNAME=pmrt"
+            echo "KAFKA_SASL_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_USER=pmrt"
+            echo "CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_GRAFANA_PASSWORD=$(openssl rand -hex 24)"
+            echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)"
+            echo "LANES=2"
+          } > .env
+          docker compose build -q capture
+          docker version --format '{{.Server.Version}}'
+          systemctl show docker -p TimeoutStopUSec -p KillMode -p KillSignal
+          cat /etc/docker/daemon.json
+      - name: Start it, and restart Docker in the middle of a listing
+        run: |
+          compose=(docker compose --profile lanes)
+          "${compose[@]}" up -d --wait --wait-timeout 300
+          until curl -fs 127.0.0.1:9118/metrics | awk '$1 == "pmrt_capture_bytes_total" && $2 > 0 {f = 1} END {exit !f}'; do sleep 2; done
+          sleep 60
+          sudo mkdir -p /etc/systemd/system/docker.service.d
+          for ids in $("${compose[@]}" ps -q); do docker inspect --format '{{.Name}} {{.State.Pid}} {{.Config.StopTimeout}}' "$ids"; done | tee pids.txt
+          (
+            for _ in $(seq 1 300); do
+              while read -r name pid _; do
+                [ -d "/proc/$pid" ] || { grep -q "^$name " gone.txt 2>/dev/null || echo "$name $(date -u +%T.%N | cut -c1-12)" >> gone.txt; }
+              done < pids.txt
+              pgrep -x dockerd > /dev/null || echo "no dockerd $(date -u +%T.%N | cut -c1-12)" >> gone.txt
+              sleep 0.5
+            done
+          ) &
+          echo "== $(date -u +%T.%N | cut -c1-12) restart begins"
+          time sudo systemctl restart docker
+          echo "== $(date -u +%T.%N | cut -c1-12) systemctl is back"
+          sleep 45
+          cat gone.txt
+          "${compose[@]}" ps -a --format 'table {{.Service}}\t{{.Status}}'
+          echo "== what Docker says"
+          sudo journalctl -u docker -o short-precise --since "-6 min" --no-pager | cut -c1-330 | tail -n 120
+      - name: Its services
+        if: always()
+        run: docker compose --profile lanes logs --no-color --tail 25 capture capture-lane1 normalizer normalizer-lane1 sink | grep -v "FAIL|" | cut -c1-260
