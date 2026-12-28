@@ -212,26 +212,21 @@ class Gaps:
         self.rows, self.missing = rows, missing
 
     def query(self, sql):
-        assert f"at >= {START}000 AND at < {START + 3600}000" in sql
+        assert f"until >= {START}000 AND at < " in sql
+        empty = {"kind": "session", "conn": "", "reason": "", "missing": 0}
         rows = [
-            {
-                "kind": "session",
-                "at": int((START + 60 * at) * 1000),
-                "conn": conn,
-                "reason": why,
-                "seconds": s,
-            }
-            for at, conn, why, s in self.rows
+            empty | {"at": at, "until": at + int(seconds * 1000), "conn": conn, "reason": why}
+            for minute, conn, why, seconds in self.rows
+            for at in [int((START + 60 * minute) * 1000)]
         ]
-        rows += [
-            {"kind": "seq", "at": START * 1000, "conn": None, "reason": "", "missing": n}
-            for n in self.missing
-        ]
-        return "\n".join(json.dumps({"missing": None, "seconds": None} | row) for row in rows)
+        now = START * 1000
+        rows += [empty | {"kind": "seq", "at": now, "until": now, "missing": n} for n in self.missing]
+        return "\n".join(json.dumps(row) for row in sorted(rows, key=lambda row: row["at"]))
 
 
 def test_every_gap_has_a_reason_and_they_add_up():
     store = Gaps(
+        (-1, "l0c000", "1006", 90.0),  # it began before the window
         *((10, f"l0c{n:03}", "1006", 1.5) for n in range(34)),
         *((10.5, f"l1c{n:03}", "4000 no PONG", 30.0 + n) for n in range(9)),
         (11, "l0c001", "1006", 40.04),
@@ -260,6 +255,49 @@ def test_every_gap_has_a_reason_and_they_add_up():
         }
     ]
     assert hostreport.report(answers(), START, START + 3600, Gaps())["gaps"]["by_reason"] == {}
+
+
+def test_lost_time_is_counted_over_all_connections():
+    planned = [({"lane": "0"}, [4.0]), ({"lane": "1"}, [2.0])]
+    store = Gaps(
+        (-1, "l0c000", "1006", 90.0),  # 30 s of it in the window
+        *((10 + n / 60, f"l0c{n:03}", "stopped", 40.0 + n) for n in range(4)),  # from the last one's stop
+        (59.5, "l1c000", "1006", 60.0),  # it ends after the window
+        (30, "l1c001", "1006", 0.5),
+    )
+    get = answers(
+        pmrt_capture_connections=planned, pmrt_normalizer_source_lag_seconds=[({"lane": "1"}, [2.5])]
+    )
+    report = hostreport.report(get, START, START + 3600, store)
+    lanes = {
+        "lane 0": {
+            "connections": 4.0,
+            "fewest_connections": 4,
+            "seconds_lost_on_all_of_them": 196,
+            "out_of_date_pct": round(100 * 196 / 4 / 3600, 4),
+            "seconds_with_every_one_down": 37.0,  # from the last one's stop until the first is back
+        },
+        "lane 1": {
+            "connections": 2.0,
+            "fewest_connections": 2,
+            "seconds_lost_on_all_of_them": 30,
+            "out_of_date_pct": round(100 * 30.5 / 2 / 3600, 4),
+            "seconds_with_every_one_down": 0.0,
+        },
+    }
+    assert report["lost_time"] == lanes
+    assert report["by_day"] == {
+        "2026-12-23": {
+            "lane 0": lanes["lane 0"] | {"over_5_s_pct": None},
+            "lane 1": lanes["lane 1"] | {"over_5_s_pct": 2.5},
+        }
+    }
+    # Two days, each with its own part of the window
+    midnight = START // 86_400 * 86_400 + 86_400
+    days = hostreport.report(get, START, midnight + 3600, store)["by_day"]
+    assert [*days] == ["2026-12-23", "2026-12-24"]
+    assert days["2026-12-23"]["lane 1"]["seconds_lost_on_all_of_them"] == 60
+    assert days["2026-12-24"]["lane 1"]["seconds_lost_on_all_of_them"] == 0
 
 
 def test_the_goal_is_missed_when_it_stays_over_it_for_ten_minutes():
@@ -291,25 +329,6 @@ def test_books_are_compared_with_polymarkets_own():
     }
 
 
-def test_each_day_by_lane():
-    asked = []
-
-    def get(path, params):
-        if path == "query" and "by (lane)" in params["query"]:
-            value = "36.04" if "avg_over_time" in params["query"] else "35"
-            value = "1.2345" if "source_lag" in params["query"] else value
-            if "avg_over_time" in params["query"]:
-                asked.append((params["query"].partition("[")[2], params["time"]))
-            return [{"metric": {"lane": "1"}, "value": [0, value]}]
-        return []
-
-    midnight = START // 86_400 * 86_400 + 86_400
-    found = hostreport.report(get, START, midnight + 3600)["by_day"]
-    assert asked == [(f"{midnight - START}s:1m]))", midnight), ("3600s:1m]))", midnight + 3600)]
-    here = {"lane": "1", "connections": 36.0, "fewest_connections": 35, "over_5_s_pct": 1.234}
-    assert found == [{"day": day, **here} for day in ("2026-12-23", "2026-12-24")]
-
-
 def test_a_long_window_is_asked_for_in_pieces():
     asked = []
 
@@ -334,12 +353,6 @@ def test_a_host_that_stood_still_shows_in_the_time_between_two_looks():
 
     report = hostreport.report(get, START, START + 3600)
     assert report["longest_seconds_the_host_stood_still"] == [{"until": "2026-12-23T04:39Z", "seconds": 60}]
-
-
-def test_the_share_of_minutes_streaming_counts_missing_ones():
-    rows = [({"lane": "0"}, [5.0] * 61), ({"lane": "1"}, [5.0] * 50 + [0.0] * 5)]  # then nothing
-    report = hostreport.report(answers(pmrt_capture_frames_total=rows), START, START + 3600)
-    assert report["streaming_share_of_minutes"] == {"lane 0": 1.0, "lane 1": round(50 / 61, 5)}
 
 
 def test_a_window_is_utc_and_in_the_past():

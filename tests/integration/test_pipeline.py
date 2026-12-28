@@ -22,7 +22,7 @@ from typing import Any
 import orjson
 import pytest
 
-from pmrt import analysis, lanes, prices, soccer, verify_live
+from pmrt import analysis, hostreport, lanes, prices, soccer, verify_live
 from pmrt.capture.frames import Session
 from pmrt.capture.sinks import KafkaSink
 from pmrt.kafka import DERIVED_CONFIG, client_config, ensure_topics
@@ -780,6 +780,37 @@ def test_a_days_completeness_is_counted_per_lane_and_matches_the_gaps_table():
     ).strip()
     assert int(listed[0]) >= 3 and int(traded) >= 7
     assert found[1].split("\t") == ["1", "1410", *listed, "0.1", traded]
+
+
+def test_the_report_reads_the_gaps_of_its_window():
+    ch = clickhouse()
+    apply_schema(ch)
+    tag = uuid.uuid4().hex[:8]
+    start = int(time.time()) - 40 * 86_400  # when no other test has gaps
+    at = lambda seconds: (start + seconds) * 1_000_000_000  # noqa: E731
+    rows = [
+        derived.session_gap(f"l1c-{tag}-0", at(-60), at(-1), "1006"),  # over before it
+        derived.session_gap(f"l1c-{tag}-1", at(-60), at(30), "1006"),  # still going on
+        derived.session_gap(f"l1c-{tag}-2", at(10), at(12), None),
+        derived.seq_gap("m", "a", "e", 5, 7, (start + 20) * 1000),
+        derived.session_gap(f"l1c-{tag}-3", at(3600), at(3700), "1006"),  # after it
+    ]
+    ch.insert("pm.gaps", [orjson.dumps(row) for row in rows])
+    session = {"kind": "session", "missing": 0}
+    assert hostreport.read_gaps(ch, start, start + 3600) == [
+        session
+        | {"at": (start - 60) * 1000, "until": (start + 30) * 1000, "conn": f"l1c-{tag}-1", "reason": "1006"},
+        session
+        | {"at": (start + 10) * 1000, "until": (start + 12) * 1000, "conn": f"l1c-{tag}-2", "reason": ""},
+        {
+            "kind": "seq",
+            "at": (start + 20) * 1000,
+            "until": (start + 20) * 1000,
+            "conn": "",
+            "reason": "",
+            "missing": 3,
+        },
+    ]
 
 
 def dead_lettered(raw_topic: str) -> list[bytes]:

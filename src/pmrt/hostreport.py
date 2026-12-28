@@ -134,6 +134,7 @@ def busiest(values: dict[int, float], minutes: int = BUSIEST) -> tuple[int, int]
 
 def report(get: Get, start: int, end: int, store: ClickHouseHttp | None = None) -> dict[str, Any]:
     window = Window(get, start, end)
+    gaps = read_gaps(store, start, end) if store else []
     frames = window.series("sum by (lane) (rate(pmrt_capture_frames_total[1m]))", "lane")
     everything = summed(frames)
     cores = window.series("pmrt:process_cpu:cores", "job lane")
@@ -150,12 +151,9 @@ def report(get: Get, start: int, end: int, store: ClickHouseHttp | None = None) 
         "to": utc(end),
         "frames_a_second": {"all": spread(everything)}
         | {f"lane {lane}": spread(values) for lane, values in sorted(frames.items())},
-        "streaming_share_of_minutes": {
-            f"lane {lane}": round(sum(v > 0 for v in values.values()) / ((end - start) // STEP_S + 1), 5)
-            for lane, values in sorted(frames.items())
-        },
         "how_late_updates_arrive": _lateness(window),
-        "by_day": _days(window),
+        "lost_time": lost_time(window, gaps),
+        "by_day": _days(window, gaps),
         "the_sockets": _sockets(window),
         "cores": {name: spread(values, 2) for name, values in sorted(cores.items())}
         | {
@@ -174,7 +172,7 @@ def report(get: Get, start: int, end: int, store: ClickHouseHttp | None = None) 
         "the_slowest_moments_by_15_seconds": slowest(looks),
         "minutes_over_the_goal": over_the_goal(window),
         "books_against_polymarkets_own": _books(window),
-        "gaps": gaps(store, start, end) if store else {},
+        "gaps": why_cut(gaps, start),
         "longest_seconds_the_host_stood_still": _standstills(window),
         "capture_buffer": {
             "most_bytes_waiting": _whole(
@@ -221,29 +219,56 @@ def _lateness(window: Window) -> dict[str, Any]:
     }
 
 
-def _days(window: Window) -> list[dict[str, Any]]:
-    """Each day (UTC) of the window, by lane: how many connections it had, and how many of its price
-    changes came more than 5 seconds after Polymarket's own time on them."""
-    metric, days = "pmrt_normalizer_source_lag_seconds", []
+def lost_time(window: Window, gaps: list[dict[str, Any]]) -> dict[str, Any]:
+    """For each lane, how much of the time its books weren't followed, on average: the seconds of
+    all its connections' gaps, of all the seconds they had. And for how long every one of them was down
+    at once, so the lane got nothing."""
+    planned = "(pmrt_capture_connections > 0)[$:1m]"
+    usual = window.total(f"avg by (lane) (avg_over_time({planned}))", "lane")
+    fewest = window.total(f"min by (lane) (min_over_time({planned}))", "lane")
+    out = {}
+    for lane in sorted(usual):
+        spans = [
+            (max(gap["at"], window.start * 1000), min(gap["until"], window.end * 1000))
+            for gap in gaps
+            if gap["kind"] == "session" and _lane(gap["conn"]) == lane
+        ]
+        spans = [(first, last) for first, last in spans if last > first]
+        edges = sorted([(first, 1) for first, _ in spans] + [(last, -1) for _, last in spans])
+        down = dark = 0
+        for (at, step), (after, _) in itertools.pairwise(edges):
+            down += step
+            dark += after - at if down >= fewest[lane] else 0
+        lost = sum(last - first for first, last in spans) / 1000
+        out[f"lane {lane}"] = {
+            "connections": round(usual[lane], 1),
+            "fewest_connections": round(fewest[lane]),
+            "seconds_lost_on_all_of_them": round(lost),
+            "out_of_date_pct": round(100 * lost / usual[lane] / (window.end - window.start), 4),
+            "seconds_with_every_one_down": round(dark / 1000, 1),
+        }
+    return out
+
+
+def _lane(conn: str) -> str:
+    return conn.partition("c")[0].removeprefix("l") or "0"
+
+
+def _days(window: Window, gaps: list[dict[str, Any]]) -> dict[str, Any]:
+    """The lost time of each day (UTC) in the window, and the share of the price changes that came more
+    than 5 seconds after Polymarket's own time on them."""
+    metric, days = "pmrt_normalizer_source_lag_seconds", {}
     for start in range(window.start // DAY_S * DAY_S, window.end, DAY_S):
         day = Window(window.get, max(start, window.start), min(start + DAY_S, window.end))
-        usual = day.total("avg by (lane) (avg_over_time((pmrt_capture_connections > 0)[$:1m]))", "lane")
-        fewest = day.total("min by (lane) (min_over_time((pmrt_capture_connections > 0)[$:1m]))", "lane")
         late = day.total(
             f'100 * (1 - sum by (lane) (increase({metric}_bucket{{le=~"5|5.0"}}[$])) '
             f"/ sum by (lane) (increase({metric}_count[$])))",
             "lane",
         )
-        days += [
-            {
-                "day": utc(start)[:10],
-                "lane": lane,
-                "connections": round(usual[lane], 1),
-                "fewest_connections": round(fewest.get(lane, 0)),
-                "over_5_s_pct": round(late[lane], 3) if lane in late else None,
-            }
-            for lane in sorted(usual)
-        ]
+        late = {f"lane {lane}": round(share, 3) for lane, share in late.items()}
+        days[utc(start)[:10]] = {
+            lane: lost | {"over_5_s_pct": late.get(lane)} for lane, lost in lost_time(day, gaps).items()
+        }
     return days
 
 
@@ -394,45 +419,52 @@ def by_step(
     return [round(of(found), 2) if found else None for found in steps]
 
 
-def gaps(store: ClickHouseHttp, start: int, end: int) -> dict[str, Any]:
-    """Every time a connection was cut in that time, from the table that has each one and why. (Read
-    from Prometheus, the first of a reason after a restart wouldn't count.) A minute in which many
-    were: that's the network, the source or the host, and not one stalled connection."""
+def read_gaps(store: ClickHouseHttp, start: int, end: int) -> list[dict[str, Any]]:
+    """Every time a connection was cut, from the table that has each one and why, and the updates that
+    were missed. (Prometheus counts them too, but not the first of a reason after a restart.)"""
+    first, last = start * 1000, end * 1000
     text = store.query(
-        "SELECT kind, if(kind = 'session', intDiv(from_ns, 1000000), ts) AS at, conn, "  # noqa: S608
-        "ifNull(reason, '') AS reason, seconds, missing FROM pm.gaps FINAL "
-        f"WHERE at >= {start * 1000} AND at < {end * 1000} ORDER BY at FORMAT JSONEachRow"
+        "SELECT kind, if(kind = 'session', intDiv(from_ns, 1000000), ts) AS at, "  # noqa: S608
+        "if(kind = 'session', intDiv(to_ns, 1000000), ts) AS until, "
+        "ifNull(conn, '') AS conn, ifNull(reason, '') AS reason, ifNull(missing, 0) AS missing "
+        f"FROM pm.gaps FINAL WHERE until >= {first} AND at < {last} ORDER BY at, conn FORMAT JSONEachRow"
     )
-    rows = [orjson.loads(line) for line in text.splitlines()]
-    cut = [row for row in rows if row["kind"] == "session"]
+    return [orjson.loads(line) for line in text.splitlines()]
+
+
+def why_cut(gaps: list[dict[str, Any]], start: int) -> dict[str, Any]:
+    """The gaps that began in the window, by reason, and the minutes with the most of them: when many
+    are cut at once it's the network, the source or the host, and not one stalled connection."""
+    began = [gap for gap in gaps if gap["at"] >= start * 1000]
+    cut = [gap | {"seconds": (gap["until"] - gap["at"]) / 1000} for gap in began if gap["kind"] == "session"]
     reasons: dict[str, list[dict[str, Any]]] = {}
     minutes: dict[int, dict[str, int]] = {}
-    for row in cut:
-        reasons.setdefault(row["reason"], []).append(row)
-        minute = minutes.setdefault(row["at"] // 60_000 * 60, {})
-        minute[row["reason"]] = minute.get(row["reason"], 0) + 1
+    for gap in cut:
+        reasons.setdefault(gap["reason"], []).append(gap)
+        minute = minutes.setdefault(gap["at"] // 60_000 * 60, {})
+        minute[gap["reason"]] = minute.get(gap["reason"], 0) + 1
     most = sorted(minutes, key=lambda t: -sum(minutes[t].values()))[:5]
     return {
         "recorded": len(cut),
-        "updates_missed": sum(row["missing"] or 0 for row in rows),
+        "updates_missed": sum(gap["missing"] for gap in began),
         "by_reason": {
             reason: {
                 "gaps": len(found),
-                "usual_seconds": round(median(row["seconds"] for row in found), 1),
-                "longest_seconds": round(max(row["seconds"] for row in found), 1),
+                "usual_seconds": round(median(gap["seconds"] for gap in found), 1),
+                "longest_seconds": round(max(gap["seconds"] for gap in found), 1),
             }
             for reason, found in sorted(reasons.items(), key=lambda pair: -len(pair[1]))
         },
         "minutes_with_the_most": [{"at": utc(t), **minutes[t]} for t in sorted(most)],
         "each_of_the_rare_ones": [
             {
-                "from": datetime.fromtimestamp(row["at"] / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "connection": row["conn"],
-                "seconds": round(row["seconds"], 1),
-                "reason": row["reason"],
+                "from": datetime.fromtimestamp(gap["at"] / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "connection": gap["conn"],
+                "seconds": round(gap["seconds"], 1),
+                "reason": gap["reason"],
             }
-            for row in cut
-            if len(reasons[row["reason"]]) <= RARE
+            for gap in cut
+            if len(reasons[gap["reason"]]) <= RARE
         ],
     }
 
