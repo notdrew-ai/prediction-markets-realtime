@@ -77,3 +77,16 @@ def test_how_evenly_the_connections_share_the_frames():
         "6 connections got 1,100 frames a second in the last hour. "
         "The busiest: 900, 100, 40, 30, 20. The one in the middle: 35"
     )
+
+
+def test_a_row_for_each_half_hour_that_has_numbers():
+    host = packets()
+    begin, step = 1798419600, 1800  # 2026-12-28 01:00 UTC
+    columns = {
+        "frames/s": {begin + step: 8462.4, begin + 2 * step: 9001.0},
+        "after a hole": {begin + step: 0.0217},
+    }
+    header, first, second = host.rows(columns, begin, step, 3)
+    assert header.split() == ["from", "(UTC)", "frames/s", "after", "a", "hole"]
+    assert first.split() == ["12-28", "01:00", "8,462", "2.2%"]
+    assert second.split() == ["12-28", "01:30", "9,001", "-"]
