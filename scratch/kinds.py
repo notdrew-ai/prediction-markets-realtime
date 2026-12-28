@@ -87,11 +87,10 @@ by_day = Counter(int(((aware(at(m["endDate"])) - now).total_seconds() / 86400) /
 print("by days ahead", dict(sorted(by_day.items())))
 print("matches by days ahead", dict(sorted(Counter(int(((aware(at(e)) - now).total_seconds() / 86400) // 1) for e in {match_of(m): m["endDate"] for m in rows if at(m.get("endDate"))}.values()).items())))
 one = dict(rows[0]) if rows else {}
-print("a market's fields", sorted(one))
 for kind in KINDS:
     ex = next((m for m in rows if m.get("sportsMarketType") == kind), None)
     if ex:
-        print("example", kind, {k: ex.get(k) for k in ("question", "slug", "outcomes", "startDate", "endDate", "gameStartTime", "volumeNum", "line", "bestBid", "bestAsk", "createdAt", "acceptingOrders", "umaResolutionStatus", "resolutionStatus")}, "event", (ex.get("events") or [{}])[0].get("slug"))
+        pass
 
 rows, n, s = pages(closed="false", tag_id=100350, sports_market_types=KINDS, limit_pages=60)
 old = [m for m in rows if at(m.get("endDate")) and aware(at(m["endDate"])) < now - timedelta(hours=6)]
