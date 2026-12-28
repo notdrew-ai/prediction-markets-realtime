@@ -48,6 +48,11 @@ WRITTEN_S = 180  # a quarter hour's books are in the store by then
 def listings(now: datetime) -> tuple[dict[str, Any], ...]:
     """Gamma's filters for each of the two listings."""
     window = {"end_date_min": _utc(now - BEHIND), "end_date_max": _utc(now + AHEAD)}
+    load = os.environ.get("LOAD", "four")  # scratch: how much to add
+    if load == "none":
+        return ({"tag_id": TAG, "sports_market_types": WINNERS},)
+    if load == "all":  # every soccer market of the window, exact scores and all
+        return ({"tag_id": TAG, "sports_market_types": WINNERS}, {"tag_id": TAG, **window})
     return (
         {"tag_id": TAG, "sports_market_types": WINNERS},
         {"tag_id": TAG, "sports_market_types": list(KINDS), **window},

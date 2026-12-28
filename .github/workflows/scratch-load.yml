@@ -1,0 +1,45 @@
+name: Scratch (load test, soccer's totals and spreads)
+on:
+  push:
+    branches: [scratch/load-19000]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  load:
+    name: load (${{ matrix.what }})
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [none, four, all]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      WHAT: ${{ matrix.what }}
+      MINUTES: "95"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Passwords, two lanes and the image
+        run: |
+          umask 077
+          {
+            echo "KAFKA_SASL_USERNAME=pmrt"
+            echo "KAFKA_SASL_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_USER=pmrt"
+            echo "CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_GRAFANA_PASSWORD=$(openssl rand -hex 24)"
+            echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)"
+            echo "LANES=2"
+          } > .env
+          docker compose build -q capture
+      - name: Run it
+        run: bash scratch/load.sh
+      - name: What it did
+        run: python3 scratch/load_report.py
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --profile monitoring --profile lanes logs --no-color --tail 60 | cut -c1-300
