@@ -37,16 +37,6 @@ def pages(limit_pages=200, stop=None, **params):
     return rows, n, round(time.monotonic() - began)
 
 
-# 1. Can the keyset listing be ordered by when a market closed?
-for order in ("closedTime", "closed_time"):
-    try:
-        rows, n, s = pages(limit_pages=2, closed="true", volume_num_min=1000, order=order, ascending="false")
-        times = [m.get("closedTime") for m in rows]
-        good = [at(t) for t in times if at(t)]
-        print(order, "rows", len(rows), "first", times[:2], "last", times[-1:], "descending", all(a >= b for a, b in zip(good, good[1:])))
-    except Exception as exc:
-        print(order, "refused:", repr(exc)[:300])
-
 # 2. Everything that closed on that day
 def before(got):
     good = [at(m.get("closedTime")) for m in got]
@@ -57,10 +47,7 @@ rows, n, s = pages(limit_pages=300, stop=before, closed="true", volume_num_min=1
 print("ordered:", len(rows), "rows", n, "pages", s, "s")
 closed = {m["conditionId"]: m for m in rows if at(m.get("closedTime")) and DAY <= at(m["closedTime"]) < DAY + timedelta(days=1)}
 print("closed that day with $1,000:", len(closed), "with tokens", sum(len(measure.market_tokens(m)) > 0 for m in closed.values()))
-rows2, n, s = pages(limit_pages=300, closed="true", volume_num_min=1000, end_date_min="2026-12-24T00:00:00Z", end_date_max="2026-12-31T00:00:00Z")
-by_end = {m["conditionId"]: m for m in rows2 if at(m.get("closedTime")) and DAY <= at(m["closedTime"]) < DAY + timedelta(days=1)}
-print("by their end instead:", len(rows2), "rows", n, "pages", s, "s;", len(by_end), "closed that day; only in the first", len(closed.keys() - by_end.keys()), "only here", len(by_end.keys() - closed.keys()))
-both = {**closed, **by_end}
+both = closed
 
 
 def pattern(slug):
@@ -87,40 +74,70 @@ print("kinds", Counter(m.get("sportsMarketType") for m in both.values()).most_co
 print("order book", Counter(m.get("enableOrderBook") for m in both.values()))
 
 
+
 # 3. For a sample: when it passed $1,000, from its trades, against when it closed
-def trades(condition):
-    out, offset = [], 0
-    while offset < 3000:
-        got = measure.http_get_json("https://data-api.polymarket.com/trades", {"market": condition, "limit": 500, "offset": offset})
-        out += got
-        if len(got) < 500:
-            break
-        offset += 500
-        time.sleep(0.1)
-    return out
-
-
 import random
 
+TRADES = "https://data-api.polymarket.com/v2/trades"
+
+
+def trades(condition):
+    out, cursor = [], None
+    for _ in range(40):
+        body = measure.http_get_json(TRADES, {"condition": condition, "limit": 500, **({"cursor": cursor} if cursor else {})})
+        got = body.get("data") or []
+        out += got
+        page = body.get("pagination") or {}
+        cursor = page.get("next_cursor") or page.get("cursor")
+        if not got or not cursor or not page.get("has_more", True):
+            break
+        time.sleep(0.1)
+    return out, sorted(page)
+
+
+def when(t):
+    v = t.get("timestamp")
+    if isinstance(v, (int, float)):
+        return v / 1000 if v > 1e11 else v
+    return at(v).timestamp()
+
+
 random.seed(1)
-sample = random.sample(sorted(both), 60)
-left, wrong, failed = [], [], 0
+sample = random.sample(sorted(both), 150)
+left, by_size, by_usd, failed = [], [], [], 0
+updown, other = [], []
 for condition in sample:
     m = both[condition]
     try:
-        got = sorted(trades(condition), key=lambda t: t["timestamp"])
+        got, page = trades(condition)
     except Exception as exc:
         failed += 1
-        if failed == 1:
+        if failed <= 2:
             print("trades refused:", repr(exc)[:300])
         continue
-    total, passed = 0.0, None
+    if condition == sample[0]:
+        print("a trade has", sorted(got[0]) if got else None, "pagination", page)
+    got.sort(key=when)
+    total, size, passed = 0.0, 0.0, None
+    volume = float(m["volumeNum"])
     for t in got:
         total += float(t["size"]) * float(t["price"])
-        if passed is None and total >= 1000:
-            passed = t["timestamp"]
-    wrong.append(total / float(m["volumeNum"]))
+        size += float(t["size"])
+    by_usd.append(total / volume)
+    by_size.append(size / volume)
+    run = 0.0
+    for t in got:  # scaled to what Gamma calls volume
+        run += float(t["size"]) * float(t["price"]) * volume / total
+        if run >= 1000:
+            passed = when(t)
+            break
     if passed:
-        left.append((at(m["closedTime"]).timestamp() - passed) / 60)
-print("sampled", len(sample), "failed", failed, "their trades as a share of volumeNum", q(wrong))
+        minutes = (at(m["closedTime"]).timestamp() - passed) / 60
+        left.append(minutes)
+        (updown if "updown" in m["slug"] else other).append(minutes)
+print("sampled", len(sample), "failed", failed)
+print("their trades in dollars, as a share of volumeNum", q(by_usd))
+print("their trades in shares, as a share of volumeNum", q(by_size))
 print("minutes from passing $1,000 to closed", q(left), "under 6:", sum(x < 6 for x in left), "of", len(left))
+print("up or down", q(updown), "under 6:", sum(x < 6 for x in updown), "of", len(updown))
+print("others", q(other), "under 6:", sum(x < 6 for x in other), "of", len(other))
