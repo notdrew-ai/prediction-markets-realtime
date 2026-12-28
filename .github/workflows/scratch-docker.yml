@@ -30,7 +30,7 @@ jobs:
           docker compose build -q capture
           docker version --format '{{.Server.Version}}'
           systemctl show docker -p TimeoutStopUSec -p KillMode -p KillSignal
-          cat /etc/docker/daemon.json
+          cat /etc/docker/daemon.json || true
       - name: Start it, and restart Docker in the middle of a listing
         run: |
           compose=(docker compose --profile lanes)
