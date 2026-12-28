@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import time
 import uuid
 from datetime import UTC, datetime
@@ -21,11 +22,11 @@ from typing import Any
 import orjson
 import pytest
 
-from pmrt import analysis, lanes, prices, soccer
+from pmrt import analysis, lanes, prices, soccer, verify_live
 from pmrt.capture.frames import Session
 from pmrt.capture.sinks import KafkaSink
 from pmrt.kafka import DERIVED_CONFIG, client_config, ensure_topics
-from pmrt.normalize import derived
+from pmrt.normalize import checkpoint, derived
 from pmrt.normalize.book import Book
 from pmrt.normalize.derived import TOPICS
 from pmrt.normalize.service import Normalizer
@@ -306,6 +307,94 @@ def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
     )
 
     assert dead_lettered(raw_topic) == [b"{this frame is cut off"]
+
+
+def test_the_daily_check_finds_a_row_that_is_gone(raw_topic, tmp_path):
+    """A normalizer that stops and starts again, a window from its older checkpoint, and then a row
+    less in ClickHouse."""
+    from confluent_kafka import Consumer, Producer
+
+    ch = clickhouse()
+    apply_schema(ch)
+    tag = uuid.uuid4().hex[:8]
+    # 35 minutes around the top of an hour some days ago, which the other tests leave alone
+    top = (int(time.time() * 1000) // HOUR - 80 - int(tag, 16) % 60) * HOUR
+    start = top - 5 * MIN
+    ids = {k: f"{k}-{tag}" for k in ("m1", "m2", "a1", "a2", "b1")}
+    group, path = f"test-normalizer-{tag}", tmp_path / "0" / "normalizer.ckpt.json.gz"
+    written = 0
+
+    def write(*frames: tuple[int, bytes]) -> None:
+        """Frames received at these times, on a connection that opens first and closes last."""
+        nonlocal written
+        now = [frames[0][0] - 1_000]
+        session = Session("c0", clock_ns=lambda: now[0] * 1_000_000)
+        sink = KafkaSink(Producer(client_config(BROKERS, **{"acks": "all"})), raw_topic)
+        names = Session("listing", clock_ns=lambda: now[0] * 1_000_000)
+        market = {"id": "1", "condition_id": ids["m1"], "question": "?", "tokens": [ids["a1"], ids["a2"]]}
+        sink.send(names.control("markets", markets=[market]))
+        sink.send(session.control("connected"))
+        sink.send(session.control("subscribed", assets=list(ids.values())[2:]))
+        for ts, payload in frames:
+            sink.send(session.data(payload, recv_ns=ts * 1_000_000))
+        now[0] = frames[-1][0]
+        sink.send(session.control("closed", reason="1001", last_recv_ns=now[0] * 1_000_000))
+        assert sink.flush(30) == 0
+        written += sink.stats()["delivered"]
+
+    def normalize() -> None:
+        consumer = Consumer(client_config(BROKERS, **{"group.id": group, "enable.auto.commit": False}))
+        producer = Producer(client_config(BROKERS, **{"acks": "all", "enable.idempotence": True}))
+        normalizer = Normalizer(consumer, producer, raw_topic=raw_topic, checkpoint_path=path)
+        before = done[0]
+        deadline = time.monotonic() + 60
+        normalizer.run(lambda: before + normalizer.records >= written or time.monotonic() > deadline)
+        consumer.close()
+        done[0] += normalizer.records
+        assert done[0] == written
+
+    done = [0]
+    books = [
+        book(ids["a1"], ids["m1"], start, 1, "0.40", "0.42"),
+        book(ids["b1"], ids["m2"], start, 1, "0.1", "0.2"),
+    ]
+    write((start - 30 * MIN, orjson.dumps(books)))
+    normalize()
+    older = tmp_path / "kept" / "0" / path.name  # apart: the normalizer drops the ones over 6 hours old
+    older.parent.mkdir(parents=True)
+    shutil.copy(path, older)
+    checkpoint.keep(older, start / 1000 - 600)
+    trade = {"event_type": "last_trade_price", "market": ids["m1"], "asset_id": ids["a1"], "side": "BUY"}
+    write(
+        (start + MIN, orjson.dumps(books)),  # reconnected: a gap ends in the window
+        *(
+            (at, change(ids["m1"], ids["a1"], at, 2 + n, f"0.{30 + n}", "7", "0.40", "0.42"))
+            for n in range(8)
+            for at in [start + (2 + 4 * n) * MIN]
+        ),
+        (start + 34 * MIN, change(ids["m1"], ids["a1"], start + 34 * MIN, 10, "0.41", "7", "0.41", "0.42")),
+        (top + MIN, orjson.dumps(trade | {"price": "0.42", "size": "5", "timestamp": str(top + MIN)})),
+        (start + 60 * MIN, change(ids["m1"], ids["a1"], start + 60 * MIN, 11, "0.41", "1", "0.41", "0.42")),
+    )
+    normalize()
+    load(ch)
+
+    def look() -> dict[str, Any]:
+        kept = tmp_path / "kept"
+        return verify_live.check(BROKERS, ch, start // 1000, checkpoints=kept, topics=[raw_topic])
+
+    found = look()
+    assert found["ok"], found
+    seen = {table.removeprefix("pm."): rows["implied"] for table, rows in found["tables"].items()}
+    assert all(seen[table] for table in ("tob", "trades", "depth_1m", "books_15m", "liquidity_1h")), seen
+    assert (seen["gaps"], seen["outcomes"]) == (1, 2)
+    ch.query(f"DELETE FROM pm.depth_1m WHERE asset_id = '{ids['a1']}' AND minute = {start + 6 * MIN}")  # noqa: S608
+    found = look()
+    assert not found["ok"]
+    assert [table for table, rows in found["tables"].items() if not rows["same"]] == ["pm.depth_1m"]
+    assert found["tables"]["pm.depth_1m"]["implied"] == found["tables"]["pm.depth_1m"]["stored"] + 1
+    ch.query(f"DELETE FROM pm.outcomes WHERE asset_id = '{ids['a2']}'")  # noqa: S608 (a test id)
+    assert look()["tables"]["pm.outcomes"] == {"implied": 2, "stored": 1, "same": False}
 
 
 def test_topics_are_created_and_changed_on_a_running_broker():

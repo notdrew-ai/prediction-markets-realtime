@@ -89,9 +89,19 @@ def test_nothing_from_that_time_is_said_and_no_one_is_asked(monkeypatch, capsys)
     assert "0 first outcomes" in capsys.readouterr().out
 
 
-def test_the_newest_mark_is_at_least_six_hours_old():
-    hour = 3_600
-    assert prices.newest_mark(MARK + 6 * hour - 1) == MARK - 12 * hour
-    assert prices.newest_mark(MARK + 6 * hour) == MARK
+def test_it_goes_back_to_the_newest_time_that_polymarket_has():
+    """The points of 12 hours come long after they're over."""
+    half_a_day = 43_200
+    clickhouse = ClickHouse()
+    assert (
+        prices.newest_mark(clickhouse, MARK + 20 * 3_600, HISTORY.get) == MARK + half_a_day
+    )  # "same" has one
+    assert prices.newest_mark(clickhouse, MARK + 3 * half_a_day + 5, HISTORY.get) == MARK + half_a_day
+    assert "LIMIT 4 BY kind" in clickhouse.asked[0]
+    # Not for good: if there's none in three days, something else is wrong, and the table says so
+    assert prices.newest_mark(clickhouse, MARK, lambda token: []) == MARK - 5 * half_a_day
+
+
+def test_only_the_times_polymarket_has_points_for():
     with pytest.raises(SystemExit):
         prices.main(["--at", "2026-12-30T13:00Z"])

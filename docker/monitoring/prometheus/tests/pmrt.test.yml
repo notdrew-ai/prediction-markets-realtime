@@ -464,6 +464,52 @@ tests:
         alertname: BackupStale
         exp_alerts: []
 
+  - name: a check of the store that finds a difference rings at once, until one doesn't
+    interval: 1m
+    input_series:
+      - series: 'pmrt_verify_tables_different{job="verifier", instance="verifier:9112"}'
+        values: "0x9 2x60 0x30"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: StoreDiffers
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: StoreDiffers
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: verifier
+              instance: verifier:9112
+            exp_annotations:
+              summary: The check of the store found rows missing, or too many, in 2 of its tables
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#storediffers
+      - eval_time: 80m
+        alertname: StoreDiffers
+        exp_alerts: []
+
+  - name: 26 hours without a check of the store warns; one a day doesn't
+    interval: 4m
+    input_series:
+      - series: 'pmrt_verify_finished_timestamp_seconds{job="verifier", instance="verifier:9112"}'
+        values: "0x359 86400x440" # one at the start, one a day later, then none
+    alert_rule_test:
+      - eval_time: 24h
+        alertname: StoreUnchecked
+        exp_alerts: []
+      - eval_time: 49h50m
+        alertname: StoreUnchecked
+        exp_alerts: []
+      - eval_time: 50h30m
+        alertname: StoreUnchecked
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: verifier
+              instance: verifier:9112
+            exp_annotations:
+              summary: No check of the store against what was received has finished for 26 hours
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#storeunchecked
+
   - name: capture holding records for 2 minutes fires; a minute of it doesn't
     interval: 15s
     input_series:

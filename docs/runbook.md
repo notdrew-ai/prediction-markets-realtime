@@ -10,7 +10,7 @@ dashboard (127.0.0.1:3000, through an SSH tunnel on the VM) shows most of what's
 docker compose ps                                   # what's running, what's restarting
 docker compose logs --tail 100 capture              # or normalizer, sink, redpanda, clickhouse
 docker compose --profile monitoring logs alertlog   # alerts received so far
-curl -s 127.0.0.1:9108/metrics | grep ^pmrt_        # capture's metrics (9109 normalizer, 9110 sink, 9111 backup)
+curl -s 127.0.0.1:9108/metrics | grep ^pmrt_        # capture's (9109 normalizer, 9110 sink, 9111 backup, 9112 verifier)
 ```
 
 Severity: **critical** means data is being lost or soon will be; **warning** means
@@ -310,6 +310,31 @@ are more than that together (Buckets says how big it all is), the download is re
 To see that it works before you need it, run the **Server** workflow's `restore-drill`: it does the
 same into an empty, throwaway ClickHouse next to the real one, and prints each table's rows.
 
+## StoreDiffers
+
+Every day at 08:20 UTC, 35 minutes of what capture received are replayed and compared with ClickHouse
+([ADR 0037](adr/0037-the-daily-check.md)). The last check found a table with rows missing, or with more
+than there should be.
+
+- Actions → **Server** → `verify` prints what the last checks found, per table.
+- Check a window next to it: `verify` with a start, such as `2027-01-08T04:55Z`, within the last 6 hours.
+  If that one is fine, it was something that happened then: `measure` over that time says what.
+- **Rows missing:** did the server restart around then? The sink should have gone back 15 minutes
+  ([ADR 0036](adr/0036-after-a-power-cut.md)). The derived topics keep 12 hours, so within those the rows
+  can still be loaded again: `docker compose stop sink`, set the group back with
+  `rpk group seek pmrt-sink --to <unix time in milliseconds>` in the broker's container, and start it.
+- **Too many rows:** two versions of the code derived different rows from the same records, as when a
+  normalizer started again with a newer one in the middle of the window.
+- It rings until a check finds no difference.
+
+## StoreUnchecked
+
+No such check has finished for 26 hours, so nobody knows. `docker compose logs verifier` says why it couldn't:
+it needs a checkpoint of each normalizer from before the window, and the raw topic from there on.
+
+- After a new server or a lost disk, the checkpoints are there an hour later.
+- It tries again every 15 minutes, each time with the newest window there is.
+
 ## Watchdog
 
 Always firing on purpose: it proves rules are evaluated and alerts can reach a receiver.
@@ -329,6 +354,9 @@ usually that's the whole server. Nothing is captured while it's down.
 - If it doesn't answer, open the VPS in Contabo's control panel: is it running? Start it, or
   restart it there. Docker starts every service again at boot, capture reconnects from its
   saved market list, and the normalizer resumes from its checkpoint.
+- After a power cut there's nothing to repair by hand. ClickHouse may have lost the last half minute, and
+  the sink reads the last 15 minutes before it stopped again: `docker compose logs sink | grep restarted`
+  says from when ([ADR 0036](adr/0036-after-a-power-cut.md)).
 - The server runs but can't reach the internet: Contabo's status page, then their support.
 - Only healthchecks.io is unreachable: `AlertsNotDelivered` fires too, and data is fine.
 

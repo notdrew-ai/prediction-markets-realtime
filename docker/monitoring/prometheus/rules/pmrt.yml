@@ -60,7 +60,7 @@ groups:
   - name: pmrt-availability
     rules:
       - alert: TargetDown
-        expr: up{job=~"capture|normalizer|sink|backup|redpanda|clickhouse|node|alertmanager"} == 0
+        expr: up{job=~"capture|normalizer|sink|backup|verifier|redpanda|clickhouse|node|alertmanager"} == 0
         for: 1m
         labels:
           severity: critical
@@ -317,6 +317,26 @@ groups:
         annotations:
           summary: "No backup has been completed for 26 hours"
           runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#backupstale
+
+  - name: pmrt-verifier
+    rules:
+      # Every day 35 minutes of what was received are replayed and compared with ClickHouse
+      # (pmrt.verify_live). Before the first check, the time is when they began.
+      - alert: StoreDiffers
+        expr: pmrt_verify_tables_different > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "The check of the store found rows missing, or too many, in {{ $value }} of its tables"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#storediffers
+      - alert: StoreUnchecked
+        expr: time() - pmrt_verify_finished_timestamp_seconds > 26 * 3600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No check of the store against what was received has finished for 26 hours"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#storeunchecked
 
   - name: pmrt-meta
     rules:

@@ -41,3 +41,5 @@ costs, and the measurement behind it. Numbers link to what the run they come fro
 | [0033](0033-soccer-totals-and-spreads.md) | Soccer's totals and spreads are captured from listing too, because they're the ones whose prices miss |
 | [0034](0034-the-price-of-the-history.md) | The one query has the price of Polymarket's own history, with an empty side as 0 or $1 |
 | [0035](0035-the-method.md) | How the question will be answered, written down before the first match of the sample is played |
+| [0036](0036-after-a-power-cut.md) | A power cut loses nothing that the broker has: it answers once a message is on the disk, and after a restart of the server the sink reads the last 15 minutes again |
+| [0037](0037-the-daily-check.md) | Every day the store is checked against a replay of what was received |

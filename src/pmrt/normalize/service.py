@@ -277,6 +277,10 @@ class Normalizer:
             )
             self.saves_total += 1
             self.last_saved_unix = time.time()
+            try:
+                checkpoint.keep(path, self.last_saved_unix)
+            except OSError:  # only the daily check of the store needs it, and it says so
+                log.exception("couldn't hold on to the checkpoint at offset %d", offset)
             log.info(
                 "checkpoint saved at offset %d: %d bytes; processing paused %.2f s, written in %.2f s",
                 offset,

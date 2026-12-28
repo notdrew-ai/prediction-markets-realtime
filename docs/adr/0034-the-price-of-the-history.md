@@ -42,5 +42,6 @@ Without a price they'd have dropped out of the analysis, and they're what it's a
 
 ## Consequences
 - The Server workflow's `data` compares the store with Polymarket's history again on every run
-  (`pmrt.prices`), for the books of the last 00:00 or 12:00 UTC.
+  (`pmrt.prices`), for the newest 00:00 or 12:00 UTC that the history has. That's one to two days back: the
+  price of 12 hours only gets there long after they're over.
 - `shown` stays. It's what someone looking at the site would have seen.

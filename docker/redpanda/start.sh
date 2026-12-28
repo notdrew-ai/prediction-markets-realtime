@@ -30,6 +30,9 @@ if ! grep -qx "$KAFKA_SASL_USERNAME" <<<"$(rpk security user list 2>/dev/null)";
 fi
 rpk cluster config set superusers "[\"$KAFKA_SASL_USERNAME\"]" >/dev/null
 rpk cluster config set enable_sasl true >/dev/null
+# With --unsafe-bypass-fsync=false: a message is on the disk before the broker answers (ADR 0036). In the
+# development mode that the image starts in, it answers from memory
+rpk cluster config set write_caching_default false >/dev/null
 
 auth=(-X brokers=127.0.0.1:9092 -X user="$KAFKA_SASL_USERNAME" -X pass="$KAFKA_SASL_PASSWORD" -X sasl.mechanism="$MECHANISM")
 LANES=${LANES:-1}

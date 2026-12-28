@@ -18,6 +18,9 @@ producer that never repeats or reorders a row has at most five requests on their
 take several answers, one after the other, and nothing is processed meanwhile. It takes the most right
 after a full hour, when the normalizer writes the book of every token.
 
+*Corrected on 2026-12-28:* the broker didn't wait for the disk yet. It answered from memory, so those 18 ms
+say nothing about the disk. Since [ADR 0036](0036-after-a-power-cut.md) it does.
+
 ## Decision
 - **What's published in a second is a stretch.** It counts the rows the broker hasn't answered for.
   When the second is over, the stretch gets the raw offsets it reached, and the next one begins at

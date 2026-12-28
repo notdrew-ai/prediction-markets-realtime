@@ -14,6 +14,8 @@
 #   profile network     where packets get lost on the way to capture (infra/vm/packets.py)
 #   data                what's stored, in counts: how complete each day is (infra/vm/data.sh)
 #   analysis            whether thin books explain the miss, once it may say so (pmrt.analysis)
+#   verify              what the daily checks of the store found (pmrt.verify_live)
+#   verify <start>      check the 35 minutes from then on, now; it takes up to an hour
 #   restore-drill       the newest backup, into an empty ClickHouse (infra/vm/restore-drill.sh)
 #
 # Everything it prints lands in a public Actions log, so it prints no address, no setting
@@ -61,6 +63,15 @@ access() { # who runs this, who can log in, and whether updates install themselv
   echo "Automatic security updates: $updates, last run $ran. Waiting for a reboot: $reboot"
 }
 
+last_start() { # and whether a shutdown came before it: a power cut leaves no record of one
+  local starts
+  starts=$(TZ=UTC last -x --time-format iso reboot shutdown 2>/dev/null | head -n 2) || true
+  [[ $starts == reboot* ]] || return 0
+  awk 'NR == 1 {printf "Last start: %s UTC, ", substr($5, 1, 10) " " substr($5, 12, 5)}
+    NR == 2 {how = $1 == "shutdown" ? "after a clean shutdown" : "without a shutdown before it"}
+    END {print how ? how : "its first"}' <<<"$starts"
+}
+
 phone() { # what the alert log has sent since it started: counts only
   docker compose --profile monitoring exec -T alertlog python -m pmrt.alertlog --health 2>/dev/null |
     jq -r '"Sent to the phone: " + (if .ntfy then "\(.ntfy.sent), \(.ntfy.failed + .ntfy.dropped) failed" else "off (no NTFY_TOPIC)" end),
@@ -73,6 +84,7 @@ status() {
   cd "$DIR"
   echo "Commit: $(git log -1 --format='%h, %cs: %s')"
   echo "Server: $(uptime -p), load$(uptime | sed 's/.*load average://')"
+  last_start
   df -h / | awk 'NR == 2 {print "Disk: " $3 " of " $2 " used (" $5 ")"}'
   access
   docker compose --profile monitoring --profile lanes ps --format 'table {{.Service}}\t{{.Status}}'
@@ -133,10 +145,22 @@ main() {
       cd "$DIR"
       docker compose exec -T sink nice -n 19 python -m pmrt.analysis
       ;;
+    verify)
+      cd "$DIR"
+      docker compose exec -T verifier python -m pmrt.verify_live --last
+      ;;
+    "verify "*)
+      if [[ ! $request =~ ^verify\ [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z$ ]]; then
+        echo "Verify takes nothing, or a start within the last 6 hours, such as: verify 2027-01-08T06:55Z"
+        exit 1
+      fi
+      cd "$DIR"
+      docker compose exec -T verifier python -m pmrt.verify_live --start "${request#verify }"
+      ;;
     restore-drill) detached bash "$DIR/infra/vm/restore-drill.sh" ;;
     *)
       echo "Not allowed. This key can ask for: status, deploy, rollback <commit>, drill," \
-        "measure <start> <hours>, profile <service or network>, data, analysis, restore-drill"
+        "measure <start> <hours>, profile <service or network>, data, analysis, verify, verify <start>, restore-drill"
       exit 1
       ;;
   esac

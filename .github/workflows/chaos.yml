@@ -2,8 +2,9 @@ name: Chaos test
 
 # Runs the whole platform from compose on the live market channel with two lanes, as on the
 # server (ADR 0017), and breaks each part in turn: kill -9 one lane's normalizer, the sink,
-# then both lanes at once; ClickHouse down for 3 minutes; one capture's network cut for 60 s;
-# Redpanda restarted; both captures killed again. One lane's failure must not stop the other.
+# ClickHouse for 3 minutes, then both lanes at once; one capture's network cut for 60 s; kill -9
+# Redpanda; the store's last 5 minutes lost, as in a power cut (ADR 0036); both captures killed
+# again. One lane's failure must not stop the other.
 # Then it drains and checks, for each lane and across both, that nothing was lost inside the
 # platform or stored twice, and that the failures raised the alerts they should, per lane
 # (and none that mean lost data). Aggregates only leave the runner.
@@ -15,6 +16,7 @@ on:
       - scripts/chaos.sh
       - docker/chaos.compose.yaml
       - src/pmrt/monitoring.py
+      - src/pmrt/sink/rewind.py
   workflow_dispatch:
     inputs:
       step_seconds:
@@ -101,6 +103,22 @@ jobs:
             if ((LANES == 1)); then topics+=(--topic pm.raw.v1); else topics+=(--topic "pm.raw.v1.lane$lane"); fi
           done
           uv run python -m pmrt.verify_store --brokers 127.0.0.1:19092 "${topics[@]}" --out out/store.json > /dev/null
+
+      - name: The server's daily check, on 5 minutes of this run
+        # From a checkpoint that each lane's normalizer kept from 5 minutes before them (ADR 0037)
+        if: ${{ !cancelled() }}
+        run: |
+          start=0
+          for ((lane = 0; lane < LANES; lane++)); do
+            kept=$(docker compose exec -T verifier ls "/state/$lane/older" | sort -n | head -n 1)
+            start=$(((${kept%%.*} + 359) / 60 * 60 > start ? (${kept%%.*} + 359) / 60 * 60 : start))
+          done
+          if (($(date +%s) < start + 900)); then
+            echo "This run was too short: it can only be checked 10 minutes after them"
+            exit 0
+          fi
+          docker compose exec -T verifier python -m pmrt.verify_live --minutes 5 \
+            --start "$(date -u -d "@$start" +%FT%H:%MZ)"
 
       - name: Check the gaps say when the data stopped (the network cut, all of it, on every connection)
         if: ${{ !cancelled() }}

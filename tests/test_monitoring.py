@@ -16,7 +16,7 @@ import pytest
 import yaml
 from prometheus_client import CollectorRegistry
 
-from pmrt import alertlog, backup, monitoring
+from pmrt import alertlog, backup, monitoring, verify_live
 from pmrt.capture.frames import Session
 from pmrt.capture.metrics import Metrics
 from pmrt.normalize.metrics import NormalizerCollector
@@ -89,6 +89,12 @@ def backup_registry() -> CollectorRegistry:
     return registry
 
 
+def verifier_registry(tmp_path) -> CollectorRegistry:
+    registry = CollectorRegistry()
+    registry.register(verify_live.Service(verify_live.Results(tmp_path / "checks.jsonl")))
+    return registry
+
+
 # --- the metrics -------------------------------------------------------------------------
 
 
@@ -137,6 +143,7 @@ def test_sink_metrics_show_failing_inserts():
 def test_rules_and_dashboards_only_use_metrics_the_services_export(tmp_path):
     exported = set(names(capture_registry())) | set(names(sink_registry()))
     exported |= set(names(normalizer_registry(normalizer(tmp_path)))) | set(names(backup_registry()))
+    exported |= set(names(verifier_registry(tmp_path)))
     rules = monitoring.load_rules(ROOT / monitoring.RULES)
     used, records = monitoring.referenced(
         rules, monitoring.dashboard_expressions(ROOT / monitoring.DASHBOARDS)

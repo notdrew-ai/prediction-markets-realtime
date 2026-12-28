@@ -4,6 +4,7 @@ Run: ``uv run python -m pmrt.sink`` with ``KAFKA_BROKERS``, ``CLICKHOUSE_URL``,
 ``CLICKHOUSE_USER`` and ``CLICKHOUSE_PASSWORD`` set (Kafka's SASL login also from the
 environment). It applies the schema, then loads until stopped. ``--until-idle-s`` stops
 once no row has arrived for that long after the first one (tests and the smoke run).
+After a restart of the server it goes back 15 minutes (``pmrt.sink.rewind``).
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import sys
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 from prometheus_client import CollectorRegistry
 
@@ -25,6 +27,7 @@ from pmrt.metrics import serve
 from pmrt.normalize.derived import TOPICS
 from pmrt.sink.clickhouse import DLQ_TOPIC, ClickHouseHttp, Loader, SinkStats, apply_schema, run
 from pmrt.sink.metrics import SinkCollector
+from pmrt.sink.rewind import boot_id, starts
 
 log = logging.getLogger("pmrt.sink")
 
@@ -43,6 +46,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=float,
         default=float(os.environ.get("SINK_MAX_WAIT_S", "0.5")),
         help="the longest a row waits for its batch (two inserts a second per busy table at 0.5)",
+    )
+    parser.add_argument(
+        "--last-boot-path",
+        type=Path,
+        default=os.environ.get("LAST_BOOT_PATH"),
+        help="keep here for which boot of the server the sink has read the last 15 minutes again "
+        "(pmrt.sink.rewind); without it, it never does",
+    )
+    parser.add_argument(
+        "--boot-id",
+        default=os.environ.get("BOOT_ID"),
+        help="which boot of the server this is (the chaos test's; default: the kernel's own)",
     )
     parser.add_argument("--summary-out", type=Path, default=None)
     parser.add_argument("--log-level", default=os.environ.get("LOG_LEVEL", "INFO"))
@@ -78,19 +93,29 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if changed := ensure_topics(args.brokers, TOPICS.values()):
         log.info("created, or changed the retention of, %s", ", ".join(changed))
-    consumer = Consumer(
-        client_config(
-            args.brokers,
-            **{
-                "group.id": args.group,
-                "enable.auto.commit": False,
-                "auto.offset.reset": "earliest",
-                # Retrying an insert blocks polling; stay in the group through a long outage
-                "max.poll.interval.ms": 3_600_000,
-            },
-        )
+    config = client_config(
+        args.brokers,
+        **{
+            "group.id": args.group,
+            "enable.auto.commit": False,
+            "auto.offset.reset": "earliest",
+            # Retrying an insert blocks polling; stay in the group through a long outage
+            "max.poll.interval.ms": 3_600_000,
+        },
     )
-    consumer.subscribe(list(TOPICS.values()))
+    consumer = Consumer(config)
+
+    def on_assign(consumer: Any, partitions: list[Any]) -> None:
+        if args.last_boot_path is None:
+            return
+        reader = Consumer(config | {"group.id": f"{args.group}-looks-back"})
+        try:
+            boot = args.boot_id or boot_id()
+            consumer.assign(starts(consumer, reader, partitions, args.last_boot_path, boot))
+        finally:
+            reader.close()
+
+    consumer.subscribe(list(TOPICS.values()), on_assign=on_assign)
     dlq = Producer(client_config(args.brokers, **{"acks": "all", "enable.idempotence": True}))
 
     def dead_letter(table: str, row: bytes, error: str) -> None:

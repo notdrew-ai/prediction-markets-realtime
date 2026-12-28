@@ -273,6 +273,9 @@ class CaptureService:
         last_stats = 0.0
         while True:
             self.sink.poll()
+            if self.sink.broken and not stop.is_set():  # Docker starts it again, with a new client
+                log.critical("can't send to the broker any more (%s): stopping", self.sink.broken)
+                stop.set()
             now = time.monotonic()
             if now - last_stats >= 1.0:
                 if self.on_stats:

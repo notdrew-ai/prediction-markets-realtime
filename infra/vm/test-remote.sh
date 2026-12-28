@@ -112,6 +112,8 @@ case "\$*" in
   *"exec -T sink python -m pmrt.prices") echo "prices: Polymarket doesn't answer" >&2; exit 1 ;;
   *"exec -T capture "*missing-results.json) cat >$WORK/missing ;;
   *"exec -T sink nice -n 19 python -m pmrt.analysis") echo "The results stay closed" ;;
+  *"exec -T verifier python -m pmrt.verify_live --last") echo "Days in a row without a difference: 7" ;;
+  *"exec -T verifier python -m pmrt.verify_live --start 2027-01-08T06:55Z") echo "No difference." ;;
   *"exec -T capture"*" cat "*) cat /proc/net/snmp /proc/net/netstat ;;
   *"run --rm -T restore") echo "Every table is the same as when it was backed up." ;;
   *py-spy*) printf '%s\n' "run (a.py:1);read (b.py:7) 30" "run (a.py:1);read (b.py:8) 10" ;;
@@ -151,6 +153,16 @@ EOF
   echo "== What the key can do"
   check "status names the deployed commit" 0 "first" ask status
   check "status counts the heartbeats" 0 "Heartbeats sent: 9, 0 failed" ask status
+  # What `last` says on the server, newest first: it starts, and before that it was shut down, or not
+  now='reboot   system boot  6.8.0-90-generic 2026-12-26T14:21:03+00:00   still running'
+  printf '#!/bin/sh\ncat %s\n' "$WORK/last" >/usr/local/sbin/last
+  chmod +x /usr/local/sbin/last
+  printf '%s\n' "$now" 'shutdown system down  6.8.0-90-generic 2026-12-26T14:20:05+00:00 - 2026-12-26T14:21:03+00:00  (00:00)' >"$WORK/last"
+  chmod 644 "$WORK/last"
+  check "status says when the server started, and that it was shut down before" 0 \
+    "Last start: 2026-12-26 14:21 UTC, after a clean shutdown" ask status
+  printf '%s\n' "$now" 'reboot   system boot  6.8.0-90-generic 2026-12-21T09:00:00+00:00 - 2026-12-26T14:21:03+00:00  (5+05:21)' >"$WORK/last"
+  check "or that it wasn't" 0 "without a shutdown before it" ask status
   check "deploy moves to the latest main" 0 "Deploying ${first:0:7}" ask deploy
   check "the checkout is at the latest main" 0 "$second" git -C /opt/pmrt rev-parse HEAD
   check "deploy built the services' one image" 0 "build capture" cat "$WORK/docker-calls"
@@ -213,6 +225,9 @@ EOF
   check "data compares soccer's markets with Polymarket's list" 0 "soccer: compared" ask data
   check "and goes on when Polymarket doesn't answer" 0 "Couldn't compare with Polymarket." ask data
   check "analysis runs behind everything else" 0 "The results stay closed" ask analysis
+  check "verify shows what the daily checks found" 0 "in a row without a difference: 7" ask verify
+  check "or checks a window" 0 "No difference." ask "verify 2027-01-08T06:55Z"
+  check "and only that" refused "Verify takes nothing, or a start" ask "verify 2027-01-08T06:55Z; id"
 
   echo "== Where alerts go"
   check "a drill stops nothing until both are set" refused "nothing was stopped" ask drill
