@@ -36,6 +36,7 @@ QUARTER_MS = 15 * MINUTE_MS
 QUARTERS_AN_HOUR = 4
 BOOK_LEVELS = 50  # levels per side kept in the 15-minute books
 CENT = SCALE // 100
+LATE_UPDATE_MS = 5_000  # an update that came more than this after Polymarket's own time on it was late
 
 
 def event_id(*parts: Any) -> str:
@@ -220,16 +221,29 @@ def liquidity_1h(
     }
 
 
-def coverage_1m(lane: int, minute: int, frames: int, books: int, unsynced: int) -> dict[str, Any]:
-    """What one lane's capture delivered in a minute, by receive time: its frames, and how
-    many of its books were out of date at the end of it. No row: no frames that minute."""
+def coverage_1m(
+    lane: int,
+    minute: int,
+    frames: int,
+    updates: int = 0,
+    updates_late: int = 0,
+    books: int = 0,
+    unsynced: int = 0,
+    connections: int = 0,
+) -> dict[str, Any]:
+    """What one lane's capture delivered in a minute, by receive time: its frames, how many price
+    changes they were and how many of those came late; and at the end of it, its books, how many of
+    them were out of date, and the connections they're on. No row: no frames that minute."""
     return {
         "id": event_id("coverage_1m", lane, minute),
         "lane": lane,
         "minute": minute,
         "frames": frames,
+        "updates": updates,
+        "updates_late": updates_late,
         "books": books,
         "books_unsynced": unsynced,
+        "connections": connections,
     }
 
 

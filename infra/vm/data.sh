@@ -90,7 +90,20 @@ FROM
 )
 GROUP BY day HAVING day >= toDate(now('UTC')) - 7 ORDER BY day"
 
-for check in soccer prices; do # against Polymarket's list, and its price history
+ask "What the tables take on the disk. first and last: the partitions there are (a day, a month or all).
+Kept for good: trades, liquidity_1h, books_before_end, lifecycle, outcomes, gaps and the two coverage ones" "
+SELECT
+    p.table AS table, sum(p.rows) AS rows, round(sum(p.bytes_on_disk) / 1e9, 3) AS gb,
+    round(sum(p.bytes_on_disk) / sum(p.rows), 1) AS bytes_a_row, min(p.partition) AS first, max(p.partition) AS last
+FROM system.parts AS p WHERE p.database = 'pm' AND p.active GROUP BY table ORDER BY gb DESC"
+
+printf '\nThe backups next to them (GB, the week'"'"'s full one and the days since): '
+docker compose exec -T clickhouse du -s --block-size=1MB /var/lib/clickhouse/backups </dev/null |
+  awk '{printf "%.3f\n", $1 / 1000; n++} END {if (!n) print "none"}' || true
+df -B 1GB --output=size,used,avail,pcent / | awk 'NR == 2 {print "The whole disk: " $2 " of " $1 " GB used (" $4 ")"}'
+
+# Against Polymarket's list of what's coming, its price history, and its list of what closed yesterday
+for check in soccer prices missed; do
   printf '\n'
   docker compose exec -T sink python -m "pmrt.$check" || echo "Couldn't compare with Polymarket."
 done

@@ -10,8 +10,11 @@
     "lane",
     "minute",
     "frames",
+    "updates",
+    "updates_late",
     "books",
-    "books_unsynced"
+    "books_unsynced",
+    "connections"
   ],
   "properties": {
     "id": {
@@ -32,6 +35,16 @@
       "type": "integer",
       "minimum": 0
     },
+    "updates": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Price changes: messages, each with the changes of one market"
+    },
+    "updates_late": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Those that came more than 5 seconds after Polymarket's own time on them"
+    },
     "books": {
       "type": "integer",
       "minimum": 0
@@ -39,6 +52,11 @@
     "books_unsynced": {
       "type": "integer",
       "minimum": 0
+    },
+    "connections": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Connections with at least one of the lane's books, down ones included"
     }
   }
 }

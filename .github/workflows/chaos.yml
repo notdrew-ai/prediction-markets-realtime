@@ -145,6 +145,7 @@ jobs:
       - name: Check the monitoring (targets, metrics, rules; the alerts fired; the phone and the outside check heard)
         if: ${{ !cancelled() }}
         run: |
+          set -a; source ./.env; set +a
           status=0
           echo "== while running"; jq -c . out/monitoring-metrics.json || status=1
           jq -e .ok out/monitoring-metrics.json > /dev/null || status=1

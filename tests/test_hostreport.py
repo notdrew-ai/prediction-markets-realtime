@@ -205,18 +205,151 @@ def test_the_least_cpu_time_it_was_given():
     assert hostreport.least({}) == {}
 
 
-def test_when_the_most_connections_closed():
-    closes = [
-        ({"reason": "1006"}, [0.0] * 10 + [34.2] + [2.0] * 3 + [0.0] * 47),
-        ({"reason": "4000 no PONG"}, [0.0] * 10 + [30.9] + [0.0] * 50),
+class Gaps:
+    """ClickHouse with these gaps: minutes after the start, the connection, why, and how long."""
+
+    def __init__(self, *rows, missing=()):
+        self.rows, self.missing = rows, missing
+
+    def query(self, sql):
+        if "quantilesTiming" in sql:
+            assert f"ts >= {START}000 AND ts < " in sql
+            return "[0,[null,null,null],0]\n" if "pm.trades" in sql else "[2000,[710,990,5204.5],25]\n"
+        assert f"until >= {START}000 AND at < " in sql
+        empty = {"kind": "session", "conn": "", "reason": "", "missing": 0}
+        rows = [
+            empty | {"at": at, "until": at + int(seconds * 1000), "conn": conn, "reason": why}
+            for minute, conn, why, seconds in self.rows
+            for at in [int((START + 60 * minute) * 1000)]
+        ]
+        now = START * 1000
+        rows += [empty | {"kind": "seq", "at": now, "until": now, "missing": n} for n in self.missing]
+        return "\n".join(json.dumps(row) for row in sorted(rows, key=lambda row: row["at"]))
+
+
+def test_every_gap_has_a_reason_and_they_add_up():
+    store = Gaps(
+        (-1, "l0c000", "1006", 90.0),  # it began before the window
+        *((10, f"l0c{n:03}", "1006", 1.5) for n in range(34)),
+        *((10.5, f"l1c{n:03}", "4000 no PONG", 30.0 + n) for n in range(9)),
+        (11, "l0c001", "1006", 40.04),
+        (12, "l0c001", "4000 no PONG, packets not read", 49.26),
+        missing=(3, 4),
+    )
+    found = hostreport.report(answers(), START, START + 3600, store)["gaps"]
+    assert found["recorded"] == sum(why["gaps"] for why in found["by_reason"].values()) == 45
+    assert found["updates_missed"] == 7
+    assert found["by_reason"] == {
+        "1006": {"gaps": 35, "usual_seconds": 1.5, "longest_seconds": 40.0},
+        "4000 no PONG": {"gaps": 9, "usual_seconds": 34.0, "longest_seconds": 38.0},
+        "4000 no PONG, packets not read": {"gaps": 1, "usual_seconds": 49.3, "longest_seconds": 49.3},
+    }
+    assert found["minutes_with_the_most"] == [
+        {"at": "2026-12-23T04:38Z", "1006": 34, "4000 no PONG": 9},
+        {"at": "2026-12-23T04:39Z", "1006": 1},
+        {"at": "2026-12-23T04:40Z", "4000 no PONG, packets not read": 1},
     ]
-    report = hostreport.report(answers(pmrt_capture_closes_total=closes), START, START + 3600)
-    assert report["gaps"]["minutes_most_closed"] == [
-        {"at": "2026-12-23T04:38Z", "1006": 34, "4000 no PONG": 31},
-        {"at": "2026-12-23T04:39Z", "1006": 2},
-        {"at": "2026-12-23T04:40Z", "1006": 2},
-        {"at": "2026-12-23T04:41Z", "1006": 2},
+    assert found["each_of_the_rare_ones"] == [
+        {
+            "from": "2026-12-23T04:40:00Z",
+            "connection": "l0c001",
+            "seconds": 49.3,
+            "reason": "4000 no PONG, packets not read",
+        }
     ]
+    assert hostreport.report(answers(), START, START + 3600, Gaps())["gaps"]["by_reason"] == {}
+
+
+def test_how_long_it_takes_until_a_row_is_stored():
+    report = hostreport.report(answers(), START, START + 3600, Gaps())
+    assert report["seconds_until_stored"] == {
+        "tob": {"rows": 2000, "p50": 0.71, "p90": 0.99, "p99": 5.2, "over_5_s_pct": 1.25}
+    }
+
+
+def test_lost_time_is_counted_over_all_connections():
+    planned = [({"lane": "0"}, [4.0]), ({"lane": "1"}, [2.0])]
+    store = Gaps(
+        (-1, "l0c000", "1006", 90.0),  # 30 s of it in the window
+        *((10 + n / 60, f"l0c{n:03}", "stopped", 40.0 + n) for n in range(4)),  # from the last one's stop
+        (59.5, "l1c000", "1006", 60.0),  # it ends after the window
+        (30, "l1c001", "1006", 0.5),
+    )
+    get = answers(
+        pmrt_capture_connections=planned, pmrt_normalizer_source_lag_seconds=[({"lane": "1"}, [2.5])]
+    )
+    report = hostreport.report(get, START, START + 3600, store)
+    lanes = {
+        "lane 0": {
+            "connections": 4.0,
+            "fewest_connections": 4,
+            "seconds_lost_on_all_of_them": 196,
+            "out_of_date_pct": round(100 * 196 / 4 / 3600, 4),
+            "seconds_with_every_one_down": 37.0,  # from the last one's stop until the first is back
+        },
+        "lane 1": {
+            "connections": 2.0,
+            "fewest_connections": 2,
+            "seconds_lost_on_all_of_them": 30,
+            "out_of_date_pct": round(100 * 30.5 / 2 / 3600, 4),
+            "seconds_with_every_one_down": 0.0,
+        },
+    }
+    assert report["lost_time"] == lanes
+    assert report["by_day"] == {
+        "2026-12-23": {
+            "lane 0": lanes["lane 0"] | {"over_5_s_pct": None},
+            "lane 1": lanes["lane 1"] | {"over_5_s_pct": 2.5},
+        }
+    }
+    # Two days, each with its own part of the window
+    midnight = START // 86_400 * 86_400 + 86_400
+    days = hostreport.report(get, START, midnight + 3600, store)["by_day"]
+    assert [*days] == ["2026-12-23", "2026-12-24"]
+    assert days["2026-12-23"]["lane 1"]["seconds_lost_on_all_of_them"] == 60
+    assert days["2026-12-24"]["lane 1"]["seconds_lost_on_all_of_them"] == 0
+
+
+def test_the_goal_is_missed_when_it_stays_over_it_for_ten_minutes():
+    slow = ((5, 15), (20, 31), (49, 60))  # minutes; the first is one short
+    values = {START + 60 * i: 9.04 if any(a <= i < b for a, b in slow) else 1.0 for i in range(60)}
+    assert hostreport.stretches(values) == [
+        {"from": "2026-12-23T04:48Z", "minutes": 10, "most_seconds": 9.0},
+        {"from": "2026-12-23T05:17Z", "minutes": 10, "most_seconds": 9.0},
+    ]
+    assert hostreport.stretches({}) == []
+
+
+def test_books_are_compared_with_polymarkets_own():
+    report = hostreport.report(
+        answers(
+            pmrt_normalizer_book_checks_total=[({"outcome": "match"}, [2_000_000.0])],
+            pmrt_normalizer_snapshots_compared_total=[
+                ({"result": "same"}, [9_999.0]),
+                ({"result": "sizes differ"}, [1.0]),
+                ({"result": "levels missing"}, [0.0]),
+            ],
+        ),
+        START,
+        START + 3600,
+    )
+    assert report["books_against_polymarkets_own"] == {
+        "best_prices": {"compared": 2_000_000, "the_same_pct": 100.0, "different": {}},
+        "every_level": {"compared": 10_000, "the_same_pct": 99.99, "different": {"sizes differ": 1}},
+    }
+
+
+def test_a_long_window_is_asked_for_in_pieces():
+    asked = []
+
+    def get(path, params):
+        asked.append((params["start"], params["end"]))
+        values = [[t, "1"] for t in range(params["start"], params["end"] + 1, params["step"])]
+        assert len(values) <= hostreport.MOST_POINTS
+        return [{"metric": {}, "values": values}]
+
+    values = hostreport.Window(get, START, START + 14 * 86_400).series("up")["all"]
+    assert len(asked) == 3 and len(values) == 14 * 1_440 + 1
 
 
 def test_a_host_that_stood_still_shows_in_the_time_between_two_looks():
@@ -230,12 +363,6 @@ def test_a_host_that_stood_still_shows_in_the_time_between_two_looks():
 
     report = hostreport.report(get, START, START + 3600)
     assert report["longest_seconds_the_host_stood_still"] == [{"until": "2026-12-23T04:39Z", "seconds": 60}]
-
-
-def test_the_share_of_minutes_streaming_counts_missing_ones():
-    rows = [({"lane": "0"}, [5.0] * 61), ({"lane": "1"}, [5.0] * 50 + [0.0] * 5)]  # then nothing
-    report = hostreport.report(answers(pmrt_capture_frames_total=rows), START, START + 3600)
-    assert report["streaming_share_of_minutes"] == {"lane 0": 1.0, "lane 1": round(50 / 61, 5)}
 
 
 def test_a_window_is_utc_and_in_the_past():

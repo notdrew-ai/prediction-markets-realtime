@@ -129,8 +129,8 @@ main() {
       fi
       read -r _ start hours <<<"$request"
       cd "$DIR"
-      docker compose --profile monitoring exec -T alertlog \
-        python -m pmrt.hostreport --start "$start" --hours "$hours"
+      # From the sink's container, which can log in to ClickHouse: the gaps are there
+      docker compose exec -T sink python -m pmrt.hostreport --start "$start" --hours "$hours"
       ;;
     "profile capture" | "profile capture-lane1" | "profile normalizer" | "profile normalizer-lane1" | "profile sink")
       cd "$DIR"

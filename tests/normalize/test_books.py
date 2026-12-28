@@ -220,3 +220,33 @@ def test_top_of_book_change_rates_and_active_tokens():
     assert s["top_of_book_changes"] == {"price": 2, "size_only": 1}
     assert s["top_of_book_changes_per_second"] == {"price": round(2 / 180, 1), "size_only": round(1 / 180, 1)}
     assert s["tokens_changed_per_minute"] == {"minutes": 2, "mean": 1.5, "max": 2}
+
+
+def test_a_whole_book_at_the_same_number_is_compared_on_every_level():
+    p = Processor()
+
+    def send(*events):
+        p.record("c000", DATA, orjson.dumps(list(events)))
+
+    send(snapshot("a"))
+    p.record("c000", DATA, frame(change("a", 11, "BUY", "0.38", "7.25", "0.40", "0.42")))
+    rebuilt = {"seq": 11, "asks": (("0.42", "80"),)}
+    bids = (("0.40", "100"), ("0.39", "50"), ("0.38", "7.25"))
+    send(snapshot("a", **rebuilt, bids=bids))
+    assert dict(p.levels) == {
+        "same": 1,
+        "sizes differ": 0,
+        "levels missing": 0,
+        "levels too many": 0,
+        "other levels": 0,
+    }
+    # Each one replaces the book, so the next is compared with it
+    send(snapshot("a", **rebuilt, bids=(*bids[:2], ("0.38", "7"))))
+    send(snapshot("a", **rebuilt, bids=(*bids[:2], ("0.38", "7"), ("0.01", "1"))))  # one we didn't have
+    send(snapshot("a", **rebuilt, bids=bids[:2]))  # two we shouldn't have
+    send(snapshot("a", seq=11, asks=(("0.43", "80"),), bids=bids[:2]))
+    assert [*p.levels.values()] == [1, 1, 1, 1, 1]
+    # A later number, or another epoch, says nothing about the book we had
+    send(snapshot("a", seq=12), snapshot("a", seq=12, epoch="another"), snapshot("b"))
+    assert sum(p.levels.values()) == 5
+    assert p.summary()["every_level_check"] == dict(p.levels)

@@ -1,13 +1,14 @@
-"""What the platform did on its host over some hours, in numbers: read from its Prometheus.
+"""What the platform did on its host over some hours, in numbers: read from its Prometheus, and the
+gaps from its ClickHouse.
 
     python -m pmrt.hostreport --start 2026-12-23T00:00Z --hours 5
 
 How many frames came in and when most of them did, how late they were already, how much CPU
 each process used, how far the normalizers ran behind, how both grow with the load, what was
-going on at their slowest moments, how fast the broker and the disk answered, and what went
-wrong: gaps, closed connections, alerts. The Server workflow asks the host for it (``measure`` in
-infra/vm/remote.sh), so a number in the README or an ADR comes with a run anyone can open.
-Rates, times and counts, no market data.
+going on at their slowest moments, how fast the broker and the disk answered, how well the rebuilt
+books agree with Polymarket's own, and what went wrong: gaps and why, and alerts. The Server
+workflow asks the host for it (``measure`` in infra/vm/remote.sh), so a number in the README or an
+ADR comes with a run anyone can open. Rates, times and counts, no market data.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import os
 import re
 import sys
 import time
@@ -25,12 +27,16 @@ from datetime import UTC, datetime
 from statistics import median
 from typing import Any
 
+import orjson
+
+from pmrt.sink.clickhouse import ClickHouseHttp
+
 PROMETHEUS = "http://prometheus:9090"  # its name on compose's network
 STEP_S = 60
 LOOK_S = 15  # how often Prometheus looks at the host
 MOST_POINTS = 10_000  # in one answer; Prometheus gives at most 11,000
 BUSIEST = 15  # minutes
-MINUTE_S = 60
+MINUTE_S, DAY_S = 60, 86_400
 BAND = 1000  # frames a second: minutes this close in load are looked at together ...
 FEWEST = 5  # ... if there are at least this many of them
 SLOWEST = 3  # moments to look at closely, at least APART_S from each other
@@ -42,6 +48,8 @@ STAGES = {  # how long after capture received a frame: histograms
 }
 
 LATE_S = (1, 5, 10, 30)  # after Polymarket's own time on an update
+GOAL_S, GOAL_FOR_S = 5, 600  # NormalizerSlow: p99 until every row is in the broker, and for how long
+RARE = 8  # gaps with a reason that only so many have are listed one by one
 BEHIND, CLOSED = "seconds behind", "connections closed"  # of what's measured at each step
 PRODUCE = 'redpanda_kafka_request_latency_seconds_{}{{redpanda_request="produce"}}'  # the broker's own
 
@@ -66,11 +74,13 @@ class Window:
         self.span = f"{end - start}s"
 
     def series(self, expr: str, label: str = "", step: int = STEP_S) -> Series:
-        params = {"query": expr, "start": self.start, "end": self.end, "step": step}
-        return {
-            _name(s["metric"], label): {int(t): float(v) for t, v in s["values"] if v != "NaN"}
-            for s in self.get("query_range", params)
-        }
+        out: Series = {}
+        for start in range(self.start, self.end + 1, step * MOST_POINTS):
+            end = min(self.end, start + step * (MOST_POINTS - 1))
+            for s in self.get("query_range", {"query": expr, "start": start, "end": end, "step": step}):
+                values = {int(t): float(v) for t, v in s["values"] if v != "NaN"}
+                out.setdefault(_name(s["metric"], label), {}).update(values)
+        return out
 
     def total(self, expr: str, label: str = "") -> dict[str, float]:
         """One value per series for the whole window: ``$`` in the expression is its length."""
@@ -122,8 +132,9 @@ def busiest(values: dict[int, float], minutes: int = BUSIEST) -> tuple[int, int]
     return times[first], times[first + minutes - 1]
 
 
-def report(get: Get, start: int, end: int) -> dict[str, Any]:
+def report(get: Get, start: int, end: int, store: ClickHouseHttp | None = None) -> dict[str, Any]:
     window = Window(get, start, end)
+    gaps = read_gaps(store, start, end) if store else []
     frames = window.series("sum by (lane) (rate(pmrt_capture_frames_total[1m]))", "lane")
     everything = summed(frames)
     cores = window.series("pmrt:process_cpu:cores", "job lane")
@@ -140,11 +151,9 @@ def report(get: Get, start: int, end: int) -> dict[str, Any]:
         "to": utc(end),
         "frames_a_second": {"all": spread(everything)}
         | {f"lane {lane}": spread(values) for lane, values in sorted(frames.items())},
-        "streaming_share_of_minutes": {
-            f"lane {lane}": round(sum(v > 0 for v in values.values()) / ((end - start) // STEP_S + 1), 5)
-            for lane, values in sorted(frames.items())
-        },
         "how_late_updates_arrive": _lateness(window),
+        "lost_time": lost_time(window, gaps),
+        "by_day": _days(window, gaps),
         "the_sockets": _sockets(window),
         "cores": {name: spread(values, 2) for name, values in sorted(cores.items())}
         | {
@@ -154,6 +163,7 @@ def report(get: Get, start: int, end: int) -> dict[str, Any]:
         "seconds_after_capture_received_it": {
             stage: _delay(window, metric) for stage, metric in STAGES.items()
         },
+        "seconds_until_stored": until_stored(store, start, end) if store else {},
         "least_cpu_time_the_host_was_given": least(given.get("all", {})),
         "least_memory_available_gb": least(memory.get("all", {})),
         "the_broker": _broker(window),
@@ -161,20 +171,9 @@ def report(get: Get, start: int, end: int) -> dict[str, Any]:
         "the_usual_minute_after_a_quarter_hour": _rhythm(minutes, every_s=15 * MINUTE_S, step_s=MINUTE_S),
         "the_usual_five_minutes_by_15_seconds": _rhythm(looks, every_s=5 * MINUTE_S, step_s=LOOK_S),
         "the_slowest_moments_by_15_seconds": slowest(looks),
-        "gaps": {
-            "recorded": _whole(window.total('sum(increase(pmrt_normalizer_rows_total{kind="gap"}[$]))')),
-            "updates_missed": _whole(
-                window.total("sum(increase(pmrt_normalizer_seq_missing_updates_total[$]))")
-            ),
-            "connections_closed": {
-                reason: round(n)
-                for reason, n in sorted(
-                    window.total("sum by (reason) (increase(pmrt_capture_closes_total[$]))", "reason").items()
-                )
-                if round(n)
-            },
-            "minutes_most_closed": _closes(window),
-        },
+        "minutes_over_the_goal": over_the_goal(window),
+        "books_against_polymarkets_own": _books(window),
+        "gaps": why_cut(gaps, start),
         "longest_seconds_the_host_stood_still": _standstills(window),
         "capture_buffer": {
             "most_bytes_waiting": _whole(
@@ -219,6 +218,59 @@ def _lateness(window: Window) -> dict[str, Any]:
         f"minutes_with_over_1_pct_later_than_{LATE_S[-1]}_s": sum(value > 1 for value in minutes.values()),
         "of_minutes": len(minutes),
     }
+
+
+def lost_time(window: Window, gaps: list[dict[str, Any]]) -> dict[str, Any]:
+    """For each lane, how much of the time its books weren't followed, on average: the seconds of
+    all its connections' gaps, of all the seconds they had. And for how long every one of them was down
+    at once, so the lane got nothing."""
+    planned = "(pmrt_capture_connections > 0)[$:1m]"
+    usual = window.total(f"avg by (lane) (avg_over_time({planned}))", "lane")
+    fewest = window.total(f"min by (lane) (min_over_time({planned}))", "lane")
+    out = {}
+    for lane in sorted(usual):
+        spans = [
+            (max(gap["at"], window.start * 1000), min(gap["until"], window.end * 1000))
+            for gap in gaps
+            if gap["kind"] == "session" and _lane(gap["conn"]) == lane
+        ]
+        spans = [(first, last) for first, last in spans if last > first]
+        edges = sorted([(first, 1) for first, _ in spans] + [(last, -1) for _, last in spans])
+        down = dark = 0
+        for (at, step), (after, _) in itertools.pairwise(edges):
+            down += step
+            dark += after - at if down >= fewest[lane] else 0
+        lost = sum(last - first for first, last in spans) / 1000
+        out[f"lane {lane}"] = {
+            "connections": round(usual[lane], 1),
+            "fewest_connections": round(fewest[lane]),
+            "seconds_lost_on_all_of_them": round(lost),
+            "out_of_date_pct": round(100 * lost / usual[lane] / (window.end - window.start), 4),
+            "seconds_with_every_one_down": round(dark / 1000, 1),
+        }
+    return out
+
+
+def _lane(conn: str) -> str:
+    return conn.partition("c")[0].removeprefix("l") or "0"
+
+
+def _days(window: Window, gaps: list[dict[str, Any]]) -> dict[str, Any]:
+    """The lost time of each day (UTC) in the window, and the share of the price changes that came more
+    than 5 seconds after Polymarket's own time on them."""
+    metric, days = "pmrt_normalizer_source_lag_seconds", {}
+    for start in range(window.start // DAY_S * DAY_S, window.end, DAY_S):
+        day = Window(window.get, max(start, window.start), min(start + DAY_S, window.end))
+        late = day.total(
+            f'100 * (1 - sum by (lane) (increase({metric}_bucket{{le=~"5|5.0"}}[$])) '
+            f"/ sum by (lane) (increase({metric}_count[$])))",
+            "lane",
+        )
+        late = {f"lane {lane}": round(share, 3) for lane, share in late.items()}
+        days[utc(start)[:10]] = {
+            lane: lost | {"over_5_s_pct": late.get(lane)} for lane, lost in lost_time(day, gaps).items()
+        }
+    return days
 
 
 def _sockets(window: Window) -> dict[str, Any]:
@@ -368,17 +420,119 @@ def by_step(
     return [round(of(found), 2) if found else None for found in steps]
 
 
-def _closes(window: Window) -> list[dict[str, Any]]:
-    """The minutes in which the most connections closed: all of them at once is the network,
-    the source or the host, not one stalled connection."""
-    by_reason = window.series("sum by (reason) (increase(pmrt_capture_closes_total[1m]))", "reason")
+def read_gaps(store: ClickHouseHttp, start: int, end: int) -> list[dict[str, Any]]:
+    """Every time a connection was cut, from the table that has each one and why, and the updates that
+    were missed. (Prometheus counts them too, but not the first of a reason after a restart.)"""
+    first, last = start * 1000, end * 1000
+    text = store.query(
+        "SELECT kind, if(kind = 'session', intDiv(from_ns, 1000000), ts) AS at, "  # noqa: S608
+        "if(kind = 'session', intDiv(to_ns, 1000000), ts) AS until, "
+        "ifNull(conn, '') AS conn, ifNull(reason, '') AS reason, ifNull(missing, 0) AS missing "
+        f"FROM pm.gaps FINAL WHERE until >= {first} AND at < {last} ORDER BY at, conn FORMAT JSONEachRow"
+    )
+    return [orjson.loads(line) for line in text.splitlines()]
+
+
+def until_stored(store: ClickHouseHttp, start: int, end: int) -> dict[str, Any]:
+    """From Polymarket's own time on an event until ClickHouse had its row, of every row there is: the
+    whole way, with what's late at the source. (What came again after a crash counts from then.)"""
+    took = "greatest(toUnixTimestamp64Milli(_inserted) - ts, 0)"
+    out = {}
+    for table in ("tob", "trades"):
+        rows, times, late = orjson.loads(
+            store.query(
+                f"SELECT count(), quantilesTiming(0.5, 0.9, 0.99)({took}), countIf({took} > {GOAL_S * 1000}) "  # noqa: S608
+                f"FROM pm.{table} WHERE ts >= {start * 1000} AND ts < {end * 1000} "
+                "SETTINGS max_threads = 2 FORMAT JSONCompactEachRow"
+            )
+        )
+        if rows:
+            p50, p90, p99 = (round(ms / 1000, 2) for ms in times)
+            late_pct = round(100 * late / rows, 3)
+            out[table] = {"rows": rows, "p50": p50, "p90": p90, "p99": p99, f"over_{GOAL_S}_s_pct": late_pct}
+    return out
+
+
+def why_cut(gaps: list[dict[str, Any]], start: int) -> dict[str, Any]:
+    """The gaps that began in the window, by reason, and the minutes with the most of them: when many
+    are cut at once it's the network, the source or the host, and not one stalled connection."""
+    began = [gap for gap in gaps if gap["at"] >= start * 1000]
+    cut = [gap | {"seconds": (gap["until"] - gap["at"]) / 1000} for gap in began if gap["kind"] == "session"]
+    reasons: dict[str, list[dict[str, Any]]] = {}
     minutes: dict[int, dict[str, int]] = {}
-    for reason, values in by_reason.items():
-        for t, n in values.items():
-            if round(n):
-                minutes.setdefault(t, {})[reason] = round(n)
+    for gap in cut:
+        reasons.setdefault(gap["reason"], []).append(gap)
+        minute = minutes.setdefault(gap["at"] // 60_000 * 60, {})
+        minute[gap["reason"]] = minute.get(gap["reason"], 0) + 1
     most = sorted(minutes, key=lambda t: -sum(minutes[t].values()))[:5]
-    return [{"at": utc(t), **minutes[t]} for t in sorted(most)]
+    return {
+        "recorded": len(cut),
+        "updates_missed": sum(gap["missing"] for gap in began),
+        "by_reason": {
+            reason: {
+                "gaps": len(found),
+                "usual_seconds": round(median(gap["seconds"] for gap in found), 1),
+                "longest_seconds": round(max(gap["seconds"] for gap in found), 1),
+            }
+            for reason, found in sorted(reasons.items(), key=lambda pair: -len(pair[1]))
+        },
+        "minutes_with_the_most": [{"at": utc(t), **minutes[t]} for t in sorted(most)],
+        "each_of_the_rare_ones": [
+            {
+                "from": datetime.fromtimestamp(gap["at"] / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "connection": gap["conn"],
+                "seconds": round(gap["seconds"], 1),
+                "reason": gap["reason"],
+            }
+            for gap in cut
+            if len(reasons[gap["reason"]]) <= RARE
+        ],
+    }
+
+
+def over_the_goal(window: Window) -> dict[str, list[dict[str, Any]]]:
+    """For each lane, when the slowest hundredth of what came in took over 5 seconds until all its rows
+    were in the broker, for 10 minutes or longer: that's when NormalizerSlow rings."""
+    found = window.series(_quantile(0.99, STAGES["with_all_its_rows_in_the_broker"], "5m"), "lane")
+    return {f"lane {lane}": stretches(values) for lane, values in sorted(found.items())}
+
+
+def stretches(values: dict[int, float]) -> list[dict[str, Any]]:
+    """The times the values stayed over the goal for that long."""
+    out: list[dict[str, Any]] = []
+    now: dict[int, float] = {}
+    for t, value in [*sorted(values.items()), (0, 0.0)]:
+        if value > GOAL_S:
+            now[t] = value
+            continue
+        if now and max(now) - min(now) >= GOAL_FOR_S:
+            minutes = (max(now) - min(now)) // 60
+            out.append(
+                {"from": utc(min(now)), "minutes": minutes, "most_seconds": round(max(now.values()), 1)}
+            )
+        now = {}
+    return out
+
+
+def _books(window: Window) -> dict[str, Any]:
+    """The rebuilt books against what Polymarket says of the same moment: the best prices after every
+    update, and every level whenever it sends a whole book."""
+
+    def compared(metric: str, label: str, same: str) -> dict[str, Any]:
+        counted = window.total(f"sum by ({label}) (increase({metric}[$]))", label)
+        found = {result: round(n) for result, n in counted.items()}
+        total = sum(found.values())
+        return {
+            "compared": total,
+            "the_same_pct": round(100 * found.get(same, 0) / total, 4) if total else None,
+            "different": {k: n for k, n in sorted(found.items()) if k != same and n},
+        }
+
+    checks = 'pmrt_normalizer_book_checks_total{source="message", state="synced"}'
+    return {
+        "best_prices": compared(checks, "outcome", "match"),
+        "every_level": compared("pmrt_normalizer_snapshots_compared_total", "result", "same"),
+    }
 
 
 def _standstills(window: Window) -> list[dict[str, Any]]:
@@ -489,7 +643,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    print(printed(report(http_get(args.prometheus), args.start, args.end)))
+    store = ClickHouseHttp(
+        os.environ.get("CLICKHOUSE_URL", "http://127.0.0.1:8123"),
+        os.environ.get("CLICKHOUSE_USER", "pmrt"),
+        os.environ.get("CLICKHOUSE_PASSWORD", ""),
+        timeout_s=900,  # some days of the top of the book are a billion rows
+    )
+    print(printed(report(http_get(args.prometheus), args.start, args.end, store)))
     return 0
 
 

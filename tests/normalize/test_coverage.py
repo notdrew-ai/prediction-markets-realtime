@@ -58,12 +58,38 @@ def test_a_minute_cut_in_two_by_a_restart_is_counted_whole():
     assert first["id"] == whole["id"]  # one row in the table: the one with more frames
 
 
+def test_updates_that_came_late_and_the_connections_there_are():
+    rows, emit = collect()
+    p = Processor(emit, lane=1)
+    frame(p, T, "l1c000", orjson.dumps([snapshot("a")]))
+    frame(p, T, "l1c001", orjson.dumps([snapshot("b"), snapshot("c")]))
+
+    def update(at: int, late_ms: int) -> None:
+        change_a = change("a", 1, "BUY", "0.4", "1", "", "")
+        frame(p, at, payload=message(at // 1_000_000 - late_ms, change_a))
+
+    update(T + 1 * S, 5_000)
+    update(T + 2 * S, 5_001)
+    saved = orjson.loads(orjson.dumps(p.state(), option=orjson.OPT_NON_STR_KEYS))
+    assert len(saved["receiving"]) == 2  # what the version before this one reads
+    p = Processor(emit, lane=1)
+    p.restore(saved)
+    update(T + 3 * S, 90_000)
+    p.record("l1c001", CONTROL, orjson.dumps({"event": "closed", "reason": "1006"}), T + 4 * S)
+    frame(p, T + 60 * S)
+    p.finish()
+    counted = [
+        (r["frames"], r["updates"], r["updates_late"], r["connections"]) for r in of(rows, "coverage_1m")
+    ]
+    assert counted == [(5, 3, 2, 2), (1, 1, 0, 2)]  # a connection that's down is still one
+
+
 def test_an_older_state_starts_counting_with_its_first_frame():
     rows, emit = collect()
     p = Processor()
     frame(p, T + 1 * S)
     state = orjson.loads(orjson.dumps(p.state(), option=orjson.OPT_NON_STR_KEYS))
-    del state["receiving"]
+    del state["receiving"], state["receiving_updates"]
     after = Processor(emit)
     after.restore(state)
     frame(after, T + 30 * S)
