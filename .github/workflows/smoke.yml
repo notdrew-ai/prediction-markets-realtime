@@ -228,7 +228,7 @@ jobs:
               echo '```json'
               jq '{records, data_records, control_records, sessions, missing_inside_sessions, repeated, span_seconds, against_capture}' "out/verify-$lane.json" 2>/dev/null || echo '{}'
               jq '{lanes, lane, topic, connections, tokens, records_numbered, sink, pending_after_flush, closes}' "out/capture-$lane.json" 2>/dev/null || echo '{}'
-              jq '{records, published, dead_letters, seq_missing_updates, message_match_rate_synced, bba_next_change_match_rate_synced}' "out/normalizer-$lane.json" 2>/dev/null || echo '{}'
+              jq '{records, published, dead_letters, seq_missing_updates, message_match_rate_synced, every_level_check}' "out/normalizer-$lane.json" 2>/dev/null || echo '{}'
               echo '```'
               for f in "out/time-capture-$lane.txt" "out/time-normalizer-$lane.txt"; do
                 echo "$f: $(grep -E 'Percent of CPU|Maximum resident' "$f" 2>/dev/null | tr -s ' \t' ' ' | paste -sd ';')"

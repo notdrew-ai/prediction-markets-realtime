@@ -205,18 +205,103 @@ def test_the_least_cpu_time_it_was_given():
     assert hostreport.least({}) == {}
 
 
-def test_when_the_most_connections_closed():
-    closes = [
-        ({"reason": "1006"}, [0.0] * 10 + [34.2] + [2.0] * 3 + [0.0] * 47),
-        ({"reason": "4000 no PONG"}, [0.0] * 10 + [30.9] + [0.0] * 50),
+class Gaps:
+    """ClickHouse with these gaps: minutes after the start, the connection, why, and how long."""
+
+    def __init__(self, *rows, missing=()):
+        self.rows, self.missing = rows, missing
+
+    def query(self, sql):
+        assert f"at >= {START}000 AND at < {START + 3600}000" in sql
+        rows = [
+            {
+                "kind": "session",
+                "at": int((START + 60 * at) * 1000),
+                "conn": conn,
+                "reason": why,
+                "seconds": s,
+            }
+            for at, conn, why, s in self.rows
+        ]
+        rows += [
+            {"kind": "seq", "at": START * 1000, "conn": None, "reason": "", "missing": n}
+            for n in self.missing
+        ]
+        return "\n".join(json.dumps({"missing": None, "seconds": None} | row) for row in rows)
+
+
+def test_every_gap_has_a_reason_and_they_add_up():
+    store = Gaps(
+        *((10, f"l0c{n:03}", "1006", 1.5) for n in range(34)),
+        *((10.5, f"l1c{n:03}", "4000 no PONG", 30.0 + n) for n in range(9)),
+        (11, "l0c001", "1006", 40.04),
+        (12, "l0c001", "4000 no PONG, packets not read", 49.26),
+        missing=(3, 4),
+    )
+    found = hostreport.report(answers(), START, START + 3600, store)["gaps"]
+    assert found["recorded"] == sum(why["gaps"] for why in found["by_reason"].values()) == 45
+    assert found["updates_missed"] == 7
+    assert found["by_reason"] == {
+        "1006": {"gaps": 35, "usual_seconds": 1.5, "longest_seconds": 40.0},
+        "4000 no PONG": {"gaps": 9, "usual_seconds": 34.0, "longest_seconds": 38.0},
+        "4000 no PONG, packets not read": {"gaps": 1, "usual_seconds": 49.3, "longest_seconds": 49.3},
+    }
+    assert found["minutes_with_the_most"] == [
+        {"at": "2026-12-23T04:38Z", "1006": 34, "4000 no PONG": 9},
+        {"at": "2026-12-23T04:39Z", "1006": 1},
+        {"at": "2026-12-23T04:40Z", "4000 no PONG, packets not read": 1},
     ]
-    report = hostreport.report(answers(pmrt_capture_closes_total=closes), START, START + 3600)
-    assert report["gaps"]["minutes_most_closed"] == [
-        {"at": "2026-12-23T04:38Z", "1006": 34, "4000 no PONG": 31},
-        {"at": "2026-12-23T04:39Z", "1006": 2},
-        {"at": "2026-12-23T04:40Z", "1006": 2},
-        {"at": "2026-12-23T04:41Z", "1006": 2},
+    assert found["each_of_the_rare_ones"] == [
+        {
+            "from": "2026-12-23T04:40:00Z",
+            "connection": "l0c001",
+            "seconds": 49.3,
+            "reason": "4000 no PONG, packets not read",
+        }
     ]
+    assert hostreport.report(answers(), START, START + 3600, Gaps())["gaps"]["by_reason"] == {}
+
+
+def test_the_goal_is_missed_when_it_stays_over_it_for_ten_minutes():
+    slow = ((5, 15), (20, 31), (49, 60))  # minutes; the first is one short
+    values = {START + 60 * i: 9.04 if any(a <= i < b for a, b in slow) else 1.0 for i in range(60)}
+    assert hostreport.stretches(values) == [
+        {"from": "2026-12-23T04:48Z", "minutes": 10, "most_seconds": 9.0},
+        {"from": "2026-12-23T05:17Z", "minutes": 10, "most_seconds": 9.0},
+    ]
+    assert hostreport.stretches({}) == []
+
+
+def test_books_are_compared_with_polymarkets_own():
+    report = hostreport.report(
+        answers(
+            pmrt_normalizer_book_checks_total=[({"outcome": "match"}, [2_000_000.0])],
+            pmrt_normalizer_snapshots_compared_total=[
+                ({"result": "same"}, [9_999.0]),
+                ({"result": "sizes differ"}, [1.0]),
+                ({"result": "levels missing"}, [0.0]),
+            ],
+        ),
+        START,
+        START + 3600,
+    )
+    assert report["books_against_polymarkets_own"] == {
+        "best_prices": {"compared": 2_000_000, "the_same_pct": 100.0, "different": {}},
+        "every_level": {"compared": 10_000, "the_same_pct": 99.99, "different": {"sizes differ": 1}},
+    }
+
+
+def test_a_long_window_is_asked_for_in_pieces():
+    asked = []
+
+    def get(path, params):
+        asked.append((params["start"], params["end"]))
+        values = [[t, "1"] for t in range(params["start"], params["end"] + 1, params["step"])]
+        assert len(values) <= hostreport.MOST_POINTS
+        return [{"metric": {}, "values": values}]
+
+    values = hostreport.Window(get, START, START + 14 * 86_400).series("up")["all"]
+    assert len(asked) == 3 and len(values) == 14 * 1_440 + 1
 
 
 def test_a_host_that_stood_still_shows_in_the_time_between_two_looks():

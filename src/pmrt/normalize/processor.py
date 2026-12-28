@@ -12,6 +12,9 @@ the new total size; 0 removes the level). Two independent checks run on each one
   message, 99.53% per entry), and ``best_bid_ask`` events arrive just before the change
   they describe (live: 100% against the book after the token's next change).
 
+A third compares every level: when Polymarket sends a whole book with the epoch and number the
+rebuilt one is at, the two must be the same.
+
 Derived events (``derived``) go to ``emit``: trades; top-of-book changes, once per
 message; depth at the end of each minute in which a token changed; every book every
 15 minutes, and every token's liquidity and last trade on the hour; what was received,
@@ -107,6 +110,7 @@ class Processor:
         self.seq: Counter[str] = Counter()
         self.missing = 0
         self.check: Counter[str] = Counter()
+        self.levels: Counter[str] = Counter(dict.fromkeys(LEVELS, 0))  # snapshots against rebuilt books
         self.empty_forms: Counter[str] = Counter()  # how empty sides are written, to learn the convention
         # Bounded: a service runs for weeks. Lifecycle events reach every connection within
         # seconds, so recent markets are enough to keep one of each.
@@ -521,7 +525,7 @@ class Processor:
             self.evicted.pop(asset, None)  # subscribed again
         elif ts is not None:
             self._roll(track, ts)
-        book = track.book
+        book, rebuilt = track.book, None
         epoch, seq = _epoch(event.get("epoch")), as_int(event.get("seq"))
         if book.seq is None:
             self.seq["snapshot_first"] += 1
@@ -533,7 +537,11 @@ class Processor:
             self.seq["snapshot_behind"] += 1
         else:
             self.seq["snapshot_same"] += 1
+            if seq == book.seq:
+                rebuilt = book.bids, book.asks
         self.counts["bad_levels"] += book.load(event.get("bids") or [], event.get("asks") or [])
+        if rebuilt is not None:
+            self.levels[_levels_against(rebuilt, (book.bids, book.asks))] += 1
         book.epoch, book.seq = epoch, seq
         self.asset_conn[asset] = conn
         self.unsynced.discard(asset)
@@ -845,6 +853,7 @@ class Processor:
             "seq_missing_updates": self.missing,
             "late_price_changes": self._late_summary(),
             "seq_in_order_share": round(self.seq["in_order"] / checked, 6) if checked else None,
+            "every_level_check": dict(self.levels),
             "best_bid_ask_check": dict(sorted(self.check.items())),
             "change_match_rate_synced": rate("change.synced"),
             "message_match_rate_synced": rate("message.synced"),
@@ -873,6 +882,18 @@ def _spread(values: list[int]) -> dict[str, float] | None:
 
 
 LATE_MS = 10_000  # a price change received this long after its own timestamp counts as late
+LEVELS = ("same", "sizes differ", "levels missing", "levels too many", "other levels")
+
+
+def _levels_against(ours: tuple[dict[int, float], ...], theirs: tuple[dict[int, float], ...]) -> str:
+    """How a rebuilt book compares with Polymarket's own of the same moment, level by level."""
+    if ours == theirs:
+        return "same"
+    missing = any(b.keys() - a.keys() for a, b in zip(ours, theirs, strict=True))
+    too_many = any(a.keys() - b.keys() for a, b in zip(ours, theirs, strict=True))
+    if missing and too_many:
+        return "other levels"
+    return "levels missing" if missing else "levels too many" if too_many else "sizes differ"
 
 
 def _levels(side: Any) -> Any:

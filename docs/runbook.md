@@ -178,6 +178,8 @@ change. Either updates are being missed or the book logic has a bug.
 
 - Look for seq gaps (`pmrt_normalizer_seq_missing_updates_total`) and recent deploys.
 - A replay check (`python -m pmrt.normalize.check`) compares every book in detail.
+- `measure` says how many whole books from Polymarket were the same on every level, and how the others differ
+  (`books_against_polymarkets_own`, [ADR 0038](adr/0038-every-level.md)).
 
 ## BooksUnsynced
 

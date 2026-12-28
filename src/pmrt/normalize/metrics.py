@@ -52,6 +52,13 @@ class NormalizerCollector(Collector):
         yield book_checks(dict(p.check))
         yield by_label(
             CounterMetricFamily,
+            "pmrt_normalizer_snapshots_compared",
+            "Whole books from Polymarket against the rebuilt one at the same epoch and number, by result",
+            "result",
+            dict(p.levels),  # every result from the start, so the first of a kind is seen as an increase
+        )
+        yield by_label(
+            CounterMetricFamily,
             "pmrt_normalizer_late_price_changes",
             "Price changes received more than 10 s after their own timestamp, by connection",
             "conn",
