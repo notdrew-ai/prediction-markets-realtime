@@ -102,7 +102,8 @@ docker compose exec -T clickhouse du -s --block-size=1MB /var/lib/clickhouse/bac
   awk '{printf "%.3f\n", $1 / 1000; n++} END {if (!n) print "none"}' || true
 df -B 1GB --output=size,used,avail,pcent / | awk 'NR == 2 {print "The whole disk: " $2 " of " $1 " GB used (" $4 ")"}'
 
-for check in soccer prices; do # against Polymarket's list, and its price history
+# Against Polymarket's list of what's coming, its price history, and its list of what closed yesterday
+for check in soccer prices missed; do
   printf '\n'
   docker compose exec -T sink python -m "pmrt.$check" || echo "Couldn't compare with Polymarket."
 done
