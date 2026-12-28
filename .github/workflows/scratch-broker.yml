@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [as it is, on the disk first]
+        mode: [the server's own way there]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -40,6 +40,12 @@ jobs:
           echo "== what rpk says about the flag"
           docker run --rm --entrypoint rpk "$image" redpanda start --help > help.txt 2>&1 || true
           grep -iE "fsync|--mode" help.txt || true
+          echo "== first as the server runs it now: the topics are made in development mode"
+          docker compose up -d --wait --no-deps redpanda
+          topic() { docker compose exec -T redpanda bash -c 'rpk topic describe pm.raw.v1 -c -X brokers=127.0.0.1:9092 -X user="$KAFKA_SASL_USERNAME" -X pass="$KAFKA_SASL_PASSWORD" -X sasl.mechanism=SCRAM-SHA-256' | grep -i -E "write.caching|flush"; }
+          topic
+          (set -a; source ./.env; set +a; uv run --no-sync python scratch/broker_acks.py 3)
+          echo "== then the deploy: new flags, the same data"
           if [ "$MODE" != "as it is" ]; then
             sed -i 's/^      - --check=false$/      - --check=false\n      - --unsafe-bypass-fsync=false/' compose.yaml
             python3 - <<'P'
@@ -52,6 +58,7 @@ jobs:
           fi
           git diff | cat
           docker compose up -d --wait --no-deps redpanda
+          topic
           echo "== how it runs"
           docker compose top redpanda > top.txt || true
           grep -o "redpanda redpanda --redpanda-cfg.*" top.txt || true
