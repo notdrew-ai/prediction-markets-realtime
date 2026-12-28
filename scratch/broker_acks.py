@@ -60,8 +60,12 @@ for n in range(ROUNDS):
         if error is None:
             acked[message.offset()] = time.monotonic()
             took.append(time.monotonic() - sent)
-        elif error.fatal():
-            broke.append(error.name())
+
+    def hear(seconds):
+        try:
+            producer.poll(seconds)
+        except KafkaException as exc:  # it raises a fatal error once, and then never sends again
+            broke.append(exc.args[0].name())
 
     kill_at, kill = time.monotonic() + 6 + random.random() * 3, None
     while kill is None or kill.poll() is None:  # it goes on until the broker is gone
@@ -74,8 +78,8 @@ for n in range(ROUNDS):
         except BufferError:
             pass
         while time.monotonic() < sent + 0.04:
-            producer.poll(0.002)
-    producer.poll(0.1)
+            hear(0.002)
+    hear(0.1)
     before = {offset for offset, at in acked.items()}
     compose("up", "-d", "--wait", "--no-deps", "redpanda")
     high = end()
@@ -88,8 +92,9 @@ for n in range(ROUNDS):
         except KafkaException as exc:
             broke.append(exc.args[0].name())
             break
-        producer.poll(0.1)
-    producer.flush(10)
+        hear(0.1)
+    for _ in range(50):
+        hear(0.1)
     lost_in.append(lost)
     print(f"kill {n + 1}: answered for {len(before)}, lost {lost} of them; the producer: {broke[0] if broke else 'goes on'}", flush=True)
 took = sorted(took)
