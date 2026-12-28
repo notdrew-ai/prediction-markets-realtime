@@ -813,6 +813,26 @@ def test_the_report_reads_the_gaps_of_its_window():
     ]
 
 
+def test_the_report_says_how_long_rows_take_until_they_are_stored():
+    ch = clickhouse()
+    apply_schema(ch)
+    tag, now = uuid.uuid4().hex[:8], int(time.time() * 1000)
+    start = now // 1000 - 3000  # a time of its own, on whatever is there
+    before = hostreport.until_stored(ch, start, start + 10).get("tob", {"rows": 0})["rows"]
+    book = Book(f"a-{tag}")
+    book.epoch = "e"
+    book.load([{"price": "0.4", "size": "5"}], [])
+    rows = []
+    for seq in range(200):
+        book.seq = seq
+        rows.append(orjson.dumps(derived.tob(f"m-{tag}", book, start * 1000 + seq)))
+    ch.insert("pm.tob", rows)
+    found = hostreport.until_stored(ch, start, start + 10)["tob"]
+    assert found["rows"] == before + 200
+    assert found["p99"] == 30.0  # quantilesTiming goes up to half a minute; these took 50
+    assert found["over_5_s_pct"] == 100.0
+
+
 def dead_lettered(raw_topic: str) -> list[bytes]:
     from confluent_kafka import Consumer
 

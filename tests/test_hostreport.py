@@ -212,6 +212,9 @@ class Gaps:
         self.rows, self.missing = rows, missing
 
     def query(self, sql):
+        if "quantilesTiming" in sql:
+            assert f"ts >= {START}000 AND ts < " in sql
+            return "[0,[null,null,null],0]\n" if "pm.trades" in sql else "[2000,[710,990,5204.5],25]\n"
         assert f"until >= {START}000 AND at < " in sql
         empty = {"kind": "session", "conn": "", "reason": "", "missing": 0}
         rows = [
@@ -255,6 +258,13 @@ def test_every_gap_has_a_reason_and_they_add_up():
         }
     ]
     assert hostreport.report(answers(), START, START + 3600, Gaps())["gaps"]["by_reason"] == {}
+
+
+def test_how_long_it_takes_until_a_row_is_stored():
+    report = hostreport.report(answers(), START, START + 3600, Gaps())
+    assert report["seconds_until_stored"] == {
+        "tob": {"rows": 2000, "p50": 0.71, "p90": 0.99, "p99": 5.2, "over_5_s_pct": 1.25}
+    }
 
 
 def test_lost_time_is_counted_over_all_connections():

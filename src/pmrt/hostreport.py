@@ -163,6 +163,7 @@ def report(get: Get, start: int, end: int, store: ClickHouseHttp | None = None) 
         "seconds_after_capture_received_it": {
             stage: _delay(window, metric) for stage, metric in STAGES.items()
         },
+        "seconds_until_stored": until_stored(store, start, end) if store else {},
         "least_cpu_time_the_host_was_given": least(given.get("all", {})),
         "least_memory_available_gb": least(memory.get("all", {})),
         "the_broker": _broker(window),
@@ -432,6 +433,26 @@ def read_gaps(store: ClickHouseHttp, start: int, end: int) -> list[dict[str, Any
     return [orjson.loads(line) for line in text.splitlines()]
 
 
+def until_stored(store: ClickHouseHttp, start: int, end: int) -> dict[str, Any]:
+    """From Polymarket's own time on an event until ClickHouse had its row, of every row there is: the
+    whole way, with what's late at the source. (What came again after a crash counts from then.)"""
+    took = "greatest(toUnixTimestamp64Milli(_inserted) - ts, 0)"
+    out = {}
+    for table in ("tob", "trades"):
+        rows, times, late = orjson.loads(
+            store.query(
+                f"SELECT count(), quantilesTiming(0.5, 0.9, 0.99)({took}), countIf({took} > {GOAL_S * 1000}) "  # noqa: S608
+                f"FROM pm.{table} WHERE ts >= {start * 1000} AND ts < {end * 1000} "
+                "SETTINGS max_threads = 2 FORMAT JSONCompactEachRow"
+            )
+        )
+        if rows:
+            p50, p90, p99 = (round(ms / 1000, 2) for ms in times)
+            late_pct = round(100 * late / rows, 3)
+            out[table] = {"rows": rows, "p50": p50, "p90": p90, "p99": p99, f"over_{GOAL_S}_s_pct": late_pct}
+    return out
+
+
 def why_cut(gaps: list[dict[str, Any]], start: int) -> dict[str, Any]:
     """The gaps that began in the window, by reason, and the minutes with the most of them: when many
     are cut at once it's the network, the source or the host, and not one stalled connection."""
@@ -626,6 +647,7 @@ def main(argv: list[str] | None = None) -> int:
         os.environ.get("CLICKHOUSE_URL", "http://127.0.0.1:8123"),
         os.environ.get("CLICKHOUSE_USER", "pmrt"),
         os.environ.get("CLICKHOUSE_PASSWORD", ""),
+        timeout_s=900,  # some days of the top of the book are a billion rows
     )
     print(printed(report(http_get(args.prometheus), args.start, args.end, store)))
     return 0
