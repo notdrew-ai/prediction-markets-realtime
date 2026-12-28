@@ -1,0 +1,64 @@
+name: Scratch (what the broker loses when it's killed)
+on:
+  push:
+    branches: [scratch/broker-acks]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  kill:
+    name: kill (${{ matrix.mode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [as it is, on the disk first]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv sync --frozen --no-dev
+      - name: Passwords and the broker
+        run: |
+          umask 077
+          {
+            echo "KAFKA_SASL_USERNAME=pmrt"
+            echo "KAFKA_SASL_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_USER=pmrt"
+            echo "CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_GRAFANA_PASSWORD=$(openssl rand -hex 24)"
+            echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 24)"
+          } > .env
+          docker compose pull -q redpanda
+          echo "== the image's own configuration"
+          docker compose run --rm --no-deps -T --entrypoint cat redpanda /etc/redpanda/redpanda.yaml
+          echo "== what rpk says about the flag"
+          docker compose run --rm --no-deps -T --entrypoint rpk redpanda redpanda start --help 2>&1 | grep -iE "fsync|mode|cache" || true
+          if [ "$MODE" != "as it is" ]; then
+            sed -i 's/^      - --check=false$/      - --check=false\n      - --unsafe-bypass-fsync=false/' compose.yaml
+            python3 - <<'P'
+          p = "docker/redpanda/start.sh"
+          s = open(p).read()
+          old = "rpk cluster config set enable_sasl true >/dev/null\n"
+          assert s.count(old) == 1
+          open(p, "w").write(s.replace(old, old + "rpk cluster config set write_caching_default false >/dev/null\n"))
+          P
+          fi
+          git diff | cat
+          docker compose up -d --wait --no-deps redpanda
+          echo "== how it runs"
+          docker compose top redpanda | grep -o "redpanda redpanda --redpanda-cfg.*" | head -n 1
+          docker compose exec -T redpanda bash -c 'for p in write_caching_default raft_replica_max_flush_delay_ms raft_replica_max_pending_flush_bytes; do echo "$p: $(rpk cluster config get $p)"; done'
+      - name: Kill it
+        run: |
+          set -a; source ./.env; set +a
+          uv run --no-sync python scratch/broker_acks.py 20
+      - name: What it says itself
+        if: always()
+        run: docker compose logs --no-color redpanda | grep -v "Unknown property\|Client auth" | tail -n 40 | cut -c1-300
