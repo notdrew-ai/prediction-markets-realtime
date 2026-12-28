@@ -113,7 +113,9 @@ the disk answered, and what went wrong (`python -m pmrt.hostreport`). `profile` 
 name shows where it spends its time right now, and in which threads, and `profile network` where
 packets get lost on the way to capture. `data` counts what's stored:
 how complete each of the last days is, how many resolved markets the analysis can use, and where
-their results came from.
+their results came from. Then it compares the store with Polymarket: how many of the soccer markets it
+lists for the next 6 days have a book (`pmrt.soccer`), and how close the one query's price is to its
+price history (`pmrt.prices`).
 
 From your PC instead, for example if GitHub is down:
 

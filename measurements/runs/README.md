@@ -92,3 +92,7 @@ What each run that the docs link to printed ([ADR 0030](../../docs/adr/0030-what
 | [52312924700](52312924700.md) | Server: measure 2026-12-27T18:00Z 11 | 2026-12-28 14:19 UTC, 1 minute | success |
 | [52313964864](52313964864.md) | Server: measure 2026-12-26T00:00Z 53 | 2026-12-28 14:37 UTC, 1 minute | success |
 | [52313990294](52313990294.md) | Server: data | 2026-12-28 14:38 UTC, 1 minute | success |
+| [52345332288](52345332288.md) | Scratch (soccer's totals and spreads) | 2026-12-28 17:15 UTC, 3 minutes | success |
+| [52346828825](52346828825.md) | Scratch (what the price in the history is) | 2026-12-28 17:23 UTC, 4 minutes | success |
+| [52352085768](52352085768.md) | Scratch (load test, soccer's totals and spreads) | 2026-12-28 17:53 UTC, 108 minutes | success |
+| [52355390859](52355390859.md) | Scratch (what soccer lists of totals and spreads) | 2026-12-28 18:12 UTC, 5 minutes | success |

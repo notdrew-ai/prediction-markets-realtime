@@ -1,16 +1,18 @@
 # Prediction Markets Realtime
 
-**The question:** a week out, Polymarket's "Will this team win?" soccer markets were priced
-around 47%, and those teams won only 18–35% of the time
-([my first project](https://github.com/notdrew-ai/prediction-markets-pipeline#results) found
-that). Do thin order books explain it? When hardly anyone is quoting, the price on the screen
+**The question:** a week before kickoff, Polymarket's soccer totals, spreads and team totals that
+were priced 40–50% won only 23–33% of the time. Its "Will this team win?" markets in that range came
+within 5 points ([my first project](https://github.com/notdrew-ai/prediction-markets-pipeline#results)
+found that). Do thin order books explain it? When hardly anyone is quoting, the price on the screen
 can be the middle of a wide gap that nobody trades in.
 
-A daily snapshot of prices can't tell. It takes the order books as they were, a week before
-each match. So this platform captures them live, 24/7: every market with $1,000 traded, and
-every soccer match from the day it's listed. It rebuilds the books, keeps what the answer needs
-for good, and proves that it lost nothing on the way. The analysis comes once there's about a
-month of data.
+My first project can't tell. It saves each market's best bid and ask once a day, and only once $1,000
+has been traded. A week before a match, hardly any of these markets have. So this platform captures
+the order books live, 24/7: every market once it has traded $1,000, which it looks up every 5
+minutes, and in soccer, whatever they've traded, match winners from the day they're listed and totals
+and spreads from 8 days before kickoff ([ADR 0033](docs/adr/0033-soccer-totals-and-spreads.md)). It
+rebuilds the books, keeps what the answer needs for good, and proves that it loses nothing that it
+received. The analysis comes once there's about a month of data.
 
 **What it is:** WebSocket capture → broker → stream processing → tick store, with replay,
 checkpoints, monitoring, phone alerts and a chaos test, on a small server for $11.95 a month
@@ -93,7 +95,7 @@ flowchart LR
 
 ## How I built this
 
-My first project, a [daily Polymarket pipeline](https://github.com/notdrew-ai/prediction-markets-pipeline), left the question at the top of this page, and a once-a-day snapshot can't see order books. So this platform captures them live and loses nothing it receives, and it proves that with measurements instead of claims.
+My first project, a [daily Polymarket pipeline](https://github.com/notdrew-ai/prediction-markets-pipeline), left the question at the top of this page. It can't answer it: it looks once a day, and only at markets that have traded $1,000. So this platform captures the order books live and loses nothing it receives, and it proves that with measurements instead of claims.
 
 I built it with Claude (Anthropic's AI), which wrote most of the code, tests and docs. I owned the what and the why: the goal, the rules, the big calls, and the sign-off on every change. The design decisions and their reasoning are in [docs/adr](docs/adr).
 

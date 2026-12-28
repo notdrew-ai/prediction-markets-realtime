@@ -24,7 +24,7 @@ costs, and the measurement behind it. Numbers link to what the run they come fro
 | [0016](0016-paid-vps.md) | A small paid VPS (Contabo, $11.95 a month), after Oracle's free tier stayed full |
 | [0017](0017-lanes.md) | Lanes: the markets split by a hash of their id, each slice with its own capture, raw topic and normalizer |
 | [0018](0018-approved-deploys.md) | Deploys run from GitHub Actions, each one approved on a phone, with a key that can do nothing else |
-| [0019](0019-soccer-from-listing.md) | Soccer's match-winner markets are captured from the day they're listed, whatever their volume |
+| [0019](0019-soccer-from-listing.md) | Soccer's match-winner markets are captured from the day they're listed, whatever their volume (superseded by 0033) |
 | [0020](0020-kept-for-analysis.md) | Hourly liquidity and the books from before markets end are kept for good, the rest for less, to fit the disk |
 | [0021](0021-reading-in-rounds.md) | Capture reads its connections together, every 10 ms, with a WebSocket reader written in C |
 | [0022](0022-completeness.md) | How complete each day is, per lane, counted from the data and kept next to it |
@@ -38,3 +38,5 @@ costs, and the measurement behind it. Numbers link to what the run they come fro
 | [0030](0030-what-a-run-printed.md) | What the linked runs printed is kept in the repo, because GitHub deletes them after 90 days |
 | [0031](0031-a-cpu-for-the-card.md) | One CPU of the server only takes packets in, because what arrives while it is busy is lost |
 | [0032](0032-deploys-wait.md) | A deploy restarts nothing around a quarter hour, when the books are stored |
+| [0033](0033-soccer-totals-and-spreads.md) | Soccer's totals and spreads are captured from listing too, because they're the ones whose prices miss |
+| [0034](0034-the-price-of-the-history.md) | The one query has the price of Polymarket's own history, with an empty side as 0 or $1 |

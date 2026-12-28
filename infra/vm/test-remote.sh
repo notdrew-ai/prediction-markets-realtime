@@ -108,6 +108,8 @@ case "\$*" in
   *--health) echo '{"ntfy": {"sent": 2, "failed": 0, "dropped": 0}, "heartbeat": {"sent": 9, "failed": 0}}' ;;
   *"pmrt.hostreport --start 2026-12-23T00:00Z --hours 5") echo '{"frames_a_second": {}}' ;;
   *"exec -T clickhouse "*) read -r line; read -r line && echo "asked: \$line" ;;
+  *"exec -T sink python -m pmrt.soccer") echo "soccer: compared" ;;
+  *"exec -T sink python -m pmrt.prices") echo "prices: Polymarket doesn't answer" >&2; exit 1 ;;
   *"exec -T capture "*missing-results.json) cat >$WORK/missing ;;
   *"exec -T capture"*" cat "*) cat /proc/net/snmp /proc/net/netstat ;;
   *"run --rm -T restore") echo "Every table is the same as when it was backed up." ;;
@@ -207,6 +209,8 @@ EOF
   check "and what TCP makes of the packets capture gets" 0 "TCP in capture: " cat "$WORK/packets"
   check "data asks ClickHouse how complete each day is" 0 "How complete each day (UTC) is" ask data
   check "and shows what it answers" 0 "asked: SELECT" ask data
+  check "data compares soccer's markets with Polymarket's list" 0 "soccer: compared" ask data
+  check "and goes on when Polymarket doesn't answer" 0 "Couldn't compare with Polymarket." ask data
 
   echo "== Where alerts go"
   check "a drill stops nothing until both are set" refused "nothing was stopped" ask drill
