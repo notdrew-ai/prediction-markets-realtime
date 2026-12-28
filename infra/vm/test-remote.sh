@@ -151,6 +151,16 @@ EOF
   echo "== What the key can do"
   check "status names the deployed commit" 0 "first" ask status
   check "status counts the heartbeats" 0 "Heartbeats sent: 9, 0 failed" ask status
+  # What `last` says on the server, newest first: it starts, and before that it was shut down, or not
+  now='reboot   system boot  6.8.0-90-generic 2026-12-26T14:21:03+00:00   still running'
+  printf '#!/bin/sh\ncat %s\n' "$WORK/last" >/usr/local/sbin/last
+  chmod +x /usr/local/sbin/last
+  printf '%s\n' "$now" 'shutdown system down  6.8.0-90-generic 2026-12-26T14:20:05+00:00 - 2026-12-26T14:21:03+00:00  (00:00)' >"$WORK/last"
+  chmod 644 "$WORK/last"
+  check "status says when the server started, and that it was shut down before" 0 \
+    "Last start: 2026-12-26 14:21 UTC, after a clean shutdown" ask status
+  printf '%s\n' "$now" 'reboot   system boot  6.8.0-90-generic 2026-12-21T09:00:00+00:00 - 2026-12-26T14:21:03+00:00  (5+05:21)' >"$WORK/last"
+  check "or that it wasn't" 0 "without a shutdown before it" ask status
   check "deploy moves to the latest main" 0 "Deploying ${first:0:7}" ask deploy
   check "the checkout is at the latest main" 0 "$second" git -C /opt/pmrt rev-parse HEAD
   check "deploy built the services' one image" 0 "build capture" cat "$WORK/docker-calls"

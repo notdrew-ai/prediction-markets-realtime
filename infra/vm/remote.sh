@@ -61,6 +61,15 @@ access() { # who runs this, who can log in, and whether updates install themselv
   echo "Automatic security updates: $updates, last run $ran. Waiting for a reboot: $reboot"
 }
 
+last_start() { # and whether a shutdown came before it: a power cut leaves no record of one
+  local starts
+  starts=$(TZ=UTC last -x --time-format iso reboot shutdown 2>/dev/null | head -n 2) || true
+  [[ $starts == reboot* ]] || return 0
+  awk 'NR == 1 {printf "Last start: %s UTC, ", substr($5, 1, 10) " " substr($5, 12, 5)}
+    NR == 2 {how = $1 == "shutdown" ? "after a clean shutdown" : "without a shutdown before it"}
+    END {print how ? how : "its first"}' <<<"$starts"
+}
+
 phone() { # what the alert log has sent since it started: counts only
   docker compose --profile monitoring exec -T alertlog python -m pmrt.alertlog --health 2>/dev/null |
     jq -r '"Sent to the phone: " + (if .ntfy then "\(.ntfy.sent), \(.ntfy.failed + .ntfy.dropped) failed" else "off (no NTFY_TOPIC)" end),
@@ -73,6 +82,7 @@ status() {
   cd "$DIR"
   echo "Commit: $(git log -1 --format='%h, %cs: %s')"
   echo "Server: $(uptime -p), load$(uptime | sed 's/.*load average://')"
+  last_start
   df -h / | awk 'NR == 2 {print "Disk: " $3 " of " $2 " used (" $5 ")"}'
   access
   docker compose --profile monitoring --profile lanes ps --format 'table {{.Service}}\t{{.Status}}'
