@@ -69,7 +69,10 @@ print("a closed one's volume and status", {k: closedm[0].get(k) for k in ("volum
 four, _, _ = pages(closed="false", tag_id=100350, sports_market_types=KINDS, end_date_min=iso(now), end_date_max=iso(now + timedelta(days=8)))
 wins, _, _ = pages(closed="false", tag_id=100350, sports_market_types="moneyline", end_date_min=iso(now), end_date_max=iso(now + timedelta(days=8)))
 other, _, _ = pages(8, closed="false", volume_num_min=1000)
-groups = {"four": four, "match winner": wins, "others, traded $1,000": [m for m in other if m.get("sportsMarketType") is None]}
+every, n, s = pages(400, closed="false", tag_id=100350, end_date_min=iso(now - timedelta(hours=6)), end_date_max=iso(now + timedelta(days=8)))
+print("all of soccer in the window", len(every), "markets", n, "pages", s, "s", Counter(m.get("sportsMarketType") for m in every).most_common(40))
+rest = [m for m in every if m.get("sportsMarketType") not in (*KINDS, "moneyline")]
+groups = {"soccer, other kinds": rest, "four": four, "match winner": wins, "others, traded $1,000": [m for m in other if m.get("sportsMarketType") is None]}
 first = {}
 for name, rows in groups.items():
     for m in rows:
@@ -85,7 +88,7 @@ for t, b in have.items():
 print("shapes", dict(shape))
 
 mark = now.replace(minute=0, second=0, microsecond=0)
-mark = mark.replace(hour=12 if mark.hour >= 12 else 0)
+mark = mark.replace(hour=0) if mark.hour >= 12 else mark.replace(hour=12) - timedelta(days=1)  # the last bucket that is over
 print("the 12-hour mark", mark)
 still = defaultdict(list)
 for t, b in have.items():
@@ -99,6 +102,18 @@ sample = [(k, t) for k, v in still.items() for t in rng.sample(v, min(60, len(v)
 with ThreadPoolExecutor(4) as pool:
     got = list(pool.map(lambda kt: history(kt[1]), sample))
 after = books([t for _, t in sample])
+for want in ("empty", "no bid", "both, wider"):
+    for (k, t), h in zip(sample, got):
+        if k[1] == want and isinstance(h, list) and h:
+            print("a history,", k, "bid and ask now", top(have[t]), [(p["timestamp"], p["price"], p.get("resolution_seconds")) for p in h[-4:]])
+            break
+empties = [t for t, b in have.items() if top(b) == (None, None)]
+print("empty books", len(empties), Counter(first[t][0] for t in empties))
+said = Counter()
+for t in empties[:80]:
+    h = history(t)
+    said["http %s" % h if isinstance(h, int) else "no history" if not h else "latest %s" % h[-1]["price"]] += 1
+print("what the Data API says of them", said.most_common(12))
 res, off, latest_res = defaultdict(Counter), defaultdict(list), defaultdict(Counter)
 for (k, t), h in zip(sample, got):
     bid, ask = top(have[t])
