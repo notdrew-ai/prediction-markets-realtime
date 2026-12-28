@@ -40,6 +40,7 @@ log = logging.getLogger(__name__)
 
 URL = f"{measure.GAMMA_URL}{measure.MARKETS_PATH}"
 ASK = 100  # ids per request, the most Gamma takes
+PATIENCE: dict[str, Any] = {"timeout_s": 10.0, "attempts": 2}  # with each request
 GIVE_UP_S = 30 * 86_400  # a market that left the listing and never closed isn't asked for longer
 MISSING = "missing-results.json"  # a list of market ids, next to the markets waited for
 
@@ -89,9 +90,7 @@ class ResultRecorder:
         self.sink = sink
         self.session = session
         self.path = path
-        self.get_json = get_json or (
-            lambda url, params: measure.http_get_json(url, params, timeout_s=10.0, attempts=2)
-        )
+        self.get_json = get_json or (lambda url, params: measure.http_get_json(url, params, **PATIENCE))
         self.clock = clock
         self.lanes, self.lane = lanes, lane
         self.waiting = _load(path, lanes, lane)  # market id -> when it left the listing, 0 while it's in it

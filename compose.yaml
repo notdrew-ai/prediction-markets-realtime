@@ -90,7 +90,9 @@ services:
       - capture-state:/var/lib/pmrt
     ports:
       - "127.0.0.1:9108:9108" # Prometheus metrics, host only
-    stop_grace_period: 90s # time to flush what's in flight
+    # Time to flush what's in flight, up to a minute. It has to be less than the 90 s that systemd gives
+    # Docker itself: a container that outlives Docker is stopped by the next one, and stays stopped
+    stop_grace_period: 75s
     restart: unless-stopped
 
   normalizer: &normalizer # lane 0
@@ -109,7 +111,7 @@ services:
       - normalizer-state:/var/lib/pmrt # the checkpoint, so a restart doesn't replay 6 hours
     ports:
       - "127.0.0.1:9109:9109"
-    stop_grace_period: 90s
+    stop_grace_period: 75s
     restart: unless-stopped
 
   capture-lane1: # lane 1 of 2: LANES=2 and the "lanes" profile

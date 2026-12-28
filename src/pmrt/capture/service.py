@@ -8,13 +8,14 @@ any of them: split across two connections, each update arrived twice (measured
 Connections hold at most 494 tokens, under the ~500 where the source stops sending
 books.
 
-Every ``refresh_s`` the universe is listed again. New markets go to the connection
-with the most room (or a new one), and markets that closed are unsubscribed, all on
-the open sockets, with one message each. Given the last listing (``cached``), the service connects from it
-without waiting for a new one, and lists again at once (see ``universe_cache``). Given
-the connections' last token lists too (``cached_plan``), it opens the same connections
-with the same tokens, so a restart moves none of them. After every listing it applies,
-it reports the listing and the plan (``on_planned``), so they can be saved together.
+Every ``refresh_s`` the universe is listed again, however long the last listing took. New
+markets go to the connection with the most room (or a new one), and markets that closed are
+unsubscribed, all on the open sockets, with one message each. Given the last listing
+(``cached``), the service connects from it without waiting for a new one, and lists again at
+once (see ``universe_cache``). Given the connections' last token lists too (``cached_plan``),
+it opens the same connections with the same tokens, so a restart moves none of them. After
+every listing it applies, it reports the listing and the plan (``on_planned``), so they can be
+saved together.
 
 All connections share one thread, which sleeps ``pause_s`` between rounds of reading.
 Handled one at a time, as it arrives, every frame wakes this process and costs a few system
@@ -135,7 +136,12 @@ class CaptureService:
             universe = self.cached  # reconnect now; the fresh listing follows at once
             self.started_from_cache, first_refresh_s = True, 0.0
         else:
-            universe = await asyncio.to_thread(self.fetch_universe)
+            try:
+                universe = await asyncio.to_thread(self.fetch_universe)
+            except Exception:
+                if stop.is_set():  # that's why it ended
+                    return
+                raise
         markets = Markets.from_universe(universe)
         shards = self._resumable(self.cached_plan) if self.started_from_cache else None
         self.resumed_plan = shards is not None
@@ -241,22 +247,26 @@ class CaptureService:
         while not stop.is_set():
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), timeout=wait_s)
-            wait_s = self.refresh_s
             if stop.is_set():
                 return
+            began = time.monotonic()
             try:
                 universe = await asyncio.to_thread(self.fetch_universe)
                 markets = Markets.from_universe(universe)
             except Exception:  # a failed listing keeps the current universe
+                if stop.is_set():  # and one that ended because of that is no failure
+                    return
                 log.exception("universe refresh failed; keeping the current one")
-                continue
-            if not markets.tokens:
-                log.warning("universe refresh returned no markets; keeping the current one")
-                continue
-            change = self.apply(markets, stop)
-            self._planned(universe)
-            self.refreshes += 1
-            log.info("universe refreshed: %s", change)
+            else:
+                if markets.tokens:
+                    change = self.apply(markets, stop)
+                    self._planned(universe)
+                    self.refreshes += 1
+                    log.info("universe refreshed: %s", change)
+                else:
+                    log.warning("universe refresh returned no markets; keeping the current one")
+            # From when this one began, because it takes minutes itself. A slow API still gets a break
+            wait_s = max(self.refresh_s - (time.monotonic() - began), self.refresh_s / 5)
 
     async def _poll(self, stop: asyncio.Event) -> None:
         """Serve the sink's delivery callbacks and drain its overflow."""

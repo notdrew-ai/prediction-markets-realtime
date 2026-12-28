@@ -271,6 +271,7 @@ jobs:
                 <<<"$(curl -fs "127.0.0.1:$port/metrics" || true)"; do
                 if ((SECONDS > deadline)); then
                   echo "::error::nothing counted in $metric on :$port"
+                  docker compose --profile lanes ps -a --format 'table {{.Service}}\t{{.Status}}'
                   docker compose --profile lanes logs --no-color --tail 40 "${lanes[@]}"
                   exit 1
                 fi
