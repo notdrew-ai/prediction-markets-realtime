@@ -2,8 +2,9 @@ name: Chaos test
 
 # Runs the whole platform from compose on the live market channel with two lanes, as on the
 # server (ADR 0017), and breaks each part in turn: kill -9 one lane's normalizer, the sink,
-# then both lanes at once; ClickHouse down for 3 minutes; one capture's network cut for 60 s;
-# Redpanda restarted; both captures killed again. One lane's failure must not stop the other.
+# ClickHouse for 3 minutes, then both lanes at once; one capture's network cut for 60 s; kill -9
+# Redpanda; the store's last 5 minutes lost, as in a power cut (ADR 0036); both captures killed
+# again. One lane's failure must not stop the other.
 # Then it drains and checks, for each lane and across both, that nothing was lost inside the
 # platform or stored twice, and that the failures raised the alerts they should, per lane
 # (and none that mean lost data). Aggregates only leave the runner.
@@ -15,6 +16,7 @@ on:
       - scripts/chaos.sh
       - docker/chaos.compose.yaml
       - src/pmrt/monitoring.py
+      - src/pmrt/sink/rewind.py
   workflow_dispatch:
     inputs:
       step_seconds:

@@ -7,12 +7,22 @@
   ClickHouse's logs about itself are off: every table of its default config that ends in
   _log, except crash_log. With only the usual ones off, the rest grew 0.6 GB a day here,
   more than pm.depth_1m, for something nobody reads; the console has warnings and errors.
+
+  merge_tree is for a power cut (ADR 0036). What was written in the last half minute may not be on
+  the disk then, and that can be old rows, just merged into a new part. So the parts a merge read
+  stay for 8 minutes, and ClickHouse sets aside however many parts it finds broken when it starts,
+  instead of refusing to load the table: the rows are in the old parts, or the sink brings them.
 -->
 <clickhouse>
     <max_server_memory_usage_to_ram_ratio>0.35</max_server_memory_usage_to_ram_ratio>
     <mark_cache_size>268435456</mark_cache_size>
     <uncompressed_cache_size>0</uncompressed_cache_size>
     <max_concurrent_queries>16</max_concurrent_queries>
+    <merge_tree>
+        <old_parts_lifetime>480</old_parts_lifetime>
+        <max_suspicious_broken_parts>10000</max_suspicious_broken_parts>
+        <max_suspicious_broken_parts_bytes>107374182400</max_suspicious_broken_parts_bytes>
+    </merge_tree>
     <logger>
         <level>warning</level>
         <console>1</console>

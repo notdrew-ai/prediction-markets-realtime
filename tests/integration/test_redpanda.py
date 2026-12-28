@@ -121,3 +121,51 @@ def test_capture_service_end_to_end_against_a_fake_market_channel(topic):
     assert result["repeated"] == 0
     assert result["against_capture"]["sessions_absent_from_broker"] == 0
     assert result["against_capture"]["records_lost_between_capture_and_broker"] == 0
+
+
+def test_the_sink_goes_back_15_minutes_after_the_server_restarts(topic, tmp_path):
+    """What was written 15 minutes before the last committed message is found again by its time, and the
+    offsets are moved back to it, once for each boot."""
+    import time
+
+    from confluent_kafka import Consumer, Producer
+
+    from pmrt.kafka import client_config
+    from pmrt.sink.rewind import starts
+
+    now_ms = int(time.time() * 1000)
+    producer = Producer(client_config(BROKERS, **{"acks": "all", "enable.idempotence": True}))
+    for minute in range(120):  # two hours, up to two hours ago
+        producer.produce(topic, value=b"row", partition=0, timestamp=now_ms - (240 - minute) * 60_000)
+    assert producer.flush(30) == 0
+
+    config = {"group.id": f"test-{topic}", "enable.auto.commit": False, "auto.offset.reset": "earliest"}
+
+    def start(boot, last=None):
+        """Where it starts. Then it reads up to the message ``last``, if there is one, and commits it."""
+        found = []
+        consumer = Consumer(client_config(BROKERS, **config))
+        reader = Consumer(client_config(BROKERS, **config | {"group.id": f"test-reader-{topic}"}))
+
+        def on_assign(consumer, partitions):
+            began = starts(consumer, reader, partitions, tmp_path / "last-boot", boot)
+            found.extend(at.offset for at in began)
+            consumer.assign(began)
+
+        consumer.subscribe([topic], on_assign=on_assign)
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and (last is not None or not found):
+            msg = consumer.poll(1.0)
+            if msg is not None and msg.offset() == last:
+                consumer.commit(msg, asynchronous=False)
+                break
+        consumer.close()
+        reader.close()
+        return found
+
+    [at] = start("one", last=99)
+    assert at < 0  # nothing committed yet: from the beginning
+    assert start("one") == [100]
+    assert start("two") == [84]  # the last one read was from minute 99, so from minute 84 on
+    assert start("two", last=104) == [84]  # it had stored nothing yet: from there again, not further back
+    assert start("two") == [105]

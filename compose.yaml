@@ -155,6 +155,10 @@ services:
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-pmrt}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set it in .env}
       METRICS_PORT: "9110"
+      LAST_BOOT_PATH: /var/lib/pmrt/last-boot
+      BOOT_ID: ${BOOT_ID:-} # only for the chaos test, to start as after a restart of the server
+    volumes:
+      - sink-state:/var/lib/pmrt # which boot of the server it last started in (ADR 0036)
     ports:
       - "127.0.0.1:9110:9110"
     stop_grace_period: 60s
@@ -326,6 +330,7 @@ volumes:
   capture-state:
   normalizer-lane1-state:
   capture-lane1-state:
+  sink-state:
   prometheus-data:
   alertmanager-data:
   alertlog-data:

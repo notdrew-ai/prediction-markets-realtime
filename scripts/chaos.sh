@@ -46,6 +46,12 @@ wait_caught_up() { # group, timeout in seconds
   return 1
 }
 
+store() { # a query, answered by ClickHouse
+  # shellcheck disable=SC2016 # expanded in the container, which has the variables
+  "${COMPOSE[@]}" exec -T clickhouse sh -c \
+    'exec clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --query "$1"' sh "$1"
+}
+
 counted() { # a metrics port and a metric: its value now, or 0
   { curl -fs "127.0.0.1:$1/metrics" || true; } | awk -v m="$2" '$1 == m {n = $2} END {printf "%.0f", n}'
 }
@@ -86,8 +92,8 @@ log "${normalizers[last]} restarted: ${resumed:-no checkpoint line in its log}"
 log "kill -9 sink (mid-batch), back in 15 s"
 "${COMPOSE[@]}" kill -s SIGKILL sink; sleep 15; "${COMPOSE[@]}" start sink
 
-sleep "$STEP_S"; log "ClickHouse down for 3 minutes"
-"${COMPOSE[@]}" stop clickhouse; sleep 180; "${COMPOSE[@]}" start clickhouse
+sleep "$STEP_S"; log "kill -9 ClickHouse, back in 3 minutes"
+"${COMPOSE[@]}" kill -s SIGKILL clickhouse; sleep 180; "${COMPOSE[@]}" start clickhouse
 log "ClickHouse back"
 
 # Long enough for every lane's TargetDown to fire and reach the phone (a minute down, and up
@@ -112,9 +118,29 @@ if ((LANES == 2)); then
   ((during > before)) || { log "one lane's failure stopped the other"; exit 1; }
 fi
 
-sleep "$STEP_S"; log "restart Redpanda"
-"${COMPOSE[@]}" restart redpanda
+sleep "$STEP_S"; log "kill -9 Redpanda, back in 10 s"
+"${COMPOSE[@]}" kill -s SIGKILL redpanda; sleep 10; "${COMPOSE[@]}" start redpanda
 log "Redpanda back"
+
+# What a power cut leaves behind: ClickHouse had answered, so the sink had committed its offsets, but
+# the last rows weren't on the disk yet (ADR 0036). Then it starts as after a restart of the server.
+sleep "$STEP_S"; log "a power cut: the sink stops, and what ClickHouse got in the last 5 minutes is gone"
+"${COMPOSE[@]}" stop sink
+since="fromUnixTimestamp64Milli($((($(date +%s) - 300) * 1000)))"
+lost=0
+for table in tob trades depth_1m books_15m liquidity_1h coverage_1m gaps lifecycle outcomes; do
+  lost=$((lost + $(store "SELECT count() FROM pm.$table WHERE _inserted > $since")))
+  store "ALTER TABLE pm.$table DELETE WHERE _inserted > $since SETTINGS mutations_sync = 1"
+done
+log "$lost rows gone"
+((lost > 0)) || { log "there was nothing to lose"; exit 1; }
+BOOT_ID=after-the-power-cut "${COMPOSE[@]}" up -d --no-deps sink
+deadline=$((SECONDS + 120))
+until back=$("${COMPOSE[@]}" logs --no-color --no-log-prefix sink 2>&1 | grep -Eo 'the server has restarted.*'); do
+  ((SECONDS < deadline)) || { log "the sink didn't go back"; exit 1; }
+  sleep 1
+done
+log "sink back: $back"
 
 sleep "$STEP_S"; log "tell capture which markets the store has no result for, as every deploy does"
 infra/vm/missing-results.sh
