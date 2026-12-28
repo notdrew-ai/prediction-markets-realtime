@@ -14,6 +14,10 @@ close while the platform is down are asked for when it's back. A deploy leaves a
 it: every market the store has no result for (``infra/vm/missing-results.sh``). That's how the
 ones that closed before capture kept a list, or since the backup a new server started from, get
 their result too.
+
+A market can also leave the listing while it's open: soccer's totals and spreads are listed from
+8 days before kickoff to 6 hours after it (``pmrt.soccer``), and a match that's put off moves out of
+that. It's asked for like the others, and isn't overdue until it has closed.
 """
 
 from __future__ import annotations
@@ -42,7 +46,8 @@ MISSING = "missing-results.json"  # a list of market ids, next to the markets wa
 
 def paid(market: dict[str, Any]) -> dict[str, Any] | None:
     """What the raw topic gets about a resolved market: what a share of each outcome paid, in
-    dollars, in the order of its tokens. None if it isn't resolved, or doesn't say."""
+    dollars, in the order of its tokens, and the dollars it had traded. None if it isn't resolved,
+    or doesn't say what it paid."""
     # Newer markets have one field for it, older ones the other
     if "resolved" not in (market.get("resolutionStatus"), market.get("umaResolutionStatus")):
         return None
@@ -62,6 +67,7 @@ def paid(market: dict[str, Any]) -> dict[str, Any] | None:
         "outcomes": [str(name) for name in outcomes],
         "paid": [str(price) for price in prices],
         "closed": market.get("closedTime"),
+        "volume": market.get("volumeNum"),
     }
 
 
@@ -90,6 +96,7 @@ class ResultRecorder:
         self.lanes, self.lane = lanes, lane
         self.waiting = _load(path, lanes, lane)  # market id -> when it left the listing, 0 while it's in it
         self.found: dict[str, dict[str, Any]] = {}
+        self.still_open: set[str] = set()  # of those that left the listing, by the last look()
         self.written: set[str] = set()  # by the last record(): waited for until the next one
         self.results_written = 0
 
@@ -107,14 +114,19 @@ class ResultRecorder:
                 del self.waiting[market]
         ask = [m for m, left in self.waiting.items() if left and m not in self.written]
         for start in range(0, len(ask), ASK):
-            params = {"id": ask[start : start + ASK], "closed": "true", "limit": ASK}
+            params = {"id": ask[start : start + ASK], "closed": "any", "limit": ASK}
             try:
                 markets = self.get_json(URL, params).get("markets") or []
             except Exception as exc:  # they stay on the list, for the next look
                 log.warning("couldn't ask for %d results: %r", len(ask) - start, exc)
                 break
-            for result in filter(None, map(paid, markets)):
-                self.found[result["id"]] = result
+            for market in markets:
+                self.still_open.discard(str(market.get("id")))
+                if market.get("closed") is False:
+                    self.still_open.add(str(market.get("id")))
+                elif (result := paid(market)) is not None:
+                    self.found[result["id"]] = result
+        self.still_open &= set(ask)
         return len(self.found)
 
     def record(self) -> int:
@@ -150,8 +162,9 @@ class ResultRecorder:
             return []
 
     def overdue(self) -> int:
-        """Markets that have left the listing and have no result yet."""
-        return sum(1 for market, left in self.waiting.items() if left and market not in self.written)
+        """Markets that have left the listing and have no result yet, without the ones still open."""
+        known = self.written | self.still_open
+        return sum(1 for market, left in self.waiting.items() if left and market not in known)
 
 
 def _save(path: Path, waiting: dict[str, float]) -> None:

@@ -24,10 +24,11 @@ import signal
 import sys
 import time
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from pmrt import lanes, measure
+from pmrt import lanes, measure, soccer
 from pmrt.capture import universe_cache
 from pmrt.capture.connection import WS_URL
 from pmrt.capture.listing import ListingRecorder
@@ -37,12 +38,6 @@ from pmrt.capture.service import CaptureService
 from pmrt.capture.sinks import KafkaSink, MemorySink, Sink
 
 log = logging.getLogger("pmrt.capture")
-
-# Captured from the day they're listed, whatever their volume (ADR 0019): soccer's match
-# winners, "Will X win on DATE?" and the draw. A week before kickoff almost none of them has
-# traded $1,000 yet, and their thin books from then are what the analysis is about. About 700
-# markets at a time, and quiet ones.
-SOCCER_MATCH_WINNERS = {"tag_id": 100350, "sports_market_types": "moneyline"}
 
 
 def env(name: str, default: str | None = None) -> str | None:
@@ -173,7 +168,7 @@ async def amain(args: argparse.Namespace) -> dict[str, Any]:
 
     def fetch() -> measure.Universe:
         listed = measure.fetch_universe(
-            args.volume_min, max_markets=args.max_markets, also=(SOCCER_MATCH_WINNERS,)
+            args.volume_min, max_markets=args.max_markets, also=soccer.listings(datetime.now(UTC))
         )
         universe = lanes.keep(listed, args.lanes, args.lane)
         metrics.universe_refresh.set(time.time())

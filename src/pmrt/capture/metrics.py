@@ -73,7 +73,7 @@ class Metrics:
         )
         self.results_waiting = Gauge(
             "results_waiting",
-            "Markets that left the listing and have no result yet",
+            "Markets that left the listing, aren't open any more, and have no result yet",
             namespace=NAMESPACE,
             registry=r,
         )

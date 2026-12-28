@@ -124,7 +124,8 @@
         "outcomes",
         "winning_asset_id",
         "winning_outcome",
-        "payouts"
+        "payouts",
+        "volume_usd"
       ],
       "properties": {
         "id": {
@@ -180,6 +181,14 @@
             "minimum": 0,
             "maximum": 1000000
           }
+        },
+        "volume_usd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "What the market had traded in all, in dollars"
         }
       }
     },

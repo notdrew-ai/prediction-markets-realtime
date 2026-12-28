@@ -26,24 +26,25 @@ def market(n, prices=("1", "0"), **fields):
         "closed": True,
         "closedTime": "2026-12-24 17:10:26.737346+00",
         "resolutionStatus": "resolved",
+        "volumeNum": 2048.5,
         **fields,
     }
 
 
 class Gamma:
-    """Answers with the closed ones among the ids it's asked for."""
+    """Answers with the markets it knows, open or closed, among the ids it's asked for."""
 
-    def __init__(self, *closed):
-        self.closed = {m["id"]: m for m in closed}
+    def __init__(self, *known):
+        self.known = {m["id"]: m for m in known}
         self.asked: list[list[str]] = []
         self.down = False
 
     def __call__(self, url, params):
-        assert params["closed"] == "true" and params["limit"] == ASK >= len(params["id"])
+        assert params["closed"] == "any" and params["limit"] == ASK >= len(params["id"])
         self.asked.append(params["id"])
         if self.down:
             raise TimeoutError("no answer")
-        return {"markets": [self.closed[i] for i in params["id"] if i in self.closed]}
+        return {"markets": [self.known[i] for i in params["id"] if i in self.known]}
 
 
 class Clock:
@@ -80,6 +81,7 @@ def test_a_market_that_leaves_the_listing_is_asked_for_and_what_it_paid_is_writt
             "outcomes": ["Yes", "No"],
             "paid": ["0", "1"],
             "closed": "2026-12-24 17:10:26.737346+00",
+            "volume": 2048.5,
         }
     ]
     for _ in range(3):
@@ -94,9 +96,36 @@ def test_a_market_that_is_not_resolved_yet_is_asked_for_again():
     for asked in (1, 2):
         assert results.look(["1"]) == 0 and results.record() == 0
         assert len(gamma.asked) == asked and results.overdue() == 1
-    gamma.closed["2"] = market(2)
+    gamma.known["2"] = market(2)
     assert results.look(["1"]) == 1 and results.record() == 1
     assert results.overdue() == 0
+
+
+def still_open(n):
+    return market(n, ("0.4", "0.6"), closed=False, closedTime=None, resolutionStatus=None)
+
+
+def test_a_match_that_is_put_off_leaves_the_listing_and_is_not_overdue_until_it_closes(tmp_path):
+    """Its markets are asked for all the same, also the ones a deploy hands back: they're open."""
+    path, ids = tmp_path / "waiting.json", [str(n) for n in range(1, 37)]
+    gamma = Gamma(*map(still_open, ids))
+    results = recorder(gamma, path=path)
+    results.look([*ids, "100"])
+    path.with_name(MISSING).write_text(json.dumps([*ids, "100", "200"]))  # 200: Polymarket doesn't know it
+    assert results.look(["100"]) == 0 and results.record() == 0
+    assert results.overdue() == 1 and [sorted(asked) for asked in gamma.asked] == [sorted([*ids, "200"])]
+
+    gamma.down = True  # what's known stays known
+    assert results.look(["100"]) == 0 and results.overdue() == 1
+    gamma.down = False
+
+    after = recorder(gamma, path=path)  # a restart: it only knows once it has asked
+    after.look(["100"])
+    assert after.overdue() == 1
+    gamma.known |= {m["id"]: market(m["id"], resolutionStatus="proposed") for m in map(still_open, ids)}
+    assert after.look(["100"]) == 0 and after.overdue() == 37  # closed, and not decided yet
+    gamma.known |= {m: market(m) for m in ids}
+    assert after.look(["100"]) == 36 and after.record() == 36 and after.overdue() == 1
 
 
 def test_a_market_that_comes_back_is_not_asked_for():
@@ -202,6 +231,7 @@ def test_a_list_that_cannot_be_read_is_ignored(tmp_path):
 
 def test_only_a_resolved_market_with_a_price_for_every_token_has_a_result():
     assert paid(market(1))["paid"] == ["1", "0"]
+    assert paid(market(1, volumeNum=None))["volume"] is None
     assert paid(market(1, ("0.69", "0.31")))["paid"] == ["0.69", "0.31"]  # called off
     older = market(1, resolutionStatus=None, umaResolutionStatus="resolved")
     assert paid(older)["paid"] == ["1", "0"]

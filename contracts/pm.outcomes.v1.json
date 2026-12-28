@@ -17,6 +17,8 @@
     "group_title",
     "slug",
     "category",
+    "kind",
+    "start_ts",
     "end_ts",
     "listed_ts"
   ],
@@ -79,6 +81,20 @@
       "type": "string",
       "minLength": 1,
       "description": "First word of the event's slug (nba, epl...)"
+    },
+    "kind": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "What a market about a game asks, as Polymarket calls it, e.g. moneyline or totals"
+    },
+    "start_ts": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "description": "When Polymarket listed it, ms since the epoch"
     },
     "end_ts": {
       "type": [

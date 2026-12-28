@@ -19,6 +19,8 @@ MARKET = {
     "category": "nba",
     "tokens": ["t1", "t2"],
     "outcomes": ["Lakers", "Celtics"],
+    "kind": "moneyline",
+    "start": "2026-12-11T17:00:00.5Z",
     "end": "2026-12-18T03:00:00Z",
 }
 
@@ -46,6 +48,8 @@ def test_each_token_gets_a_row_with_its_outcome_and_market():
         "group_title": None,
         "slug": "nba-lal-bos-lal",
         "category": "nba",
+        "kind": "moneyline",
+        "start_ts": 1_797_008_400_500,
         "end_ts": 1_797_562_800_000,
         "listed_ts": 1_766_000_000_123,  # when capture wrote the record
     }
@@ -80,6 +84,7 @@ CLOSED = {
     "outcomes": ["Lakers", "Celtics"],
     "paid": ["0", "1"],
     "closed": "2026-12-18 05:31:07.25+00",
+    "volume": 1234.567,
 }
 
 
@@ -105,9 +110,18 @@ def test_a_closed_market_gets_a_row_with_what_each_outcome_paid():
                 "winning_asset_id": "t2",
                 "winning_outcome": "Celtics",
                 "payouts": [0, 1_000_000],
+                "volume_usd": 1234.567,
             },
         )
     ]
+
+
+def test_records_from_before_the_kind_and_the_volume_still_make_rows():
+    """A raw topic keeps six hours, so right after an update some records are from before it."""
+    _, rows = rows_from([{k: v for k, v in MARKET.items() if k not in ("kind", "start")}])
+    assert (rows[0][1]["kind"], rows[0][1]["start_ts"]) == (None, None)
+    _, [(_, row)] = closed_rows({k: v for k, v in CLOSED.items() if k != "volume"})
+    assert row["volume_usd"] is None and row["payouts"] == [0, 1_000_000]
 
 
 def test_a_match_that_was_called_off_has_no_winner():

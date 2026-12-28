@@ -555,6 +555,46 @@ def test_service_subscribes_new_markets_and_unsubscribes_closed_ones():
     assert list(service.connections[1].tokens) == ["g", "h"]
 
 
+def test_a_listing_with_thousands_of_new_markets_sends_each_connection_one_message():
+    """The first listing after an update that captures more: what fits joins the open connections,
+    in one message each, and the rest opens new ones, one after another, each subscribing once."""
+    before = {f"m{n}": [f"{n}y", f"{n}n"] for n in range(8)}
+    after = {f"m{n}": [f"{n}y", f"{n}n"] for n in range(2, 60)}  # 2 are gone, 52 are new
+    calls = iter([universe(before)] + [universe(after)] * 100)
+
+    async def scenario():
+        async with FakeMarketChannel(updates=0) as server:
+            service = CaptureService(
+                MemorySink(),
+                lambda: next(calls),
+                max_tokens=20,
+                refresh_s=0.3,
+                stagger_s=0.05,
+                url=server.url,
+                connection_kwargs=FAST,
+            )
+            stop = asyncio.Event()
+
+            def subscribed():
+                return len(server.messages(lambda m: m.get("type") == "market")) >= 6
+
+            await run_until(service, stop, lambda: service.refreshes >= 1 and subscribed(), timeout=10)
+            return server, service
+
+    server, service = asyncio.run(scenario())
+    assert len(service.connections) == 6  # 116 tokens, 20 to a connection
+    assert all(len(conn.tokens) <= 20 for conn in service.connections)
+    held = [t for conn in service.connections for t in conn.tokens]
+    assert sorted(held) == sorted(t for group in after.values() for t in group)
+    for group in after.values():  # a market's tokens stay together
+        assert len({conn.name for conn in service.connections if set(group) & set(conn.tokens)}) == 1
+
+    ops = server.messages(lambda m: "operation" in m)
+    assert [(m["operation"], len(m["assets_ids"])) for m in ops] == [("unsubscribe", 4), ("subscribe", 8)]
+    opened = server.messages(lambda m: m.get("type") == "market")
+    assert [len(m["assets_ids"]) for m in opened] == [16, 20, 20, 20, 20, 16]
+
+
 # --- the verifier --------------------------------------------------------------------
 
 

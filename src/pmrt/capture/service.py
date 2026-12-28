@@ -10,7 +10,7 @@ books.
 
 Every ``refresh_s`` the universe is listed again. New markets go to the connection
 with the most room (or a new one), and markets that closed are unsubscribed, all on
-the open sockets. Given the last listing (``cached``), the service connects from it
+the open sockets, with one message each. Given the last listing (``cached``), the service connects from it
 without waiting for a new one, and lists again at once (see ``universe_cache``). Given
 the connections' last token lists too (``cached_plan``), it opens the same connections
 with the same tokens, so a restart moves none of them. After every listing it applies,
@@ -164,28 +164,38 @@ class CaptureService:
                     await task
 
     def apply(self, markets: Markets, stop: asyncio.Event) -> dict[str, int]:
-        """Subscribe new markets and unsubscribe closed ones on the open connections."""
+        """Subscribe new markets and unsubscribe closed ones on the open connections, with one
+        message each: the first listing after an update can bring thousands."""
         gone = [m for m in self.markets.tokens if m not in markets.tokens]
         new = [m for m in markets.tokens if m not in self.markets.tokens]
+        leaving: dict[Connection, list[str]] = {}
         for market in gone:
             conn = self.market_conn.pop(market, None)
             if conn is not None:
-                conn.remove(self.markets.tokens[market])
+                leaving.setdefault(conn, []).extend(self.markets.tokens[market])
+        for conn, tokens in leaving.items():
+            conn.remove(tokens)
+
+        held = {conn: len(conn.tokens) for conn in self.connections}
+        joining: dict[Connection, list[str]] = {}
         created = 0
         for market in new:
             tokens = markets.tokens[market]
-            conn = self._room_for(len(tokens))
-            if conn is None:
-                conn = self._start(tokens, stop)
+            conn = min(held, key=held.__getitem__, default=None)  # the one with the most room
+            if conn is None or held[conn] + len(tokens) > self.max_tokens:
+                conn = self._start([], stop, wait_s=created * self.stagger_s)
+                held[conn] = 0
                 created += 1
-            else:
-                conn.add(tokens)
+            held[conn] += len(tokens)
+            joining.setdefault(conn, []).extend(tokens)
             self.market_conn[market] = conn
+        for conn, tokens in joining.items():
+            conn.add(tokens)  # a new one isn't open yet: it subscribes to all of these when it is
         self.markets = markets
         self._report_plan()
         return {"new_markets": len(new), "closed_markets": len(gone), "new_connections": created}
 
-    def _start(self, tokens: list[str], stop: asyncio.Event) -> Connection:
+    def _start(self, tokens: list[str], stop: asyncio.Event, wait_s: float = 0.0) -> Connection:
         conn = Connection(
             f"{self.name_prefix}{len(self.connections):03d}",
             tokens,
@@ -196,7 +206,7 @@ class CaptureService:
             **self.connection_kwargs,
         )
         self.connections.append(conn)
-        self.tasks.append(asyncio.create_task(conn.run(stop), name=conn.name))
+        self.tasks.append(asyncio.create_task(conn.run(stop, wait_s=wait_s), name=conn.name))
         return conn
 
     def _resumable(self, saved: list[list[str]] | None) -> list[list[str]] | None:
@@ -215,13 +225,6 @@ class CaptureService:
             self.on_planned(universe, [list(c.tokens) for c in self.connections])
         except Exception:  # saving is a convenience; capture carries on without it
             log.exception("couldn't hand over the plan")
-
-    def _room_for(self, size: int) -> Connection | None:
-        """The connection with the most room that still fits ``size`` more tokens."""
-        best = min(self.connections, key=lambda c: len(c.tokens), default=None)
-        if best is None or len(best.tokens) + size > self.max_tokens:
-            return None
-        return best
 
     def _index(self) -> None:
         owner = {t: c for c in self.connections for t in c.tokens}

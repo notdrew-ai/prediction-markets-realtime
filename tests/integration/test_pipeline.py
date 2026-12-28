@@ -15,12 +15,13 @@ import os
 import re
 import time
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 import orjson
 import pytest
 
-from pmrt import lanes
+from pmrt import lanes, prices, soccer
 from pmrt.capture.frames import Session
 from pmrt.capture.sinks import KafkaSink
 from pmrt.kafka import DERIVED_CONFIG, client_config, ensure_topics
@@ -237,7 +238,7 @@ def stored(ch: ClickHouseHttp, table: str, ids: dict[str, str]) -> tuple[int, in
 
 def test_every_derived_row_is_stored_once_even_when_redelivered(raw_topic):
     ch = clickhouse()
-    assert apply_schema(ch) == 19
+    assert apply_schema(ch) == 24
     apply_schema(ch)  # idempotent
 
     tag = uuid.uuid4().hex[:8]
@@ -444,6 +445,131 @@ def test_what_a_market_paid_is_what_the_listing_says_and_until_then_what_was_ann
         "missed\tNo\ttrue\t1000000",
         "missed\tYes\tfalse\t0",
     ]
+
+
+def test_the_one_query_has_the_price_of_the_first_project_and_what_the_market_is():
+    """An empty side counts as 0 or $1, with both empty it keeps its last price, and no book is no
+    price: it mustn't look like 50%."""
+    ch = clickhouse()
+    apply_schema(ch)
+    # Tables from before these columns get them, as on the server
+    for table, column in (
+        ("lifecycle", "volume_usd"),
+        ("outcomes", "kind"),
+        ("outcomes", "start_ts"),
+    ):
+        ch.query(f"ALTER TABLE pm.{table} DROP COLUMN {column}")
+    ch.query("DROP VIEW pm.resolved_markets")
+    for column in ("history_price", "full_spread"):
+        ch.query(f"ALTER TABLE pm.liquidity_1h DROP COLUMN {column}")
+    apply_schema(ch)
+
+    tag = uuid.uuid4().hex[:8]
+    end = (int(time.time() * 1000) // HOUR - 5) * HOUR
+    books = {  # hours before kickoff -> best bid and ask of the first outcome
+        168: ("0.40", "0.45"),
+        144: (None, "0.97"),  # nobody bids
+        72: ("0.02", None),  # nobody sells
+        24: (None, None),  # nobody does either
+    }
+    slug = f"epl-ars-che-{tag}-2026-12-30-total-2pt5"
+    info = {
+        "condition_id": f"m-{tag}",
+        "id": "1",
+        "question": "Arsenal vs. Chelsea: O/U 2.5",
+        "slug": slug,
+        "category": "epl",
+        "kind": "totals",
+        "start": datetime.fromtimestamp((end - 150 * HOUR) / 1000, UTC).isoformat(),
+    }
+    tokens = [f"over-{tag}", f"under-{tag}"]
+    rows = []
+    for hours, (bid, ask) in books.items():
+        b = Book(tokens[0])
+        b.load(
+            [{"price": bid, "size": "10"}] if bid else [],
+            [{"price": ask, "size": "20"}] if ask else [],
+        )
+        quiet = {"last_trade": None, "last_trade_ts": None, "trades": 0, "shares": 0.0, "usd": 0.0}
+        rows.append(derived.liquidity_1h(f"m-{tag}", b, end - hours * HOUR, synced=True, **quiet))
+    closed = {
+        "condition_id": info["condition_id"],
+        "tokens": tokens,
+        "outcomes": ["Over", "Under"],
+        "paid": ["0", "1"],
+        "closed": "2026-12-30 17:10:26.737346+00",
+        "volume": 1234.5,
+    }
+    ch.insert(
+        "pm.outcomes",
+        [
+            orjson.dumps(derived.outcome(t, i, name, info, 1) | {"end_ts": end})
+            for i, (t, name) in enumerate(zip(tokens, closed["outcomes"], strict=True))
+        ],
+    )
+    ch.insert("pm.liquidity_1h", [orjson.dumps(row) for row in rows])
+    ch.insert("pm.lifecycle", [orjson.dumps(derived.market_closed(closed))])
+    text = ch.query(
+        "SELECT outcome_index, hours_before, history_price, full_spread, mid, hours_listed, won "  # noqa: S608
+        f"FROM pm.resolved_markets WHERE market = 'm-{tag}' "
+        "ORDER BY outcome_index, hours_before DESC FORMAT TSV"
+    )
+    none = "\\N"
+    assert text.splitlines() == [
+        "0\t168\t425000\t50000\t425000\t-18\tfalse",
+        f"0\t144\t485000\t970000\t{none}\t6\tfalse",
+        f"0\t72\t510000\t980000\t{none}\t78\tfalse",
+        f"0\t24\t510000\t1000000\t{none}\t126\tfalse",
+        *(f"1\t{hours}\t{none}\t{none}\t{none}\t{none}\ttrue" for hours in books),
+    ]
+    what = ch.query(
+        "SELECT DISTINCT match, kind, market_volume_usd "  # noqa: S608 (a test id)
+        f"FROM pm.resolved_markets WHERE market = 'm-{tag}' FORMAT TSV"
+    )
+    assert what.splitlines() == [f"epl-ars-che-{tag}-2026-12-30\ttotals\t1234.5"]
+
+
+def test_the_checks_against_polymarket_find_their_rows():
+    """What ``pmrt.soccer`` and ``pmrt.prices`` ask the store: first outcomes of soccer's markets."""
+    ch = clickhouse()
+    apply_schema(ch)
+    tag = uuid.uuid4().hex[:8]
+    mark = (int(time.time() * 1000) // (12 * HOUR) - 5) * 12 * HOUR
+    quiet = {"last_trade": None, "last_trade_ts": None, "trades": 0, "shares": 0.0, "usd": 0.0}
+    rows = {table: [] for table in ("pm.outcomes", "pm.liquidity_1h", "pm.books_15m", "pm.tob")}
+    for name, kind, first, live in (
+        ("over", "totals", "Over", True),
+        ("yes", "moneyline", "Yes", True),  # a match winner
+        ("lakers", "moneyline", "Lakers", True),  # another sport's
+        ("down", "spreads", "Arsenal", False),  # its connection was down
+        ("other", None, "Yes", True),
+    ):
+        market = f"{name}-{tag}"
+        info = {"condition_id": market, "id": "1", "question": "?", "category": "epl", "kind": kind}
+        for index, outcome in enumerate((first, "the other")):
+            asset = f"{name}-{index}-{tag}"
+            book = Book(asset)
+            book.epoch, book.seq = "e", 1
+            book.load([], [{"price": "0.97", "size": "5"}])
+            rows["pm.outcomes"].append(derived.outcome(asset, index, outcome, info, 1))
+            rows["pm.liquidity_1h"].append(derived.liquidity_1h(market, book, mark, synced=live, **quiet))
+            rows["pm.books_15m"].append(derived.book_15m(market, book, mark))
+            for minutes, bid in ((1, "0.03"), (2, "0.50")):
+                book.seq += 1
+                book.load([{"price": bid, "size": "5"}], [{"price": "0.97", "size": "5"}])
+                rows["pm.tob"].append(derived.tob(market, book, mark + minutes * MIN))
+    for table, found in rows.items():
+        ch.insert(table, [orjson.dumps(row) for row in found])
+
+    mine = {market for market in soccer.stored(ch, mark // 1000) if market.endswith(tag)}
+    assert mine == {f"{name}-{tag}" for name in ("over", "yes", "lakers", "down")}
+    books = [row for row in prices.books(ch, mark // 1000, 1_000) if row["asset"].endswith(tag)]
+    assert sorted(books, key=lambda row: row["asset"]) == [
+        {"kind": "totals", "asset": f"over-0-{tag}", "bid": None, "ask": 970_000, "price": 485_000},
+        {"kind": "moneyline", "asset": f"yes-0-{tag}", "bid": None, "ask": 970_000, "price": 485_000},
+    ]
+    assert prices.first_changes(ch, [f"over-0-{tag}"], mark // 1000) == {f"over-0-{tag}": 500_000}
+    assert prices.first_changes(ch, [f"over-0-{tag}"], mark // 1000 + 43_200) == {}
 
 
 def test_a_days_completeness_is_counted_per_lane_and_matches_the_gaps_table():

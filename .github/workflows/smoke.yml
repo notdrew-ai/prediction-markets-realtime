@@ -16,12 +16,17 @@ on:
       - src/pmrt/verify_raw.py
       - src/pmrt/verify_store.py
       - src/pmrt/lanes.py
+      - src/pmrt/measure.py
+      - src/pmrt/soccer.py
+      - src/pmrt/prices.py
       - src/pmrt/normalize/**
       - src/pmrt/sink/**
       - src/pmrt/kafka.py
       - src/pmrt/backup.py
       - scripts/backup_test.sh
       - infra/vm/restore-drill.sh
+      - infra/vm/data.sh
+      - infra/vm/missing-results.sh
       - compose.yaml
       - docker/**
   workflow_dispatch:
