@@ -40,6 +40,17 @@ def test_the_cards_ring_now_and_at_most():
     assert host.ring(ethtool.replace("1024", "256")) == "room for 256 packets, its most"
 
 
+def test_the_interrupt_of_the_cards_first_queue():
+    interrupts = (
+        "           CPU0       CPU1       \n"
+        " 47:          0          0 PCI-MSIX-0000:00:08.0   0-edge      virtio1-config\n"
+        " 48:       8587          0 PCI-MSIX-0000:00:08.0   1-edge      virtio1-input.0\n"
+        " 49:          0       6055 PCI-MSIX-0000:00:08.0   2-edge      virtio1-output.0\n"
+        "NMI:          0          0   Non-maskable interrupts\n"
+    )
+    assert packets().interrupt(interrupts, "virtio1") == "48"
+
+
 def test_tcp_says_whether_packets_were_lost_or_overtaken():
     host = packets()
     seen = host.tcp(
@@ -66,3 +77,16 @@ def test_how_evenly_the_connections_share_the_frames():
         "6 connections got 1,100 frames a second in the last hour. "
         "The busiest: 900, 100, 40, 30, 20. The one in the middle: 35"
     )
+
+
+def test_a_row_for_each_half_hour_that_has_numbers():
+    host = packets()
+    begin, step = 1798419600, 1800  # 2026-12-28 01:00 UTC
+    columns = {
+        "frames/s": {begin + step: 8462.4, begin + 2 * step: 9001.0},
+        "after a hole": {begin + step: 0.0217},
+    }
+    header, first, second = host.rows(columns, begin, step, 3)
+    assert header.split() == ["from", "(UTC)", "frames/s", "after", "a", "hole"]
+    assert first.split() == ["12-28", "01:00", "8,462", "2.2%"]
+    assert second.split() == ["12-28", "01:30", "9,001", "-"]

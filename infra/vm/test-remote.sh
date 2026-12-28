@@ -277,9 +277,9 @@ EOF
   check "every CPU takes packets" 0 "$(printf '%x' $(((1 << $(nproc)) - 1)))" cat "$queue/rps_cpus"
   check "after a restart too" 0 "enabled" systemctl is-enabled pmrt-network.service
   check "and more of them can wait" 0 "= 10000" sysctl net.core.netdev_max_backlog
-  check "that can be undone" 0 "One CPU per queue" \
+  check "that can be undone" 0 "the way Ubuntu comes again" \
     admin_ssh pmrt@127.0.0.1 bash /opt/pmrt/infra/vm/network.sh undo
-  check "to the way Ubuntu comes" 0 "= 1000" sysctl net.core.netdev_max_backlog
+  check "with as few waiting as before" 0 "= 1000" sysctl net.core.netdev_max_backlog
   check "with nothing left of it" 0 "no" bash -c "grep -q '[1-9a-f]' $queue/rps_cpus && echo yes || echo no"
   check "a rollback too" 0 "-> ${first:0:7}" ask "rollback $first"
   check "but not to scripts that only root can run" refused "older than infra/vm/harden.sh" ask "rollback $older"

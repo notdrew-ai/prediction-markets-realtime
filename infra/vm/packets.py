@@ -10,7 +10,8 @@ only overtaken by the ones behind it. If it's overtaken for long, Polymarket's s
 it comes twice, which TCP counts too.
 
 A missing packet holds up everything behind it on its own connection, and only there. So it also shows
-how evenly the connections share the frames.
+how evenly the connections share the frames. At the end come the last hours, one row for each half hour,
+to compare before and after a change, or one evening with another.
 
 Prints no address: the Server workflow's log is public.
 """
@@ -32,6 +33,27 @@ DROPPED = ("TCPRcvQDrop", "TCPOFODrop", "TCPBacklogDrop", "RcvPruned", "OfoPrune
 TWICE = ("TCPDSACKOldSent", "TCPDSACKOfoSent")
 SETTINGS = ("net.core.netdev_max_backlog", "net.core.netdev_budget", "net.ipv4.tcp_rmem")
 BY_CONNECTION = "rate(pmrt_capture_frames_total[1h])"
+HALF_HOURS = 60  # rows, so the evening before is in it too
+LATE = "pmrt_normalizer_source_lag_seconds"  # from Polymarket's time on an update to capture
+BEHIND = "pmrt_normalizer_receive_to_processed_seconds"  # and from there through the normalizer
+COLUMNS = {
+    "frames/s": ("sum(rate(pmrt_capture_frames_total[30m]))", ",.0f"),
+    "cores given": ("sum(rate(node_cpu_seconds_total[30m]))", ".1f"),
+    "after a hole": (
+        "sum(rate(pmrt_capture_packets_out_of_order_total[30m]))"
+        " / sum(rate(pmrt_capture_packets_total[30m]))",
+        ".1%",
+    ),
+    "over 1 s late": (
+        f'1 - sum(rate({LATE}_bucket{{le=~"1|1.0"}}[30m])) / sum(rate({LATE}_count[30m]))',
+        ".1%",
+    ),
+    "p99 behind, s": (
+        f"max(histogram_quantile(0.99, sum by (lane, le) (rate({BEHIND}_bucket[30m]))))",
+        ".1f",
+    ),
+    "kernel dropped": ("sum(increase(node_softnet_dropped_total[30m]))", ",.0f"),
+}
 
 
 def run(*command: str) -> str:
@@ -64,6 +86,22 @@ def ring(ethtool: str) -> str:
     """How many packets the card can hold until the kernel takes them, from `ethtool -g`."""
     most, now = re.findall(r"^RX:\s*(\S+)", ethtool, re.MULTILINE)
     return f"room for {now} packets" + (f", up to {most}" if most != now else ", its most")
+
+
+def interrupt(interrupts: str, device: str) -> str:
+    """The number of the interrupt with which a virtio card says that packets are here."""
+    rows = [line.split() for line in interrupts.splitlines()]
+    return next(row[0].rstrip(":") for row in rows if row and row[-1] == f"{device}-input.0")
+
+
+def taken_in_by(card: str) -> str:
+    """The CPU that empties the card."""
+    try:
+        device = Path(f"/sys/class/net/{card}/device").resolve().name
+        number = interrupt(Path("/proc/interrupts").read_text(), device)
+        return "CPU " + Path(f"/proc/irq/{number}/effective_affinity_list").read_text().strip()
+    except (OSError, StopIteration):
+        return "no CPU in particular, as far as this card says,"
 
 
 def look(card: str, captures: list[str]) -> dict[str, dict[str, int]]:
@@ -105,11 +143,11 @@ def describe(seen: dict[str, dict[str, int]]) -> list[str]:
     return lines
 
 
-def ask(promql: str) -> list[float]:
-    """The numbers Prometheus answers with."""
-    question = urllib.parse.urlencode({"query": promql})
-    with urllib.request.urlopen(f"http://127.0.0.1:9090/api/v1/query?{question}", timeout=10) as answer:
-        return [float(series["value"][1]) for series in json.load(answer)["data"]["result"]]
+def ask(what: str, **question: object) -> list[dict]:
+    """What Prometheus answers, a series at a time."""
+    url = f"http://127.0.0.1:9090/api/v1/{what}?{urllib.parse.urlencode(question)}"
+    with urllib.request.urlopen(url, timeout=30) as answer:
+        return json.load(answer)["data"]["result"]
 
 
 def shared(frames: list[float]) -> str:
@@ -121,6 +159,32 @@ def shared(frames: list[float]) -> str:
     )
 
 
+def rows(columns: dict[str, dict[int, float]], start: int, step: int, count: int) -> list[str]:
+    """One line for each step: when it began, then each column's number at its end."""
+    lines = ["  from (UTC)   " + "".join(f"{name:>16}" for name in columns)]
+    for begin in range(start, start + count * step, step):
+        cells = [
+            format(values[begin + step], COLUMNS[name][1]) if begin + step in values else "-"
+            for name, values in columns.items()
+        ]
+        if set(cells) != {"-"}:
+            lines.append(
+                f"  {time.strftime('%m-%d %H:%M', time.gmtime(begin))}  " + "".join(f"{c:>16}" for c in cells)
+            )
+    return lines
+
+
+def last_hours() -> list[str]:
+    step = 1800
+    end = int(time.time()) // step * step
+    start = end - HALF_HOURS * step
+    columns = {}
+    for name, (promql, _) in COLUMNS.items():
+        series = ask("query_range", query=promql, start=start, end=end, step=step)
+        columns[name] = {int(at): float(value) for s in series for at, value in s["values"] if value != "NaN"}
+    return rows(columns, start, step, HALF_HOURS)
+
+
 def main() -> int:
     seconds = int(sys.argv[1]) if len(sys.argv) > 1 else 20
     card = way_out(Path("/proc/net/route").read_text())
@@ -130,12 +194,12 @@ def main() -> int:
         holds = ring(run("ethtool", "-g", card))
     except (OSError, ValueError, subprocess.CalledProcessError):
         holds = "ethtool doesn't say how much room"
-    print(f"The card: {driver}, {queues} queues in, each with {holds}")
+    print(f"The card: {driver}, {queues} queues in, each with {holds}. {taken_in_by(card)} takes packets in")
     for name in SETTINGS:
         print(f"{name} = {' '.join(Path('/proc/sys', *name.split('.')).read_text().split())}")
 
     try:
-        print(shared(ask(BY_CONNECTION)))
+        print(shared([float(series["value"][1]) for series in ask("query", query=BY_CONNECTION)]))
     except (OSError, ValueError):
         print("Prometheus doesn't answer, so nothing about the connections")
 
@@ -148,6 +212,12 @@ def main() -> int:
     second = look(card, captures)
     print(f"In {seconds} seconds just now:")
     print(*describe({s: {k: v - first[s][k] for k, v in n.items()} for s, n in second.items()}), sep="\n")
+    try:
+        table = last_hours()
+    except (OSError, ValueError):
+        return 0  # it said so above
+    print("Every half hour:")
+    print(*table, sep="\n")
     return 0
 
 

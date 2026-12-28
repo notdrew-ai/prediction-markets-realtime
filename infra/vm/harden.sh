@@ -9,9 +9,9 @@
 # As root: makes the account, with root's SSH keys, sudo and Docker; gives it /opt/pmrt; and
 # has GitHub Actions' key run infra/vm/remote.sh as that account instead of as root (same key,
 # so its secret on GitHub stays as it is). As pmrt, over SSH: no root logins, no passwords.
-# Both see to it that security updates install themselves (updates.sh) and that every CPU takes
-# packets (network.sh). Safe to run again. The second command with "undo" after it lets root log
-# in again, by key.
+# Both see to it that security updates install themselves (updates.sh) and that fewer packets get
+# lost (network.sh). Safe to run again. The second command with "undo" after it lets root log in
+# again, by key.
 set -euo pipefail
 
 ACCOUNT=pmrt
