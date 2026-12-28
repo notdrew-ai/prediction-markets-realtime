@@ -12,8 +12,9 @@ the disk dies in week four, the month starts over.
 **What:** the eight tables without a TTL ([ADR 0020](0020-kept-for-analysis.md)): hourly
 liquidity, the books before markets end, trades, market events, names, gaps, and the two that
 say how complete each day is. That's everything `pm.resolved_markets` reads, and it grows by under
-3 GB a month. Not the detail that expires anyway: per-minute depth alone is about 27 GB at its 30
-days, nearly three times the free storage, and the analysis doesn't read it.
+3 GB a month. Not the detail that expires anyway: per-minute depth alone is about 18 GB at its 30
+days ([ADR 0020](0020-kept-for-analysis.md)), nearly twice the free storage, and the analysis doesn't
+read it.
 
 **Where:** a private bucket at Backblaze B2. The first 10 GB are free, without a card, it speaks S3,
 and it's another company than the server's.
@@ -39,7 +40,9 @@ server, without paying for a download, and ClickHouse never sees the bucket's ke
 
 `BackupStale` warns after 26 hours without a new one. `restore-drill` in the Server workflow
 downloads the newest backup into an empty, throwaway ClickHouse and compares it, so the proof that
-the bucket's copy works is a run anyone can open.
+the bucket's copy works is a run anyone can open. The first one brought back 1.5 million rows, all
+eight tables the same, in 50 s
+([51371998148](../../measurements/runs/51371998148.md)).
 
 ## Alternatives
 - **`BACKUP` straight to S3:** ClickHouse can, but trying each backup would mean downloading it

@@ -21,6 +21,7 @@ network and the VM from Cloud Shell; SSH keys only; every service port bound to
   needs a card authorization): only with the owner's OK.
 
 ## Consequences
-- 2 cores are tight: on 2-vCPU GitHub runners the whole pipeline keeps up to about
-  15,000–16,000 raw records a second, and the feed peaks near 18,000 (ADR 0008).
+- 2 cores are tight: on 2-vCPU GitHub runners the whole pipeline kept up with 14,000 raw records
+  a second ([50430117746](../../measurements/runs/50430117746.md)) and not with 16,000 ([50431656440](../../measurements/runs/50431656440.md)), and the feed's busiest
+  second so far had 17,968 ([50386014868](../../measurements/runs/50386014868.md)).
 - Until the VM exists, the platform runs on GitHub-hosted runners for tests only.

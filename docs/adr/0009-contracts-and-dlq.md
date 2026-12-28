@@ -15,5 +15,6 @@ Polymarket's messages are undocumented in places and can change without notice.
   anything else with backoff.
 
 ## Consequences
-Dead letters raise an alert (ADR 0012). Registering the schemas in Redpanda's schema
-registry is still to do.
+Dead letters raise an alert (ADR 0012). The schemas aren't in Redpanda's schema registry: the only
+writer and the only reader of these topics are in this repository, where CI checks them before
+anything runs. A registry pays off once someone else reads the topics.

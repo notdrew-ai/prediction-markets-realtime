@@ -14,8 +14,8 @@ token and minute for depth; token and boundary for books. A repeated row is merg
 and `FINAL` reads each once.
 
 ## Why
-- The first schema stored a random 128-bit id in hex: ~49 bytes a row for top of book,
-  ~15 GB a day. Without it, with codecs, 6.2 bytes a row ([50423646617](../../measurements/runs/50423646617.md)).
+- The first schema stored a random 128-bit id in hex: 49.5 bytes a row for top of book,
+  ~15 GB a day ([50406416166](../../measurements/runs/50406416166.md)). Without it, with codecs, 6.2 bytes a row ([50423646617](../../measurements/runs/50423646617.md)).
 - DuckDB or MotherDuck allows one writer at a time; TimescaleDB compresses and scans this
   shape worse; Iceberg suits a later archive tier.
 

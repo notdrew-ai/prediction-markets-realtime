@@ -4,16 +4,18 @@
 - **Date:** 2026-12-19
 
 ## Context
-The normalizer parses every frame, updates books and derives rows, at 11,000 messages a
-second on average and ~18,000 at peaks, on one core.
+The normalizer parses every frame, updates books and derives rows, on one core. The feed averaged
+11,040 messages a second over half an hour, and its busiest second had 17,968
+([50386014868](../../measurements/runs/50386014868.md)).
 
 ## Decision
 Python 3.12 with orjson, a hot path written flat, cached price parsing, and diagnostics
 off in the service (on in the check tool). Capture doesn't parse at all.
 
 ## Why
-- Profiling a replay of live data took the normalizer from 52–68 µs a record to 28 µs. At
-  15,600 records a second it kept up: event to stored p50 0.70 s, p99 1.37 s
+- Profiling a replay of live data took the normalizer from 52 µs a record
+  ([50427894099](../../measurements/runs/50427894099.md)), or 68 on a slower runner ([50421655206](../../measurements/runs/50421655206.md)), to 28. At
+  14,000 records a second it kept up: event to stored p50 0.70 s, p99 1.37 s
   ([50430117746](../../measurements/runs/50430117746.md)).
 - A second round took another 19% off the whole service, on the same machine: 31.6 to 25.6 µs
   a record at 4,500 a second, 29.7 to 24.1 at 9,000
@@ -38,10 +40,10 @@ off in the service (on in the check tool). Capture doesn't parse at all.
   longest pause is 4 ms
   ([51215770051](../../measurements/runs/51215770051.md)).
   A token whose book changes before its turn gets its rows first, so they say the same.
-- Compiling the hot path with mypyc measured only 1.33×.
+- Compiling the hot path with mypyc gained too little for a build step of its own.
 - Flink or Spark would be a JVM cluster on a 2-core box.
 
 ## Consequences
-At ~18,000 a second on the slowest runners it fell 20–30 s behind. If the VM can't keep
-up, the options are a smaller universe or lanes (ADR 0007); Rust only if those aren't
-enough.
+At 16,400 a second on a slow runner the rows were stored 19 to 33 s late
+([50433597593](../../measurements/runs/50433597593.md)). If the VM can't keep up, the options are a smaller universe or lanes
+(ADR 0007); Rust only if those aren't enough.

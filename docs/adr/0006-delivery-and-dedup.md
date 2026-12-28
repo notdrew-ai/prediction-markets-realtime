@@ -12,8 +12,8 @@ Any process can die between doing work and recording that it did it.
 - Storage is idempotent: a redelivered or replayed row has the same identity and is
   stored once (ADR 0005).
 - Trades have no fill id in the feed (3,004 of 3,004 without a transaction hash), and 6%
-  are byte-identical to one under a second earlier on the same connection: separate fills
-  of the same size. So a trade's identity is where it was received (raw session, number,
+  are byte-identical to one under a second earlier on the same connection
+  ([50410980201](../../measurements/runs/50410980201.md)): separate fills of the same size. So a trade's identity is where it was received (raw session, number,
   place in the frame), not its content.
 
 ## Alternatives

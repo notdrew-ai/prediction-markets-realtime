@@ -17,7 +17,8 @@ the server was installing its security updates.
   that one script, as that one user.
 - **Security updates install themselves,** through Ubuntu's `unattended-upgrades`. The script
   turns them on where they aren't, and `status` shows the last run and whether an update is
-  waiting for a reboot, so an approved run is the proof.
+  waiting for a reboot, so an approved run is the proof
+  ([51444567320](../../measurements/runs/51444567320.md)).
 - **When an update needs a restart, the server restarts itself,** at the next 8:20 in the morning in
   Texas ([`updates.sh`](../../infra/vm/updates.sh), which every deploy runs too). Someone is awake
   then to hear the phone if it doesn't come back ([ADR 0015](0015-phone-alerts.md)). It's also hours
@@ -55,7 +56,9 @@ already has still deploys and rolls back, and `undo` lets root in again.
   root. Going further takes the PC.
 - Docker's own packages come from Docker's repository, which the automatic updates leave
   alone: an update restarts every service, so a person picks that time too.
-- A restart costs what the services take to stop and start, plus the machine's own time. The smoke
-  test restarts Docker every time, and both lanes stream again after about two minutes
-  ([51810879373](../../measurements/runs/51810879373.md)): capture waits a minute for a broker that
-  has gone down with it. `pm.gaps` has the time in between, one row per connection.
+- A restart costs about two minutes of data. The first one came on 2026-12-26 at 14:20 UTC: all 13
+  services came back by themselves ([51979506441](../../measurements/runs/51979506441.md)), and both
+  lanes had caught up a minute after that
+  ([51979742001](../../measurements/runs/51979742001.md)). Half of it is capture waiting for a broker
+  that goes down with it. The smoke test restarts Docker every time and sees the same two minutes
+  ([51810879373](../../measurements/runs/51810879373.md)). `pm.gaps` has them, one row per connection.

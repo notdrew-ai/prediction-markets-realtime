@@ -14,8 +14,8 @@ lists again at once and applies the difference on the open sockets: new markets 
 subscribed and closed ones unsubscribed.
 
 ## Evidence
-Chaos test: capture streamed again 14 s after `kill -9`, and the 64 gaps averaged 28 s.
-A run at the same time without this averaged 109 s ([50442316329](../../measurements/runs/50442316329.md)). The
+Chaos test: capture streamed again 14 s after `kill -9`, and the 64 gaps averaged 28 s
+([50442316329](../../measurements/runs/50442316329.md)). A run at the same time without this averaged 109 s ([50442301277](../../measurements/runs/50442301277.md)). The
 live unsubscribe and subscribe that followed left the store check exact.
 
 ## Consequences
