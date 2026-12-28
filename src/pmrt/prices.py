@@ -12,6 +12,9 @@ The Server workflow's ``data`` runs it (infra/vm/data.sh). It prints counts, and
 A bucket's point is the first price Polymarket saw in those 12 hours, and it sees one when a book
 changes. So a book that stood still has no point, and one that stood still for a while after the mark
 has the price of its first change. That's what a price that differs is compared with next.
+
+The points come late: on 2026-12-28 at 20:41 UTC the newest ones were from the day before at 12:00. So
+without ``--at`` it goes back until it finds a time that Polymarket has.
 """
 
 from __future__ import annotations
@@ -35,7 +38,8 @@ from pmrt.sink.clickhouse import ClickHouseHttp
 
 HISTORY_URL = "https://data-api.polymarket.com/v2/prices-history"
 BUCKET_S = 43_200  # 12 hours
-SETTLED_S = 6 * 3_600  # how long after a mark it's looked at: enough books have changed by then
+MARKS_BACK = 6  # how many of them it goes back at most: three days
+PROBE = 4  # books of each kind that show whether Polymarket has a time yet
 EACH = 250  # books of each kind
 AT_ONCE, PAUSE_S = 4, 0.8  # five requests a second, like the first project
 
@@ -125,9 +129,22 @@ def table(found: dict[str, Counter[str]]) -> list[str]:
     return lines
 
 
-def newest_mark(now_s: float) -> int:
-    """The last 00:00 or 12:00 UTC that's long enough ago."""
-    return int(now_s - SETTLED_S) // BUCKET_S * BUCKET_S
+def asked(tokens: list[str], at_s: int, ask: History) -> dict[str, int | None]:
+    """The price Polymarket has of each token from then, if there is one."""
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        return dict(zip(tokens, (point(points, at_s) for points in pool.map(ask, tokens)), strict=True))
+
+
+def newest_mark(clickhouse: ClickHouseHttp, now_s: float, ask: History) -> int:
+    """The last 00:00 or 12:00 UTC that Polymarket has some points for. The oldest one looked at if
+    there's none."""
+    at_s = int(now_s) // BUCKET_S * BUCKET_S
+    for _ in range(MARKS_BACK - 1):
+        tokens = [row["asset"] for row in books(clickhouse, at_s, PROBE)]
+        if any(price is not None for price in asked(tokens, at_s, ask).values()):
+            break
+        at_s -= BUCKET_S
+    return at_s
 
 
 def main(argv: list[str] | None = None, ask: History = history) -> int:
@@ -135,7 +152,7 @@ def main(argv: list[str] | None = None, ask: History = history) -> int:
     parser.add_argument("--at", help="00:00 or 12:00 UTC of a day, as in 2026-12-30T12:00Z")
     parser.add_argument("--each", type=int, default=EACH, help="books of each kind")
     args = parser.parse_args(argv)
-    at_s = newest_mark(time.time())
+    at_s = 0
     if args.at:
         at_s = int(datetime.strptime(args.at, "%Y-%m-%dT%H:%MZ").replace(tzinfo=UTC).timestamp())
         if at_s % BUCKET_S:
@@ -145,14 +162,14 @@ def main(argv: list[str] | None = None, ask: History = history) -> int:
         os.environ.get("CLICKHOUSE_USER", "pmrt"),
         os.environ.get("CLICKHOUSE_PASSWORD", ""),
     )
+    at_s = at_s or newest_mark(clickhouse, time.time(), ask)
     rows = books(clickhouse, at_s, args.each)
     print(f"Soccer books in the store from {datetime.fromtimestamp(at_s, UTC):%Y-%m-%d %H:%M} UTC, and the")
     print(f"price Polymarket's own history has for then: {len(rows)} first outcomes")
     if not rows:
         return 0
     tokens = [row["asset"] for row in rows]
-    with ThreadPoolExecutor(AT_ONCE) as pool:
-        points = dict(zip(tokens, (point(p, at_s) for p in pool.map(ask, tokens)), strict=True))
+    points = asked(tokens, at_s, ask)
     differ = [
         row["asset"]
         for row in rows
