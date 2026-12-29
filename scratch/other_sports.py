@@ -1,5 +1,5 @@
-"""Do other sports use the same names for their kinds of markets as soccer does? And how can the store, which
-doesn't know Gamma's tags, tell a soccer match from another one? Counts only."""
+"""Other sports use the same names for their kinds of markets as soccer does. How can the store, which doesn't
+know Polymarket's tags, tell a soccer match from another one? Counts only."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pmrt import measure, soccer
 
 FOUR = list(soccer.KINDS)
+FIVE = [soccer.WINNERS, *FOUR]
 now = datetime.now(UTC)
 
 
@@ -21,60 +22,57 @@ def rows(filters):
             info = measure.market_info(m, tokens)
             yield str(m["id"]), {
                 "league": info["category"],
-                "kind": info["kind"],
+                "kind": info["kind"] or "",
                 "match": soccer.match_of(info["slug"] or ""),
-                "draw": "draw" in (info["question"] or "").lower(),
-                "volume": float(m.get("volumeNum") or 0),
-                "outcomes": len(tokens),
+                "draw": "end in a draw" in (info["question"] or "").lower(),
                 "first": (info["outcomes"] or [None])[0],
             }
 
 
+def tagged():
+    return set(dict(rows({"tag_id": soccer.TAG, "sports_market_types": FIVE})))
+
+
+# Its list before and after, since matches end in between
+is_soccer = tagged()
 traded = dict(rows({"volume_num_min": 1000}))
 winners, four = (dict(rows(filters)) for filters in soccer.listings(now))
-tagged = dict(rows({"tag_id": soccer.TAG, "sports_market_types": [soccer.WINNERS, *FOUR]}))
+is_soccer |= tagged()
 store = traded | winners | four  # what capture has now
-is_soccer = set(tagged)
-print(f"{now:%Y-%m-%d %H:%M} UTC: {len(traded)} markets with $1,000, {len(winners)} match winners, {len(four)} of the four kinds,")
-print(f"{len(store)} together; {len(tagged)} open markets of the five kinds have soccer's tag")
+print(f"{now:%Y-%m-%d %H:%M} UTC. Open markets that capture has: {len(store):,}, {len(traded):,} of them with $1,000 traded")
 
-print("\nOf the five kinds, what the store has, by league: with soccer's tag, without it")
-by = defaultdict(lambda: defaultdict(Counter))
+draws = {m["match"] for m in store.values() if m["kind"] == soccer.WINNERS and m["draw"]}
+cricket = {m["league"] for m in store.values() if m["kind"].startswith("cricket")}
+
+
+def by_a_draw(m):
+    return m["match"] in draws
+
+
+def rule(m):
+    return m["match"] in draws and m["league"] not in cricket
+
+
+groups = (
+    ("totals, spreads, team totals and first-half totals", lambda m: m["kind"] in FOUR),
+    ("match winners", lambda m: m["kind"] == soccer.WINNERS and m["first"] == "Yes" and not m["draw"]),
+)
+for what, wanted in groups:
+    asked = {i: m for i, m in store.items() if wanted(m)}
+    theirs = {i for i in asked if i in is_soccer}
+    others = Counter(asked[i]["league"] for i in asked if i not in is_soccer)
+    print(f"\n{what}, by name: {len(asked):,}")
+    print(f"  with Polymarket's soccer tag: {len(theirs):,}. Without it: {sum(others.values())} {dict(others.most_common())}")
+    for name, of in (("its match has a market on a draw", by_a_draw), ("... and its league has no kind called cricket_...", rule)):
+        taken = {i for i, m in asked.items() if of(m)}
+        wrong = Counter(asked[i]["league"] for i in taken - theirs)
+        left = Counter(asked[i]["league"] for i in theirs - taken)
+        print(f"  {name}: {len(taken):,}. Not soccer: {sum(wrong.values())} {dict(wrong)}. Soccer left out: {sum(left.values())} {dict(left)}")
+
+print("\nThe four kinds, by league: with the soccer tag, and without")
+by = defaultdict(lambda: [0, 0])
 for i, m in store.items():
-    if m["kind"] in (soccer.WINNERS, *FOUR):
-        by[m["league"]][i in is_soccer][m["kind"]] += 1
-for league, found in sorted(by.items(), key=lambda p: -sum(sum(c.values()) for c in p[1].values())):
-    print(f"  {league:<14} soccer: {dict(found[True])}   not: {dict(found[False])}")
-
-soccer_leagues = {m["league"] for m in store.values() if (m["kind"] or "").startswith("soccer")}
-soccer_matches = {m["match"] for m in store.values() if (m["kind"] or "").startswith("soccer")}
-draw_matches = {m["match"] for m in store.values() if m["kind"] == soccer.WINNERS and m["draw"]}
-draw_leagues = {m["league"] for m in store.values() if m["kind"] == soccer.WINNERS and m["draw"]}
-rules = {
-    "the league has a kind called soccer_...": lambda m: m["league"] in soccer_leagues,
-    "the match has a kind called soccer_...": lambda m: m["match"] in soccer_matches,
-    "the match has a draw": lambda m: m["match"] in draw_matches,
-    "the league has a draw": lambda m: m["league"] in draw_leagues,
-    "no rule": lambda m: True,
-}
-for what, kinds, first in (("the four kinds", FOUR, None), ("match winners (Yes, no draw)", [soccer.WINNERS], "Yes")):
-    asked = {i: m for i, m in store.items() if m["kind"] in kinds and (first is None or (m["first"] == first and not m["draw"]))}
-    print(f"\n{what}: {len(asked)}, {sum(i in is_soccer for i in asked)} of them soccer's by its tag")
-    for name, rule in rules.items():
-        wrong_in = [i for i, m in asked.items() if rule(m) and i not in is_soccer]
-        wrong_out = [i for i, m in asked.items() if not rule(m) and i in is_soccer]
-        print(
-            f"  {name:<42} takes {sum(map(rule, asked.values())):>6}: {len(wrong_in)} that aren't soccer"
-            f" {dict(Counter(asked[i]['league'] for i in wrong_in).most_common(8))}, leaves out {len(wrong_out)}"
-            f" {dict(Counter(asked[i]['league'] for i in wrong_out).most_common(8))}"
-        )
-
-print("\nAll kinds with $1,000 and their leagues' number, the most first")
-kinds = defaultdict(set)
-count = Counter()
-for m in traded.values():
-    if m["kind"]:
-        count[m["kind"]] += 1
-        kinds[m["kind"]].add(m["league"])
-for kind, n in count.most_common(60):
-    print(f"  {kind:<34} {n:>6}  in {len(kinds[kind])}: {sorted(kinds[kind])[:14]}")
+    if m["kind"] in FOUR:
+        by[m["league"]][i not in is_soccer] += 1
+for league, (yes, no) in sorted(by.items(), key=lambda p: -sum(p[1])):
+    print(f"  {league:<12} {yes:>6} {no:>6}")
