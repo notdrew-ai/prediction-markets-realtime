@@ -16,7 +16,7 @@ import re
 import shutil
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import orjson
@@ -627,6 +627,8 @@ def test_the_one_query_has_the_price_of_the_first_project_and_what_the_market_is
 
 
 def test_the_analysis_finds_its_sample_and_nothing_else():
+    """Soccer's four kinds and its match winners. Football calls its totals the same, and cricket has
+    matches that end in a draw."""
     ch = clickhouse()
     apply_schema(ch)
     tag = uuid.uuid4().hex[:8]
@@ -646,10 +648,18 @@ def test_the_analysis_finds_its_sample_and_nothing_else():
         ("off", "totals", "?", kickoff, ["0.5", "0.5"], {144: close}),  # called off: nobody won
         ("unlisted", "spreads", "?", kickoff, ["0", "1"], {}),
         ("open", "spreads", "?", kickoff, None, {144: close}),
+        ("nfl-over", "totals", "C vs. D: O/U 44.5", kickoff, ["1", "0"], {144: close}),
+        ("nfl-open", "spreads", "?", kickoff, None, {144: close}),
+        (f"cr{tag}-win", "moneyline", "Will E win on 2027-01-09?", kickoff, ["1", "0"], {144: close}),
+        (f"cr{tag}-draw", "moneyline", "Will E vs. F end in a draw?", kickoff, ["0", "1"], {144: close}),
+        (f"cr{tag}-total", "totals", "E vs. F: O/U 300.5", kickoff, ["1", "0"], {144: close}),
+        (f"cr{tag}-toss", "cricket_toss_winner", "?", kickoff, ["1", "0"], {}),
     ):
         market, tokens = f"{name}-{tag}", [f"{name}-{side}-{tag}" for side in (0, 1)]
-        slug = f"epl-aaa-bbb-{tag}-2027-01-09-{name}"
+        league = name.split("-")[0] if "-" in name else "epl"
+        slug = f"{league}-aaa-bbb-{tag}-2027-01-09-{name}"
         info = {"condition_id": market, "id": "1", "question": question, "slug": slug, "kind": kind}
+        info["category"] = league
         for index, token in enumerate(tokens):
             row = derived.outcome(token, index, "Yes" if index == 0 else "No", info, 1)
             rows["pm.outcomes"].append(row | {"end_ts": end})
@@ -669,11 +679,12 @@ def test_the_analysis_finds_its_sample_and_nothing_else():
     sample = [market for market in analysis.markets(ch) if market.match == match]
     near = analysis.Book(460_000, 40_000, True)
     assert sorted(sample, key=lambda market: market.kind) == [
-        analysis.Market("match winners", match, 1234.5, False, {144: near}),
+        analysis.Market("match winners", match, 1234.5, False, {144: near}, "epl"),
         analysis.Market(
-            "totals", match, 1234.5, True, {144: analysis.Book(485_000, 970_000, False), 72: near}
+            "totals", match, 1234.5, True, {144: analysis.Book(485_000, 970_000, False), 72: near}, "epl"
         ),
     ]
+    assert not [market for market in analysis.markets(ch) if tag in market.match and market.match != match]
     assert analysis.undecided(ch) == waiting + 1
 
 
@@ -685,15 +696,22 @@ def test_the_checks_against_polymarket_find_their_rows():
     mark = (int(time.time() * 1000) // (12 * HOUR) - 5) * 12 * HOUR
     quiet = {"last_trade": None, "last_trade_ts": None, "trades": 0, "shares": 0.0, "usd": 0.0}
     rows = {table: [] for table in ("pm.outcomes", "pm.liquidity_1h", "pm.books_15m", "pm.tob")}
+    now = datetime.now(UTC)
     for name, kind, first, live in (
         ("over", "totals", "Over", True),
         ("yes", "moneyline", "Yes", True),  # a match winner
-        ("lakers", "moneyline", "Lakers", True),  # another sport's
+        ("draw", "moneyline", "Yes", True),
+        ("lakers", "moneyline", "Lakers", True),  # basketball's
+        ("points", "totals", "Over", True),
         ("down", "spreads", "Arsenal", False),  # its connection was down
         ("other", None, "Yes", True),
     ):
         market = f"{name}-{tag}"
-        info = {"condition_id": market, "id": "1", "question": "?", "category": "epl", "kind": kind}
+        league = "nba" if name in ("lakers", "points") else "epl"
+        info = {"condition_id": market, "id": "1", "category": league, "kind": kind}
+        info["question"] = "Will A vs. B end in a draw?" if name == "draw" else "?"
+        info["slug"] = f"{league}-{tag}-2027-01-09-{name}"
+        info["end"] = (now + timedelta(days=7 if name == "yes" else 1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         for index, outcome in enumerate((first, "the other")):
             asset = f"{name}-{index}-{tag}"
             book = Book(asset)
@@ -710,7 +728,9 @@ def test_the_checks_against_polymarket_find_their_rows():
         ch.insert(table, [orjson.dumps(row) for row in found])
 
     mine = {market for market in soccer.stored(ch, mark // 1000) if market.endswith(tag)}
-    assert mine == {f"{name}-{tag}" for name in ("over", "yes", "lakers", "down")}
+    assert mine == {f"{name}-{tag}" for name in ("over", "yes", "draw", "lakers", "points", "down")}
+    ours = {market: kind for market, kind in soccer.taken(ch, now).items() if market.endswith(tag)}
+    assert ours == {f"over-{tag}": "totals", f"down-{tag}": "spreads"}  # the match winner is a day too late
     books = [row for row in prices.books(ch, mark // 1000, 1_000) if row["asset"].endswith(tag)]
     assert sorted(books, key=lambda row: row["asset"]) == [
         {"kind": "totals", "asset": f"over-0-{tag}", "bid": None, "ask": 970_000, "price": 485_000},

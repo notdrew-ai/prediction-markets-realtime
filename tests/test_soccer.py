@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 
 from pmrt import measure, soccer
+from pmrt.sink.clickhouse import schema_statements
 
 NOW = datetime(2026, 12, 28, 17, 40, 12, 345_678, tzinfo=UTC)
 
@@ -117,3 +119,33 @@ def test_the_store_is_asked_for_first_outcomes_at_one_quarter_hour():
     assert "at = 1798479000000" in clickhouse.sql and "outcome_index = 0" in clickhouse.sql
     assert "'moneyline', 'totals', 'spreads', 'soccer_team_totals', 'first_half_totals'" in clickhouse.sql
     assert soccer.stored(type("Empty", (), {"query": lambda self, sql: ""})(), 0) == set()
+
+
+def test_the_store_says_whether_it_can_tell_soccer_from_other_sports():
+    class ClickHouse:
+        def query(self, sql):
+            self.sql = sql
+            # Basketball's, and a match winner that Polymarket forgot to tag
+            return "0x1\ttotals\n0x4\tmoneyline\n0xb\ttotals\n0xc\tmoneyline\n"
+
+    clickhouse = ClickHouse()
+    ours = soccer.taken(clickhouse, NOW)
+    assert ours == {"0x1": "totals", "0x4": "moneyline", "0xb": "totals", "0xc": "moneyline"}
+    assert "end_ts >= 1798479612345 AND end_ts < 1798998012345" in clickhouse.sql
+    listed = {
+        "0x1": ("totals", "m"),
+        "0x2": ("spreads", "m"),
+        "0x3": ("totals", "m"),  # not in the store yet
+        "0x4": ("match winners", "m"),
+        "0x5": ("match winners", "m"),  # the draw
+    }
+    _, four, winners = soccer.told_apart(listed, {"0x1", "0x2", "0x4", "0x5"}, ours)
+    assert re.findall(r"\d+", four) == ["2", "1", "1"]
+    assert re.findall(r"\d+", winners) == ["2", "1"]
+
+
+def test_the_view_has_the_kinds_that_are_listed():
+    [view] = [s for s in schema_statements() if s.startswith("CREATE OR REPLACE VIEW pm.soccer_markets")]
+    kinds = re.search(r"what IN \(([^)]*)\)", view)[1]
+    assert re.findall(r"'(\w+)'", kinds) == list(soccer.KINDS)
+    assert f"what = '{soccer.WINNERS}'" in view

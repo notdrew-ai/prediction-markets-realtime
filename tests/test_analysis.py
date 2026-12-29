@@ -104,6 +104,7 @@ class ClickHouse:
                             "market": f"{kind}-{n}",
                             "kind": kind,
                             "match": f"m{n}",
+                            "category": "epl" if n < 60 else "lal",
                             "traded": 2_000,
                             "won": won,
                             "hours_before": hours,
@@ -127,6 +128,7 @@ def test_nothing_about_the_results_is_printed_before_every_match_is_played(capsy
         out = printed(capsys, monkeypatch, now, waiting)
         assert "stay closed" in out and "THE ANSWER" not in out and "won" not in out
         assert re.search(r"the four together +200 in 100 +100 in 100 +100 in 100 +100 in 100\n", out)
+        assert "how many matches: epl 60, lal 40\n" in out
         points = float(re.search(r"thin minus thick: (-?[\d.]+) points", out)[1])
         assert abs(points) < 20  # it's 50 on the real ones
 

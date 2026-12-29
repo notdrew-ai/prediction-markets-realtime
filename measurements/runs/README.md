@@ -102,3 +102,4 @@ What each run that the docs link to printed ([ADR 0030](../../docs/adr/0030-what
 | [52381011625](52381011625.md) | Scratch (what the broker loses when it's killed) | 2026-12-28 20:39 UTC, 6 minutes | success |
 | [52382748942](52382748942.md) | Chaos test | 2026-12-28 20:49 UTC, 34 minutes | success |
 | [52382752324](52382752324.md) | Chaos test | 2026-12-28 20:49 UTC, 36 minutes | success |
+| [52622696872](52622696872.md) | Scratch (how other sports' markets are named) | 2026-12-29 21:58 UTC, 4 minutes | success |

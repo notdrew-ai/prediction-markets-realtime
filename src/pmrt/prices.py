@@ -49,13 +49,10 @@ History = Callable[[str], list[dict[str, Any]] | None]
 
 def books(clickhouse: ClickHouseHttp, at_s: int, each: int) -> list[Row]:
     """First outcomes' books at that time, chosen by a hash: always the same ones."""
-    kinds = ", ".join(f"'{kind}'" for kind in soccer.KINDS)
     text = clickhouse.query(
         "SELECT o.kind AS kind, l.asset_id AS asset, l.bid AS bid, l.ask AS ask, l.history_price AS price "  # noqa: S608
         "FROM (SELECT asset_id, bid, ask, history_price, at, synced FROM pm.liquidity_1h FINAL "
-        f"WHERE at = {at_s * 1000}) AS l INNER JOIN (SELECT asset_id, assumeNotNull(kind) AS kind "
-        f"FROM pm.outcomes FINAL WHERE outcome_index = 0 AND (kind IN ({kinds}) "
-        f"OR (kind = '{soccer.WINNERS}' AND outcome = 'Yes'))) AS o ON o.asset_id = l.asset_id "
+        f"WHERE at = {at_s * 1000}) AS l INNER JOIN pm.soccer_markets AS o ON o.asset_id = l.asset_id "
         f"WHERE l.synced ORDER BY cityHash64(l.asset_id) LIMIT {each} BY kind FORMAT JSONEachRow"
     )
     return [orjson.loads(line) for line in text.splitlines() if line]

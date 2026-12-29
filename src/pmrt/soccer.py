@@ -8,8 +8,9 @@ to compare with.
     python -m pmrt.soccer
 
 says for each kind how many of the markets that kick off within six days are on Polymarket's list,
-and how many of those have a book in the store. The Server workflow's ``data`` runs it
-(infra/vm/data.sh). Counts only.
+and how many of those have a book in the store. And whether the store can tell soccer from other sports,
+which call their totals and spreads the same (``pm.soccer_markets``). The Server workflow's ``data``
+runs it (infra/vm/data.sh). Counts only.
 """
 
 from __future__ import annotations
@@ -94,6 +95,31 @@ def stored(clickhouse: ClickHouseHttp, at_s: int) -> set[str]:
     return set(text.split())
 
 
+def taken(clickhouse: ClickHouseHttp, now: datetime) -> dict[str, str]:
+    """The markets that kick off within six days and that the analysis takes for soccer's: which
+    kind each one is."""
+    first, last = (int(when.timestamp() * 1000) for when in (now, now + SOON))
+    text = clickhouse.query(
+        f"SELECT market, kind FROM pm.soccer_markets WHERE end_ts >= {first} AND end_ts < {last} FORMAT TSV"  # noqa: S608
+    )
+    return dict(line.split("\t") for line in text.splitlines())
+
+
+def told_apart(
+    on_the_list: dict[str, tuple[str, str]], in_the_store: set[str], ours: dict[str, str]
+) -> list[str]:
+    """Whether the analysis takes the right ones."""
+    four = {condition for condition, (kind, _) in on_the_list.items() if kind != "match winners"}
+    mine = {condition for condition, kind in ours.items() if kind in KINDS}
+    winners = set(ours) - mine
+    return [
+        "Taken for soccer's by the analysis (pm.soccer_markets):",
+        f"  of the four kinds {len(mine):,}, {len(mine - four):,} of them not on that list;"
+        f" left out {len((four & in_the_store) - mine):,}",
+        f"  match winners {len(winners):,}, {len(winners - set(on_the_list)):,} of them not on that list",
+    ]
+
+
 def table(on_the_list: dict[str, tuple[str, str]], in_the_store: set[str]) -> list[str]:
     markets: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     matches: dict[str, tuple[set[str], set[str]]] = defaultdict(lambda: (set(), set()))
@@ -125,7 +151,9 @@ def main() -> int:
     )
     print(f"Soccer markets that kick off within {SOON.days} days: on Polymarket's list now, and with")
     print(f"a book in the store from {datetime.fromtimestamp(at_s, UTC):%H:%M} UTC")
-    print("\n".join(table(listed(now), stored(clickhouse, at_s))))
+    on_the_list, in_the_store = listed(now), stored(clickhouse, at_s)
+    print("\n".join(table(on_the_list, in_the_store)))
+    print("\n".join(told_apart(on_the_list, in_the_store, taken(clickhouse, now))))
     return 0
 
 

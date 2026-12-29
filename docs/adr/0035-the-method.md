@@ -29,6 +29,14 @@ kickoff has its book from then. First outcomes only, because the other side is t
 with a winner, and $1,000 or more traded by the close, by Polymarket's own count (`volumeNum`), as in the
 first project. The same without that limit is a second cut. Match winners are reported next to them.
 
+A match is soccer's if it has a market on ending in a draw, and its league has none of cricket's own kinds
+(`pm.soccer_markets`). The first project tells leagues apart in much the same way. *Corrected on 2026-12-29,*
+before the first match of the sample: the code asked for these kinds by name only, and basketball, football
+and hockey use the same names. That day 265 of the 8,704 markets that it would have taken weren't soccer's.
+The rule takes exactly the 8,439 that have Polymarket's own soccer tag, and 743 match winners, 12 of them from
+two English leagues and without the tag ([52622696872](../../measurements/runs/52622696872.md)). `data` makes
+the same comparison on the server, and `analysis` names the leagues in the sample.
+
 **The time.** 6 days before kickoff: the last full hour that's at least 144 hours before it. Not 7
 days, because more than half of these markets are listed later than that
 ([52355390859](../../measurements/runs/52355390859.md)). Then the same calculation at 72 and 24 hours.
