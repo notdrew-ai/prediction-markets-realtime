@@ -68,21 +68,17 @@ class Market:
     traded: float
     won: bool
     books: dict[int, Book]  # by hours before kickoff
-
-
-# The four kinds, and "Will X win on DATE?" to compare with, without the draw
-ASKED = (
-    f"outcome_index = 0 AND (kind IN ({', '.join(f"'{kind}'" for kind in soccer.KINDS)}) "
-    f"OR (kind = '{soccer.WINNERS}' AND outcome = 'Yes' AND question NOT ILIKE '%draw%'))"
-)
+    league: str = ""
 
 
 def markets(clickhouse: ClickHouseHttp) -> list[Market]:
-    """Every market of the sample that has a winner, with its live books: first outcomes only."""
+    """Every market of the sample that has a winner, with its live books: soccer's only, and first
+    outcomes only (``pm.soccer_markets``)."""
     text = clickhouse.query(
-        "SELECT market, kind, match, ifNull(market_volume_usd, 0) AS traded, won, "  # noqa: S608 (constants)
+        "SELECT market, kind, match, category, ifNull(market_volume_usd, 0) AS traded, won, "  # noqa: S608 (constants)
         "hours_before, history_price AS price, full_spread AS spread, bid IS NOT NULL AS bids "
-        f"FROM pm.resolved_markets WHERE {ASKED} AND won IS NOT NULL AND synced "
+        "FROM pm.resolved_markets WHERE asset_id IN (SELECT asset_id FROM pm.soccer_markets) "
+        "AND won IS NOT NULL AND synced "
         f"AND ends >= toDateTime({FIRST.timestamp():.0f}) AND ends < toDateTime({LAST.timestamp():.0f}) "
         f"AND hours_before IN {HOURS} AND history_price IS NOT NULL FORMAT JSONEachRow"
     )
@@ -92,7 +88,7 @@ def markets(clickhouse: ClickHouseHttp) -> list[Market]:
         kind = soccer.KINDS.get(row["kind"], WINNERS)
         market = found.setdefault(
             row["market"],
-            Market(kind, row["match"] or row["market"], float(row["traded"]), bool(row["won"]), {}),
+            Market(kind, row["match"], float(row["traded"]), bool(row["won"]), {}, row["category"]),
         )
         market.books[row["hours_before"]] = Book(int(row["price"]), int(row["spread"]), bool(row["bids"]))
     return list(found.values())
@@ -102,8 +98,8 @@ def undecided(clickhouse: ClickHouseHttp) -> int:
     """The markets of those matches that haven't been resolved yet."""
     return int(
         clickhouse.query(
-            f"SELECT count() FROM pm.outcomes FINAL WHERE {ASKED} "  # noqa: S608 (constants)
-            f"AND end_ts >= {FIRST.timestamp() * 1000:.0f} AND end_ts < {LAST.timestamp() * 1000:.0f} "
+            "SELECT count() FROM pm.soccer_markets "  # noqa: S608 (constants)
+            f"WHERE end_ts >= {FIRST.timestamp() * 1000:.0f} AND end_ts < {LAST.timestamp() * 1000:.0f} "
             "AND market NOT IN (SELECT market FROM pm.lifecycle WHERE kind = 'market_closed')"
         )
     )
@@ -205,7 +201,12 @@ def counts(sample: list[Market]) -> list[str]:
             empty = [m for m in thin if not m.books[HOURS[0]].bids]
             there = [m for m in group if HOURS[0] in m.books]
             out.append(line.format(name, *map(_size, (there, thin, empty, thick))))
-    return out
+    leagues: dict[str, set[str]] = defaultdict(set)
+    for market in sample:
+        leagues[market.league].add(market.match)
+    most = sorted(leagues.items(), key=lambda pair: (-len(pair[1]), pair[0]))
+    listed = ", ".join(f"{league} {len(matches):,}" for league, matches in most)
+    return [*out, "", f"The leagues they're from, and how many matches: {listed or 'none yet'}"]
 
 
 def _row(name: str, group: list[Market], hours: int) -> str:

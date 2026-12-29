@@ -190,6 +190,33 @@ ORDER BY asset_id;
 ALTER TABLE pm.outcomes ADD COLUMN IF NOT EXISTS kind LowCardinality(Nullable(String)) AFTER category;
 ALTER TABLE pm.outcomes ADD COLUMN IF NOT EXISTS start_ts Nullable(Int64) AFTER kind;
 
+-- The markets that the question is about (ADR 0035), each with its first outcome: soccer's totals,
+-- spreads, team totals and first-half totals, and "Will X win on DATE?" to compare with. Basketball,
+-- football and hockey call their totals and spreads the same. What makes a match soccer is that it has a
+-- market on ending in a draw (the first project tells leagues apart in much the same way). Cricket has
+-- those as well, and kinds of its own that say so.
+--   match   the slug up to its date, the same for all of a match's markets
+--   league  the first word of its event's slug
+CREATE OR REPLACE VIEW pm.soccer_markets AS
+WITH
+    firsts AS
+    (
+        SELECT
+            market, asset_id, outcome, category AS league, ifNull(kind, '') AS what, end_ts,
+            extract(ifNull(slug, ''), '^(.+?-\\d{4}-\\d{2}-\\d{2})') AS match,
+            what = 'moneyline' AND ifNull(question, '') ILIKE '%end in a draw%' AS draw
+        FROM pm.outcomes FINAL WHERE outcome_index = 0
+    )
+SELECT market, asset_id, what AS kind, match, league, end_ts
+FROM firsts
+WHERE
+    (
+        what IN ('totals', 'spreads', 'soccer_team_totals', 'first_half_totals')
+        OR (what = 'moneyline' AND outcome = 'Yes' AND NOT draw)
+    )
+    AND match IN (SELECT match FROM firsts WHERE draw AND match != '')
+    AND league NOT IN (SELECT league FROM firsts WHERE what LIKE 'cricket%');
+
 -- What analysis reads once the tables above have expired (ADR 0020): every token's book on
 -- the hour, changed or not, with the price its market last traded at (in this token's terms;
 -- last_trade_ts is NULL while that's still the listing's) and the token's trades since the row
