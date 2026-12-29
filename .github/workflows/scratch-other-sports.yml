@@ -1,4 +1,4 @@
-name: Scratch (how other sports' markets are named)
+name: Scratch (how many matches are put off)
 on:
   push:
     branches: [scratch/other-sports]
@@ -15,4 +15,4 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv sync --frozen --no-dev
-      - run: uv run --no-sync python scratch/other_sports.py
+      - run: uv run --no-sync python scratch/put_off.py
