@@ -112,6 +112,18 @@ firewall lets in SSH only, and every service port stays bound to 127.0.0.1
   ([ADR 0028](0028-after-the-slow-half-minute.md)), and a fifth of the messages is no longer sent.
   And how late the updates come has little to do with the load. The busiest day was the best one,
   because the provider gave more CPU time.
+- **The day the provider patched its machines,** 2026-12-29, was the worst so far
+  ([52607719385](../../measurements/runs/52607719385.md)). Until 08:00 UTC the server had 4.3 to 5.3 cores. From 12:00
+  on it had 2.5 to 3.2, up to 16% of the packets came after a hole, and more than half of the updates over a
+  second late. In the worst five minutes it took 14 s until 99% of what came in had its rows in the broker, and in a
+  day 610 connections had fallen so far behind that capture opened them again
+  ([52606489133](../../measurements/runs/52606489133.md)). That day Contabo stopped and started every server
+  it has, for a hole in the software that runs them (CVE-2026-137688), which is probably why. This one
+  started again at 22:19 UTC, without a shutdown before it
+  ([52766530425](../../measurements/runs/52766530425.md)), and all services came back by themselves. No
+  connection was away for longer than 121 s ([52769029788](../../measurements/runs/52769029788.md)). Since
+  then the server has 4.1 to 5.4 cores again, in the busy evening hours as well
+  ([52769449905](../../measurements/runs/52769449905.md)).
 - **What's left is the provider's.** [ADR 0031](0031-a-cpu-for-the-card.md) looked for the lost
   packets step by step. The ones this server dropped itself are over. The rest go missing before it
   takes them in, and how many follows the CPU time the provider gives. Nothing is lost for good, since

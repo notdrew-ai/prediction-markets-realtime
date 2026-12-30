@@ -40,9 +40,14 @@ server, without paying for a download, and ClickHouse never sees the bucket's ke
 
 `BackupStale` warns after 26 hours without a new one. `restore-drill` in the Server workflow
 downloads the newest backup into an empty, throwaway ClickHouse and compares it, so the proof that
-the bucket's copy works is a run anyone can open. The first one brought back 1.5 million rows, all
-eight tables the same, in 50 s
+the bucket's copy works is a run anyone can open. The first drill that worked brought back 1.5 million
+rows, all eight tables the same, in 50 s
 ([51371998148](../../measurements/runs/51371998148.md)).
+
+*Corrected on 2026-12-30:* this called it the first one, and it was the third. The first failed: "there's no
+complete backup to restore" ([51360432599](../../measurements/runs/51360432599.md)). It started while the
+server's first backup was still being uploaded, a folder of small files that took 8 minutes. The second
+(51362978765) was cancelled before it began, and a backup was made one file before the third.
 
 ## Alternatives
 - **`BACKUP` straight to S3:** ClickHouse can, but trying each backup would mean downloading it
@@ -66,11 +71,14 @@ eight tables the same, in 50 s
 - Backups go back a week at most, so a mistake in the data has to be noticed within one.
 - The server's disk keeps the same backups as the bucket, since the next one builds on the week's
   full one: about as much again as the kept tables, twice that while a new full one is made.
-- With a full copy, two days of changes, and for some minutes each week a second full copy, 10 GB
-  last until about seven weeks of data. After that it's about 0.7 cents per GB a month, and needs a
-  card. Until there is one, uploads fail and the alert says so.
-- A free account can also download only 1 GB a day. To restore a bigger backup, put a card on it and
-  raise that cap first (the [runbook](../runbook.md#restoring-a-backup) says how). Downloads cost
-  nothing up to three times what's stored.
+- With a full copy, two days of changes, and for some minutes each week a second full copy, the free
+  10 GB last until about seven weeks of data, and less with the markets added since
+  ([ADR 0033](0033-soccer-totals-and-spreads.md)). After that it's about 0.7 cents per GB a month.
+- An account without a card stops there: uploads fail, and the alert says so. It can also download only
+  1 GB a day. The newest backup had 0.55 GB on December 30 and gets 0.08 a day, so it's bigger than that from about
+  January 5 on ([52862997594](../../measurements/runs/52862997594.md)). *Changed on
+  2026-12-29:* this account has a card now, and may cost up to $1 a day for storage and $1 for
+  downloads. That's far more than it needs, and still a limit. Downloads cost nothing up to three
+  times what's stored.
 - The key can delete what it wrote, since old backups have to go. So whoever gets into the server
   gets its backups too: this is against a dead disk, not an intruder.

@@ -54,6 +54,14 @@ The totals are estimates: the first 8 hours' rates, times 1.25 for busier evenin
 the raw topic, 1.7 for the derived ones, which hold only the last hours). The disk alerts are
 at 70% and 85%.
 
+*Corrected on 2026-12-30:* I had taken this for the level at which the disk stays. It can't stay at one, because what's
+kept never expires, and neither does its copy: the backups of the last week are on the same disk
+([ADR 0024](0024-backups.md)).
+
+On December 30 the disk had 62 GB on it ([52862997594](../../measurements/runs/52862997594.md)). At that day's rates, what
+expires grows by another 32 GB until late January, and then stays. What's kept grows by 2.4 GB a month, and its copy by as
+much. So it's about 100 GB at the end of January, and the alert at 70% rings around November 2027.
+
 ## Alternatives
 - **An hourly rollup inside ClickHouse,** from the 15-minute books: they stop at 50 levels a
   side, and a market priced in tenths of a cent can have 100 within 10 cents, so its depth
@@ -73,7 +81,7 @@ at 70% and 85%.
   [saved](../../measurements/2026-12-25-a-month-of-rows.json)). The hourly copy looks for a few hundred
   books among two weeks of them, 40 million. It used to read them all, on every core for 5.5 seconds.
   Now it reads their keys first, on one core for 8.
-- Half of soccer's match markets are listed less than 6.8 days before kickoff
+- Three quarters of soccer's match markets are listed less than 7.0 days before kickoff
   ([ADR 0019](0019-soccer-from-listing.md)), so for them the 7-day columns are empty and the
   6-day ones are the earliest.
 - The hourly rows start when this is deployed. Hours before that can be rebuilt from

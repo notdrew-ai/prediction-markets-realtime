@@ -33,7 +33,10 @@ Without a price they'd have dropped out of the analysis, and they're what it's a
 ## Checked
 - An integration test has a book that nobody bids on, one that nobody sells into, one with both sides empty and an
   hour without a book.
-- The server's own prices are compared with the history by `data`, as soon as the books of these markets are there.
+- **The server's own prices against the history.** Of 1,248 books from December 29 at 12:00 UTC, up to 250 of each kind,
+  97.4% were within a cent of the history. 15 more were after their first change, because the history takes the first
+  price that it sees in 12 hours, and it sees one when a book changes. That leaves 17
+  ([52862997594](../../measurements/runs/52862997594.md)). Since then `data` also looks how many minutes later a book had the price.
 
 ## Alternatives
 - **Computing it in the analysis:** then the check against Polymarket's history would test another

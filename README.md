@@ -1,20 +1,43 @@
 # Prediction Markets Realtime
 
-**The question:** a week before kickoff, Polymarket's soccer totals, spreads and team totals that
-were priced 40–50% won only 23–33% of the time. Its "Will this team win?" markets in that range came
-within 5 points ([my first project](https://github.com/notdrew-ai/prediction-markets-pipeline#results)
-found that). Do thin order books explain it? When hardly anyone is quoting, the price on the screen
-can be the middle of a wide gap that nobody trades in.
+**The question:** a week before kickoff, Polymarket's soccer totals, spreads and team totals that were
+priced 40–50% won only 23–33% of the time
+([my first project](https://github.com/notdrew-ai/prediction-markets-pipeline#results) found that). Do thin
+order books explain it?
 
-My first project can't tell. It saves each market's best bid and ask once a day, and only once $1,000
-has been traded. A week before a match, hardly any of these markets have. So this platform captures
-the order books live, 24/7: every market once it has traded $1,000, which it looks up every 5
-minutes, and in soccer, whatever they've traded, match winners from the day they're listed and totals
-and spreads from 8 days before kickoff ([ADR 0033](docs/adr/0033-soccer-totals-and-spreads.md)). It
-rebuilds the books, keeps what the answer needs for good, and proves that it loses nothing that it
-received. The answer is due in the first days of February, once every match through January 31 has
-been played. How it will be calculated was written down before the first of them kicked off
-([ADR 0035](docs/adr/0035-the-method.md)).
+**So far:** five to seven days before kickoff, 96% of the books priced like that are over 10 cents wide, and in
+68% of them nobody is bidding: the "price" is the middle between nothing and somebody asking 80 cents or
+more ([52363717995](measurements/runs/52363717995.md)). Whether that explains the miss takes results. The
+answer is due in the first days of February, calculated in a way that was
+[written down](docs/adr/0035-the-method.md) before the first match was played.
+
+**Running** 24/7 since December 22, 2026, on a small server for $11.95 a month. On December 30 it was recording
+the order books of all 214 soccer matches of the next 6 days ([52862997594](measurements/runs/52862997594.md)), and the last
+daily check of what it stores found no difference ([52766551346](measurements/runs/52766551346.md)).
+
+## Demo
+
+https://github.com/user-attachments/assets/cafc6d64-34cf-4bf7-9a86-02de1ba6173c
+
+66 seconds of the platform on live data. The `demo` workflow filmed it on a GitHub runner,
+running two lanes like the server, after 45 minutes of the live feed
+([run 51149371832](measurements/runs/51149371832.md)).
+First the Platform overview refreshes in real time. Then the Markets dashboard: a pointer
+sweeps a market's price chart and clicks into another market, which Grafana loads in real
+time. Every frame is a screenshot of Grafana, and the captions quote only what the
+dashboards showed while they were on screen.
+
+## What it is
+
+WebSocket capture → broker → stream processing → tick store, with replay, checkpoints, monitoring, phone
+alerts and a chaos test ([ADR 0016](docs/adr/0016-paid-vps.md) has the server).
+
+My first project can't answer the question. It saves each market's best bid and ask once a day, and only once
+$1,000 has been traded. A week before a match, hardly any of these markets have. So this platform captures
+the order books live: every market once it has traded $1,000, which it looks up every 5 minutes, and in
+soccer, whatever they've traded, match winners from the day they're listed and totals and spreads from 8
+days before kickoff ([ADR 0033](docs/adr/0033-soccer-totals-and-spreads.md)). It rebuilds the books, keeps what
+the answer needs for good, and proves that it loses nothing that it received.
 
 ## The first finding: a week out, most of these books are empty
 
@@ -34,22 +57,6 @@ cents and a dollar, and the middle between that and nothing is the "price". On t
 ([run 52363717995](measurements/runs/52363717995.md), with the days between). Whether it explains why these
 prices miss takes the results.
 
-**What it is:** WebSocket capture → broker → stream processing → tick store, with replay,
-checkpoints, monitoring, phone alerts and a chaos test, on a small server for $11.95 a month
-([ADR 0016](docs/adr/0016-paid-vps.md)).
-
-## Demo
-
-https://github.com/user-attachments/assets/cafc6d64-34cf-4bf7-9a86-02de1ba6173c
-
-66 seconds of the platform on live data. The `demo` workflow filmed it on a GitHub runner,
-running two lanes like the server, after 45 minutes of the live feed
-([run 51149371832](measurements/runs/51149371832.md)).
-First the Platform overview refreshes in real time. Then the Markets dashboard: a pointer
-sweeps a market's price chart and clicks into another market, which Grafana loads in real
-time. Every frame is a screenshot of Grafana, and the captions quote only what the
-dashboards showed while they were on screen.
-
 ## What it proves
 
 Every number comes from a run, most of them on GitHub's runners with the live feed, and each link
@@ -58,17 +65,14 @@ kept here, each with a link to its run ([ADR 0030](docs/adr/0030-what-a-run-prin
 
 | | Result | Run |
 | --- | --- | --- |
-| The feed | 16,102 markets, 32,204 tokens on 66 connections; 11,040 messages a second on average (p99 15,327), ~568 GB of JSON a day. A fifth of them only repeated the best prices, and capture no longer asks for those ([ADR 0029](docs/adr/0029-results-from-the-listing.md)) | [50386014868](measurements/runs/50386014868.md) |
-| **24/7 on the server** | The Christmas weekend, 53 hours in a row: 7,488 messages a second, and 12,169 in the busiest minute. It streamed in 99.94% of the minutes, all but the two of its own restart for security updates. A connection was cut 535 times, usually for two seconds, so the books were out of date 0.02% of the time. The normalizers were 1.0 s behind at p99, and the disk went from 48.2 to 57.8 GB, 4.3 GB a day | [52313964864](measurements/runs/52313964864.md), day by day: [52313990294](measurements/runs/52313990294.md) |
-| **Nothing lost, nothing stored twice,** through every failure I could cause | Two lanes, on live data: a normalizer, the sink, both lanes at once and both captures again killed with `kill -9`, ClickHouse down 3 minutes, a capture cut off the network, Redpanda restarted. 7,463,254 raw records, none missing or repeated inside a session; every table exactly the rows a replay implies; each lane's alerts rang and cleared; and all 25 markets that closed meanwhile have their winner | [51809871592](measurements/runs/51809871592.md) |
-| A dead server rings my phone | With everything on the server stopped on purpose, a check outside it rang after 6 min 19 s, and gave the all-clear 21 s after the restart | [51364727420](measurements/runs/51364727420.md) |
-| Backups that restore | The server's own backup, a day's changes on top of the week's full one, downloaded into an empty database: 2.8 million rows, all eight tables identical, in 146 s | [51631711755](measurements/runs/51631711755.md) |
-| Restarts | Capture streams again 14 s after a `kill -9` (it used to list every market first: gaps averaged 109 s, now 28 s), and the normalizer resumes from its checkpoint instead of replaying the buffer | [50442316329](measurements/runs/50442316329.md), before: [50442301277](measurements/runs/50442301277.md) |
-| Books rebuilt correctly | The rebuilt best bid and ask equal the ones Polymarket sends with each change on 5,819,852 of 5,819,852 messages | [50394243182](measurements/runs/50394243182.md) |
-| Latency | Polymarket's event time to stored: p50 0.70 s, p99 1.37 s at 14,000 records a second (that includes Polymarket's own lag, which varies: on some later runs its p99 alone was 10–30 s) | [50430117746](measurements/runs/50430117746.md) |
-| Every result found | 18,561 markets closed in the server's first six days, and the one query has what each of them paid: a winner for 18,521, and what both sides got for the other 40, such as matches that were called off | [52313990294](measurements/runs/52313990294.md) |
-| Storage | A change of a best price takes 6.2 bytes. The detail expires after two to four weeks and what the analysis needs never does, which should level the disk off at about 64% ([ADR 0020](docs/adr/0020-kept-for-analysis.md)) | [50423646617](measurements/runs/50423646617.md) |
-| Ready for a month of data | With five weeks of made-up rows at the server's rates, the one query the analysis starts from takes 5.6 s and 0.6 GB of memory for all 122,500 resolved markets | [51719888483](measurements/runs/51719888483.md) |
+| **24/7 on the server** | Over Christmas, 53 hours: 7,488 messages a second, 12,169 in the busiest minute. Books were out of date 0.11% of the time; 99% of messages were processed within 3 s | [52313964864](measurements/runs/52313964864.md), [52766956116](measurements/runs/52766956116.md) |
+| **Nothing lost, nothing stored twice** | Live, with every part killed (`kill -9`), the network cut and a power cut imitated: 8.6 million messages, and every table exactly what a replay of them gives | [52382752324](measurements/runs/52382752324.md) |
+| **The server's own data, checked daily** | 35 minutes of every night are replayed and compared with what's stored, table by table. The first night, December 30: 6.5 million rows, no difference | [52766551346](measurements/runs/52766551346.md) |
+| **Books rebuilt correctly** | In 24 hours on the server the best prices equal Polymarket's own after all 1.24 billion changes to a book, and every level does in all 1.24 million whole books | [52862053740](measurements/runs/52862053740.md) |
+| **Latency** | From Polymarket's own time until stored, in those 53 hours: p50 0.9 s, p99 7.1 s. 1.6% took over 5 s, most of it before the server had them | [52766956116](measurements/runs/52766956116.md) |
+| **Every market's result** | 18,561 markets closed in the server's first six days, and what each of them paid is stored | [52313990294](measurements/runs/52313990294.md) |
+| **Backups that restore** | The week's full backup and the changes since, from the bucket into an empty database: 2.8 million rows, all eight tables identical, in 146 s | [51631711755](measurements/runs/51631711755.md) |
+| **A dead server rings my phone** | With everything stopped on purpose, a check outside it rang after 6 min 19 s, and gave the all-clear 21 s after the restart | [51364727420](measurements/runs/51364727420.md) |
 
 ## The dashboards
 
@@ -84,7 +88,7 @@ The top of the **Platform overview**, from the next run ([run 50584812900](measu
 
 ```mermaid
 flowchart LR
-    WS["Polymarket market WebSocket"] -->|"66 connections × ≤494 tokens,<br/>each market on one"| CAP["capture"]
+    WS["Polymarket market WebSocket"] -->|"≤494 tokens a connection,<br/>each market on one"| CAP["capture"]
     CAP -->|"raw frames, numbered"| RAW[("pm.raw.v1<br/>one partition, 6 h")]
     RAW --> NORM["normalizer<br/>books in memory, checkpoints"]
     NORM --> OUT[("trades, top of book,<br/>1-min depth, 15-min books,<br/>hourly liquidity, gaps,<br/>lifecycle, names")]
@@ -141,10 +145,31 @@ What went wrong, and what changed:
 - The first fix for a slow broker looked 13 times better in the one number it was judged by, and
   made the data arrive later. The delay is now measured until the broker has every row
   ([ADR 0026](docs/adr/0026-commit-when-delivered.md)).
+- For two weeks I'd have recorded the wrong markets. My first project had put the miss down to "Will this team
+  win?", because it sorted markets by the league in their address. Sorted by what's being asked, those are fine,
+  and totals and spreads are the ones that miss. Hardly any of them has traded $1,000 a week before a match, so
+  the store had almost none of their books. They're captured from 8 days before kickoff now, since a week
+  before the first match that counts ([ADR 0033](docs/adr/0033-soccer-totals-and-spreads.md)).
+- The first restore drill failed. It asked for the newest backup, and there wasn't a finished one: the
+  first was a folder of small files that took 8 minutes to upload. A backup is one file now, and counts
+  only once it has been restored and compared ([ADR 0024](docs/adr/0024-backups.md)).
 - In the server's first days, half of the markets that closed were never announced to it, though no
   connection had been down. One message that didn't ask for announcements switched them off for
   others on the same connection. Every result is looked up now, which can't miss one
   ([ADR 0029](docs/adr/0029-results-from-the-listing.md)).
+
+## Known limits
+
+- **One server, one disk.** If it dies, what came in since the last daily backup is gone.
+- **Shared CPUs.** The provider gives the server less CPU time on some evenings, and then updates come late: 8% of
+  them by over 5 seconds on the Saturday after Christmas ([52180230515](measurements/runs/52180230515.md)).
+- **Markets are looked up every 5 minutes.** One that passes $1,000 just before it closes is missed: 666 of
+  the 3,764 that closed on December 29, all but 2 of them on where a coin's price is minutes later
+  ([52862997594](measurements/runs/52862997594.md)).
+- **"$1,000 traded" is Polymarket's count,** which takes a share for a dollar. In dollars paid it's about $540 in the
+  usual case ([52361503439](measurements/runs/52361503439.md)).
+- **A restart of the server** costs about two minutes on every connection, and a deploy about 40 seconds.
+- **The containers have no memory limits.**
 
 ## Run it
 

@@ -30,8 +30,9 @@ the files it was made of.
 ## Decision
 - **Redpanda puts a message on the disk before it answers** (`--unsafe-bypass-fsync=false` and
   `write_caching_default=false`). Killed 20 times like that it lost nothing, and the client went on
-  (52381011625 above). The rest of the development mode stays: without it Redpanda enforces a minimum of memory
-  that this server doesn't have to spare.
+  (52381011625 above). Nor did it with topics made in the development mode, like the server's
+  ([52397409735](../../measurements/runs/52397409735.md)). The rest of that mode stays: without it Redpanda
+  enforces a minimum of memory that this server doesn't have to spare.
 - **Capture stops when its Kafka client has given up,** and Docker starts it again with a new one. Until now it
   went on for good, with one connection after the other failing.
 - **The first time the sink starts after the server did, it moves its offsets 15 minutes back** and reads
@@ -60,6 +61,13 @@ minute and 23 in a slow one ([52313964864](../../measurements/runs/52313964864.m
 normalizers stand still meanwhile ([ADR 0026](0026-commit-when-delivered.md),
 [ADR 0027](0027-five-on-the-way.md)), and the goal is 5 s until every row is in the broker.
 
+On the server it costs more than on the runners. In its first half hour with the broker writing first, at 10,400
+messages a second, half of the answers took 36 ms and 1% over 0.87 s
+([52615708075](../../measurements/runs/52615708075.md)). From memory it had been under 1 ms and 24 ms
+([52606489133](../../measurements/runs/52606489133.md)). The disk does 62 flushes a second for it, at 7.6 ms each.
+In the next 24 hours, half of the answers took 25 ms and 1% over 0.63 s, and 99% of what came in had all its rows in
+the broker within 3.8 and 4.1 s ([52862053740](../../measurements/runs/52862053740.md)).
+
 ## Alternatives
 - **`fsync_after_insert` in ClickHouse:** closes that gap at the source. ClickHouse's documentation advises
   against it, and the disk has the broker's flushes to do.
@@ -81,8 +89,10 @@ has just booted. With two lanes on the live channel it ran twice:
 | [52382752324](../../measurements/runs/52382752324.md) | 8,610,719 | 979,888 | 2,456,554 | every table the same as a replay |
 | [52382748942](../../measurements/runs/52382748942.md) | 8,448,518 | 938,403 | 2,522,353 | every table the same as a replay |
 
-Still to come is the real one: between January 6 and 12 the server is switched off hard, once, and the daily check
-([ADR 0037](0037-the-daily-check.md)) goes over the time around it.
+On December 29 the provider restarted the server without shutting it down ([ADR 0016](0016-paid-vps.md)). Everything
+came back by itself, but I found out 16 hours later, and `verify` can only go over the last 6. So the real one is
+still to come: the server is switched off hard, once, and the check ([ADR 0037](0037-the-daily-check.md)) goes over
+the time around it.
 
 ## Consequences
 - The hourly views' own tables (`pm.coverage_daily`, `pm.books_before_end`) don't come from a topic. Their next

@@ -28,9 +28,21 @@ across connections behave.
 - The $1,000 cutoff keeps 99.9% of traded volume with 14% of open markets (P1, ADR 0003
   there).
 
+## What it misses
+*Added on 2026-12-30.* Capture looks every 5 minutes, so a market that passes $1,000 and closes in between is
+never seen. On December 29, 3,764 markets closed with that much traded, and the store has 3,098 of them (82.3%). Of
+the 666 others, 664 were on where a coin's price is minutes later. I looked at 50 of them: once they had passed $1,000,
+they were open for another 3.2 minutes in the usual case, and 45 of them for less than 6
+([52862997594](../../measurements/runs/52862997594.md)).
+
+Polymarket's volume counts a share as a dollar, whatever was paid for it. In dollars paid, $1,000 of it is about
+$540 in the usual case ([52361503439](../../measurements/runs/52361503439.md), 150 markets).
+
 ## Consequences
 - 66 connections for ~16,100 markets / ~32,200 tokens; ~11,000 messages a second on
-  average ([50386014868](../../measurements/runs/50386014868.md)).
+  average ([50386014868](../../measurements/runs/50386014868.md)). With the soccer markets of
+  [ADR 0033](0033-soccer-totals-and-spreads.md) it's 108 connections
+  ([52615708075](../../measurements/runs/52615708075.md)).
 - The full stream has no compression (permessage-deflate was refused on every connection).
 - Analytics only: no trading, no raw data republished; Polymarket's Terms of Use
   (effective 2026-08-11) checked 2026-12-17. Kalshi stays out without written permission.

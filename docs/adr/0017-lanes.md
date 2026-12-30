@@ -106,19 +106,27 @@ for each normalizer, 0.6 for each capture, and 3 of the 4.35 cores the host is g
 **The Christmas weekend** was the first real test, three busy days in a row
 ([all 53 hours](../../measurements/runs/52313964864.md)):
 
-| | Frames a second: average, busiest minute | Capture, per lane | Normalizer, per lane | Its p99 delay, per lane | In its worst 5 minutes |
-| --- | --- | --- | --- | --- | --- |
-| Friday evening ([51979525537](../../measurements/runs/51979525537.md)) | 7,214, 10,020 | 0.41, 0.41 cores | 0.48, 0.49 cores | 1.3, 1.3 s | 3.6 s |
-| Saturday evening ([52180230515](../../measurements/runs/52180230515.md)) | 7,741, 10,548 | 0.43, 0.43 | 0.52, 0.54 | 1.6, 1.8 s | 4.1 s |
-| Football Sunday, 11 hours ([52312924700](../../measurements/runs/52312924700.md)) | 8,497, 11,636 | 0.40, 0.41 | 0.42, 0.45 | 0.9, 0.9 s | 2.2 s |
+| | Frames a second: average, busiest minute | Capture, per lane | Normalizer, per lane | Until a frame is processed, p99 per lane | Until all its rows are in the broker, p99 per lane | The same in the worst 5 minutes |
+| --- | --- | --- | --- | --- | --- | --- |
+| Friday evening ([51979525537](../../measurements/runs/51979525537.md)) | 7,214, 10,020 | 0.41, 0.41 cores | 0.48, 0.49 cores | 1.3, 1.3 s | 3.4, 3.5 s | 6.1 s |
+| Saturday evening ([52180230515](../../measurements/runs/52180230515.md)) | 7,741, 10,548 | 0.43, 0.43 | 0.52, 0.54 | 1.6, 1.8 s | 3.8, 3.9 s | 7.1 s |
+| Football Sunday, 11 hours ([52312924700](../../measurements/runs/52312924700.md)) | 8,497, 11,636 | 0.40, 0.41 | 0.42, 0.45 | 0.9, 0.9 s | 2.8, 2.9 s | 4.7 s |
 
 In none of them did a frame wait in capture's buffer, get dropped, or go missing from a book's
-sequence, and no alert fired. The busiest minute of the weekend was on Saturday morning: 12,169 frames
-a second. A fifth of the messages no longer comes since 12-25
+sequence. But on Saturday evening 99 connections were cut because they had fallen more than 30 seconds
+behind, and 8% of the updates came more than 5 seconds late. `SourceLagging` didn't ring: it waits until
+1% are over 30 seconds late for 10 minutes in a row. The busiest minute of the weekend was on Saturday
+morning: 12,169 frames a second. A fifth of the messages no longer comes since 12-25
 ([ADR 0029](0029-results-from-the-listing.md)), so on that Friday it would have counted as about 15,200.
 In the quarter of an hour around it, 11,317 a second took 0.37 cores in each capture, 67 and 65 µs a
-frame, where it was 185 when the lanes were new. Each process uses about half a core at most, so two
-lanes hold the feed's peaks with room to spare. The load needs neither a third lane nor a bigger server.
+frame, where it was 185 when the lanes were new. In its busiest minute a normalizer used 0.70 of a core,
+and a capture 0.54, so two lanes held these days with room to spare.
+
+*Corrected on 2026-12-30:* this said that no alert fired, without the 99 connections, that a process uses "about
+half a core at most", and that two lanes hold the feed's peaks. That evening in December, counted without
+the fifth that's gone, had 11,200 to 13,100 frames a second for two hours, which these days didn't reach. And the
+table only had the time until a frame is processed, which hides a slow broker
+([ADR 0026](0026-commit-when-delivered.md)).
 
 ## Consequences
 - Each lane lists the Gamma API itself: with two lanes, two listings every 5 minutes.

@@ -157,7 +157,8 @@ free.
 
 Every day the tables kept for good go to a private bucket at Backblaze B2
 ([ADR 0024](../docs/adr/0024-backups.md)): about 3 GB a month, and the first 10 GB are free,
-without a card.
+without a card. To store more than that, or restore more than 1 GB in a day, add a card and raise both
+caps under **Caps & Alerts**; $1 a day each is plenty.
 
 1. **An account:** [backblaze.com](https://www.backblaze.com/sign-up/cloud-storage), B2 Cloud
    Storage. Choose the region when you sign up; it can't be changed later.

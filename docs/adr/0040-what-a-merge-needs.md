@@ -25,7 +25,8 @@ Three gaps between what I say I do and what stops me from not doing it:
   four times on December 24, once while the provider moved the server on the 25th, once early on the 27th, and
   five times on the 29th, when the server got half of its CPU time ([ADR 0016](0016-paid-vps.md)). The longest took
   73 minutes.
-- **Late updates and cut connections don't ring.** I can't do anything about them. They're counted instead.
+- **Late updates and cut connections don't ring.** I can't do anything about them. They're counted for every day
+  in `pm.lost_time` ([ADR 0039](0039-lost-time.md)).
 - **Updates come once a month, in one pull request** (`.github/dependabot.yml`): the actions, the Python packages
   and the images. The live test covers them together. ClickHouse and Prometheus stay on their long-term-support
   lines, and Python on its version, until I decide otherwise.
@@ -33,6 +34,11 @@ Three gaps between what I say I do and what stops me from not doing it:
   and opened no pull request, for anything. `docker.redpanda.com`, the address that Redpanda gives, passes requests on
   to Docker Hub, which counts everybody who comes that way as one visitor. It turned down 72 of 72 lookups, and
   Docker Hub itself answered 72 of 72 ([52780723117](../../measurements/runs/52780723117.md)). It's the same image.
+
+**In place since 2026-12-30.** `main` has both rules. The first pull request with updates (#72: Prometheus,
+Alertmanager, Grafana, node-exporter, boto3 and an action) passed the live test
+([52786606652](../../measurements/runs/52786606652.md)). Nothing in it is urgent, so it waits until the month of data for
+the answer is in ([ADR 0035](0035-the-method.md)).
 
 ## Alternatives
 - **A merge queue** tests the combination by itself. GitHub has it for organizations' repos, not for a personal one.
