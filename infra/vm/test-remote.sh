@@ -220,7 +220,7 @@ EOF
   ask "profile network" >"$WORK/packets" || true
   check "profile network says what the card drops" 0 "the card: " cat "$WORK/packets"
   check "and what TCP makes of the packets capture gets" 0 "TCP in capture: " cat "$WORK/packets"
-  check "data asks ClickHouse how complete each day is" 0 "How complete each day (UTC) is" ask data
+  check "data asks ClickHouse how complete each day is" 0 "How much of each day (UTC) each lane lost" ask data
   check "and shows what it answers" 0 "asked: SELECT" ask data
   check "data compares soccer's markets with Polymarket's list" 0 "soccer: compared" ask data
   check "and goes on when Polymarket doesn't answer" 0 "Couldn't compare with Polymarket." ask data

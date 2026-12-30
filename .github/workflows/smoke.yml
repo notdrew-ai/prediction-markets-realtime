@@ -227,7 +227,8 @@ jobs:
         run: |
           set -a; source ./.env; set +a
           for sql in "SYSTEM REFRESH VIEW pm.count_coverage" "SYSTEM WAIT VIEW pm.count_coverage" \
-            "SELECT * FROM pm.coverage_daily FINAL ORDER BY day, lane FORMAT JSONEachRow"; do
+            "SELECT * FROM pm.coverage_daily FINAL ORDER BY day, lane FORMAT JSONEachRow" \
+            "SELECT * FROM pm.lost_time ORDER BY day, lane FORMAT JSONEachRow"; do
             curl -fsS -u "$CLICKHOUSE_USER:$CLICKHOUSE_PASSWORD" --data-binary "$sql" "$CLICKHOUSE_URL/" | tee -a out/coverage.json
           done
           docker compose --profile monitoring up -d --wait --wait-timeout 240 grafana

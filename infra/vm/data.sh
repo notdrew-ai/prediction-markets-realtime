@@ -14,24 +14,20 @@ ask() { # a title, then the SQL
     'exec clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --format PrettyCompactMonoBlock' <<<"$2"
 }
 
-ask "How complete each day (UTC) is, per lane. The two columns on the right count the same gaps
-again, from pm.gaps, now: for a day that's over they must agree." "
+ask "How much of each day (UTC) each lane lost (pm.lost_time). books_out_of_date: the seconds that
+connections were cut, of all the seconds they had. all_down: every connection at once. cut_behind: cut
+because they had fallen behind. late: updates that came over 5 seconds after Polymarket's own time" "
 SELECT
-    c.day AS day, c.lane AS lane, c.minutes_streaming AS minutes_of_1440, c.gaps AS gaps,
-    round(c.gap_seconds) AS gap_seconds, round(c.unsynced_share * 100, 3) AS books_out_of_date_pct,
-    c.frames AS frames, c.tob_rows AS top_of_book, c.trades_rows AS trades, c.depth_1m_rows AS depth_1m,
-    c.books_15m_rows AS books_15m, c.liquidity_1h_rows AS liquidity_1h, c._counted AS counted_at,
-    g.gaps AS gaps_listed, round(g.seconds) AS seconds_listed
-FROM (SELECT * FROM pm.coverage_daily FINAL WHERE day >= toDate(now('UTC')) - 7) AS c
-LEFT JOIN
-(
-    SELECT
-        toDate(fromUnixTimestamp64Nano(assumeNotNull(from_ns), 'UTC')) AS day,
-        toUInt8OrZero(extract(assumeNotNull(conn), '^l([0-9]+)c')) AS lane,
-        count() AS gaps, sum(assumeNotNull(seconds)) AS seconds
-    FROM pm.gaps FINAL WHERE kind = 'session' GROUP BY day, lane
-) AS g ON g.day = c.day AND g.lane = c.lane
-ORDER BY day, lane"
+    day, lane, seconds, round(connections, 1) AS connections, round(seconds_lost) AS seconds_lost,
+    round(out_of_date * 100, 3) AS books_out_of_date_pct, round(seconds_down, 1) AS all_down_seconds,
+    cut_behind, round(late * 100, 2) AS late_pct
+FROM pm.lost_time ORDER BY day, lane"
+
+ask "What each lane received and stored on each of the last days (UTC; pm.coverage_daily)" "
+SELECT
+    day, lane, frames, gaps, tob_rows AS top_of_book, trades_rows AS trades, depth_1m_rows AS depth_1m,
+    books_15m_rows AS books_15m, liquidity_1h_rows AS liquidity_1h, _counted AS counted_at
+FROM pm.coverage_daily FINAL WHERE day >= toDate(now('UTC')) - 7 ORDER BY day, lane"
 
 ask "Why connections closed over those days, and for how long each one was out: from the last thing
 it received until it was subscribed again. most_on_one: the five connections it happened to most" "
@@ -69,6 +65,18 @@ SELECT
     uniqExactIf(market, question LIKE 'Will % win on 20%') AS soccer_resolved,
     uniqExactIf(market, question LIKE 'Will % win on 20%' AND shown IS NOT NULL) AS soccer_with_a_price_then
 FROM pm.resolved_markets GROUP BY hours_before ORDER BY hours_before DESC"
+
+ask "Soccer matches whose order books are in the store, by the markets they're from (pm.soccer_markets)" "
+SELECT if(what = '', 'any of them', what) AS markets, matches, kicked_off
+FROM
+(
+    SELECT
+        if(kind = 'moneyline', 'match winners', 'totals, spreads, team totals, first-half totals') AS what,
+        uniqExact(match) AS matches, uniqExactIf(match, end_ts < toUnixTimestamp64Milli(now64(3))) AS kicked_off
+    FROM pm.soccer_markets WHERE asset_id IN (SELECT asset_id FROM pm.liquidity_1h)
+    GROUP BY what WITH ROLLUP
+)
+ORDER BY matches"
 
 ask "What markets paid, by the day they resolved (UTC). listed: looked up once the market has closed.
 announced: on the market channel, which capture asked for until 2026-12-25 (ADR 0029). paid_otherwise:

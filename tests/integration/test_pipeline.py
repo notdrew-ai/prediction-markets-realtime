@@ -802,6 +802,50 @@ def test_a_days_completeness_is_counted_per_lane_and_matches_the_gaps_table():
     assert found[1].split("\t") == ["1", "1410", *listed, "0.1", traded]
 
 
+def test_lost_time_is_counted_over_all_connections_and_the_whole_day():
+    """A lane of its own, on three days a month ago: it started at 6:00 on the first, was restarted on
+    the second, and one of its connections was down over the midnight after that."""
+    ch = clickhouse()
+    apply_schema(ch)
+    lane = 100 + uuid.uuid4().int % 150
+    day = 24 * HOUR
+    first = (int(time.time() * 1000) // day - 30) * day
+    second, third = first + day, first + 2 * day
+
+    def gap(conn: int, closed: float, back: float, reason: str) -> dict[str, Any]:  # seconds from the second
+        at = [int((second // 1000 + s) * 1_000_000_000) for s in (closed, back)]
+        return derived.session_gap(f"l{lane}c00{conn}", *at, reason)
+
+    noon = 12 * 3600
+    gaps = [
+        gap(0, noon, noon + 110, "stopped"),
+        gap(1, noon + 1, noon + 115, "stopped"),
+        gap(2, noon + 2, noon + 120, "stopped"),  # all three are down from here until the first is back
+        gap(1, 86_390, 86_420, "4000 no PONG, but other frames"),
+    ]
+    minutes = [
+        derived.coverage_1m(lane, at, 1000, updates=200, updates_late=late, connections=connections)
+        for at, late, connections in (
+            (first + 6 * HOUR, 0, 3),
+            (second, 4, 3),
+            (second + HOUR, 0, 5),
+            (third, 0, 0),  # as before they were counted
+        )
+    ]
+    ch.insert("pm.gaps", [orjson.dumps(row) for row in gaps])
+    ch.insert("pm.coverage_1m", [orjson.dumps(row) for row in minutes])
+    text = ch.query(
+        "SELECT seconds, connections, seconds_lost, round(out_of_date, 6), seconds_down, cut_behind, late "  # noqa: S608
+        f"FROM pm.lost_time WHERE lane = {lane} ORDER BY day FORMAT TSV"
+    )
+    assert text.splitlines()[:2] == [
+        "64800\t3\t0\t0\t0\t0\t0",
+        f"86400\t4\t352\t{round(352 / 4 / 86_400, 6)}\t108\t1\t0.01",
+    ]
+    assert text.splitlines()[2].split("\t")[2] == "20"  # the gap over midnight: its rest, and counted once
+    assert text.splitlines()[2].split("\t")[5] == "0"
+
+
 def test_the_report_reads_the_gaps_of_its_window():
     ch = clickhouse()
     apply_schema(ch)

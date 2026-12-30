@@ -1983,7 +1983,7 @@
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
       },
-      "description": "Each day (UTC), counted again every hour. A whole day has 1,440 minutes. A gap is one connection closing and coming back, and its seconds add up over connections. Books out of date: the share of all books, minute by minute. Then the rows stored in each table",
+      "description": "Each day (UTC). Books out of date: for how much of it a book wasn't followed, on average (the seconds connections were cut, of all that they had). Seconds with nothing: every connection was down at once. Then the rows stored in each table, counted again every hour",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -2021,7 +2021,23 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Gap seconds"
+              "options": "Books out of date"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Seconds with nothing"
             },
             "properties": [
               {
@@ -2033,7 +2049,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Books out of date"
+              "options": "Updates over 5 s late"
             },
             "properties": [
               {
@@ -2042,7 +2058,7 @@
               },
               {
                 "id": "decimals",
-                "value": 3
+                "value": 2
               }
             ]
           }
@@ -2069,7 +2085,7 @@
           "format": 1,
           "pluginVersion": "4.22.1",
           "queryType": "table",
-          "rawSql": "SELECT\n    day AS Day,\n    lane AS Lane,\n    minutes_streaming AS `Minutes with data`,\n    gaps AS Gaps,\n    gap_seconds AS `Gap seconds`,\n    unsynced_share AS `Books out of date`,\n    frames AS Frames,\n    tob_rows AS `Top of book`,\n    trades_rows AS Trades,\n    depth_1m_rows AS `Depth, 1 min`,\n    books_15m_rows AS `Books, 15 min`,\n    liquidity_1h_rows AS `Liquidity, 1 h`\nFROM pm.coverage_daily FINAL\nORDER BY day DESC, lane\nLIMIT 28",
+          "rawSql": "SELECT\n    l.day AS Day,\n    l.lane AS Lane,\n    l.out_of_date AS `Books out of date`,\n    l.seconds_down AS `Seconds with nothing`,\n    c.gaps AS `Connections cut`,\n    l.cut_behind AS `Cut for being behind`,\n    l.late AS `Updates over 5 s late`,\n    c.frames AS Frames,\n    c.tob_rows AS `Top of book`,\n    c.trades_rows AS Trades,\n    c.depth_1m_rows AS `Depth, 1 min`,\n    c.books_15m_rows AS `Books, 15 min`,\n    c.liquidity_1h_rows AS `Liquidity, 1 h`\nFROM pm.lost_time AS l\nLEFT JOIN (SELECT * FROM pm.coverage_daily FINAL) AS c ON c.day = l.day AND c.lane = l.lane\nORDER BY Day DESC, Lane\nLIMIT 28",
           "refId": "A"
         }
       ],
