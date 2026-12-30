@@ -736,8 +736,9 @@ def test_the_checks_against_polymarket_find_their_rows():
         {"kind": "totals", "asset": f"over-0-{tag}", "bid": None, "ask": 970_000, "price": 485_000},
         {"kind": "moneyline", "asset": f"yes-0-{tag}", "bid": None, "ask": 970_000, "price": 485_000},
     ]
-    assert prices.first_changes(ch, [f"over-0-{tag}"], mark // 1000) == {f"over-0-{tag}": 500_000}
-    assert prices.first_changes(ch, [f"over-0-{tag}"], mark // 1000 + 43_200) == {}
+    asset = f"over-0-{tag}"
+    assert prices.changes(ch, [asset], mark // 1000) == {asset: [(1.0, 500_000), (2.0, 735_000)]}
+    assert prices.changes(ch, [asset], mark // 1000 + 43_200) == {}
 
 
 def test_a_days_completeness_is_counted_per_lane_and_matches_the_gaps_table():

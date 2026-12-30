@@ -16,6 +16,7 @@ ROWS = [  # kind, first outcome, best bid and ask in millionths
     ("soccer_team_totals", "stood-still", 300_000, 500_000),
     ("moneyline", "a-cent-off", 480_000, 500_000),
     ("moneyline", "far-off", 480_000, 500_000),
+    ("moneyline", "looked-later", 480_000, 500_000),
     ("first_half_totals", "empty", None, None),
 ]
 
@@ -31,6 +32,7 @@ HISTORY = {
     "stood-still": [bucket(0.4, MARK - 43_200)],
     "a-cent-off": [bucket(0.5)],
     "far-off": [bucket(0.7)],
+    "looked-later": [bucket(0.62)],  # not the first change, but the one after
     "empty": [bucket(0.485)],
 }
 
@@ -54,7 +56,15 @@ class ClickHouse:
                 )
                 for kind, asset, bid, ask in ROWS
             )
-        return json.dumps({"asset": "moved", "top": [540_000, 560_000]}) + "\n"
+        return "\n".join(
+            json.dumps({"asset": asset, "minutes": minutes, "bid": bid, "ask": ask})
+            for asset, minutes, bid, ask in (
+                ("moved", 120, 540_000, 560_000),
+                ("moved", 121, 550_000, 570_000),
+                ("looked-later", 0.5, 500_000, 520_000),
+                ("looked-later", 1.5, 610_000, 630_000),
+            )
+        )
 
 
 def test_a_side_without_anyone_counts_as_nothing_or_a_dollar():
@@ -68,19 +78,20 @@ def test_each_kind_says_how_many_agree_and_why_the_others_dont(monkeypatch, caps
     monkeypatch.setattr(prices, "ClickHouseHttp", lambda *args: clickhouse)
     assert prices.main(["--at", "2026-12-30T12:00Z"], ask=HISTORY.get) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert "2026-12-30 12:00 UTC" in lines[0] and "7 first outcomes" in lines[1]
-    assert [line.split() for line in lines[3:]] == [
-        # compared, of them nobody bids, within a cent, %, as its first change, other, no price
-        ["totals", "2", "1", "2", "100.0", "0", "0", "0"],
-        ["spreads", "1", "0", "0", "0.0", "1", "0", "0"],
-        ["team", "totals", "0", "0", "0", "-", "0", "0", "1"],
-        ["first-half", "totals", "0", "0", "0", "-", "0", "0", "1"],
-        ["match", "winners", "2", "0", "1", "50.0", "0", "1", "0"],
-        ["all", "of", "them", "5", "1", "3", "60.0", "1", "1", "2"],
+    assert "2026-12-30 12:00 UTC" in lines[0] and "8 first outcomes" in lines[1]
+    assert [line.split() for line in lines[3:-1]] == [
+        # compared, nobody bids, within a cent, %, as its first change, as a later one, other, no price
+        ["totals", "2", "1", "2", "100.0", "0", "0", "0", "0"],
+        ["spreads", "1", "0", "0", "0.0", "1", "0", "0", "0"],
+        ["team", "totals", "0", "0", "0", "-", "0", "0", "0", "1"],
+        ["first-half", "totals", "0", "0", "0", "-", "0", "0", "0", "1"],
+        ["match", "winners", "3", "0", "1", "33.3", "0", "1", "1", "0"],
+        ["all", "of", "them", "6", "1", "3", "50.0", "1", "1", "1", "2"],
     ]
+    assert lines[-1] == "later: 1.5 minutes in at the middle one, 1.5 at most"
     books, changes = clickhouse.asked
     assert f"at = {MARK * 1000})" in books and "LIMIT 250 BY kind" in books
-    assert "'moved', 'far-off'" in changes  # only what differs is looked up
+    assert "'moved', 'far-off', 'looked-later'" in changes  # only what differs is looked up
 
 
 def test_nothing_from_that_time_is_said_and_no_one_is_asked(monkeypatch, capsys):
