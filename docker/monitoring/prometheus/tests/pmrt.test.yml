@@ -239,6 +239,36 @@ tests:
               summary: The normalizer is more than 2 minutes behind capture
               runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#normalizerbehind
 
+  - name: a lane that stays slow fires for itself; a slow few minutes don't
+    interval: 15s
+    input_series:
+      # 2 in 100 take over 5 s: in lane 0 for 5 minutes, in lane 1 from then on
+      - series: 'pmrt_normalizer_receive_to_delivered_seconds_bucket{job="normalizer", instance="normalizer:9109", lane="0", le="5"}'
+        values: "0+100x20 2098+98x20 4060+100x120"
+      - series: 'pmrt_normalizer_receive_to_delivered_seconds_bucket{job="normalizer", instance="normalizer:9109", lane="0", le="10"}'
+        values: "0+100x160"
+      - series: 'pmrt_normalizer_receive_to_delivered_seconds_bucket{job="normalizer", instance="normalizer:9109", lane="0", le="+Inf"}'
+        values: "0+100x160"
+      - series: 'pmrt_normalizer_receive_to_delivered_seconds_bucket{job="normalizer", instance="normalizer-lane1:9109", lane="1", le="5"}'
+        values: "0+100x20 2098+98x140"
+      - series: 'pmrt_normalizer_receive_to_delivered_seconds_bucket{job="normalizer", instance="normalizer-lane1:9109", lane="1", le="10"}'
+        values: "0+100x160"
+      - series: 'pmrt_normalizer_receive_to_delivered_seconds_bucket{job="normalizer", instance="normalizer-lane1:9109", lane="1", le="+Inf"}'
+        values: "0+100x160"
+    alert_rule_test:
+      - eval_time: 14m # slow since 5m, and the rate looks 5 minutes back
+        alertname: NormalizerSlow
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: NormalizerSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              lane: "1"
+            exp_annotations:
+              summary: For 10 minutes, 1% of a lane's messages took over 5 s until the broker had all their rows
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#normalizerslow
+
   - name: many gaps at once fire; a few don't
     interval: 15s
     input_series:

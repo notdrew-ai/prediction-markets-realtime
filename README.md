@@ -104,7 +104,7 @@ flowchart LR
 | `pmrt.sink` | Loads the derived topics into ClickHouse, committing offsets only after the insert. Rows ClickHouse rejects go to `pm.dlq.v1` |
 | ClickHouse | The tick store. Each table's sorting key is the row's identity, so a replay or redelivery stores a row once. The detail expires after weeks; what the analysis needs is kept for good, behind one view: every resolved market's books from 7, 6, 3 and 1 days before its end, with what it paid ([ADR 0020](docs/adr/0020-kept-for-analysis.md)). A daily count per lane says how complete each day is ([ADR 0022](docs/adr/0022-completeness.md)) |
 | `pmrt.backup` | Every day, the tables kept for good go to a private bucket: in full once a week, and only what changed on the days between. Each backup is restored into a scratch database and compared, table by table, before it counts ([ADR 0024](docs/adr/0024-backups.md)) |
-| Monitoring | Prometheus, 31 alerts each with a [runbook](docs/runbook.md) section, Alertmanager, alerts to a phone through the ntfy app, a check outside the server that rings it when the whole server goes quiet ([ADR 0015](docs/adr/0015-phone-alerts.md)), and two generated Grafana dashboards: the platform (from Prometheus) and the markets (prices, trades and liquidity per market, from ClickHouse through a read-only user) |
+| Monitoring | Prometheus, 32 alerts each with a [runbook](docs/runbook.md) section, Alertmanager, alerts to a phone through the ntfy app, a check outside the server that rings it when the whole server goes quiet ([ADR 0015](docs/adr/0015-phone-alerts.md)), and two generated Grafana dashboards: the platform (from Prometheus) and the markets (prices, trades and liquidity per market, from ClickHouse through a read-only user) |
 
 ## How it's checked
 

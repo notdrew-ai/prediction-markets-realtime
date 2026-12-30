@@ -55,15 +55,16 @@ jobs:
       - name: Alert rules, their tests, Alertmanager's routes, the dashboards
         # promtool and amtool from the same images compose runs
         run: |
-          prom=(docker run --rm -v "$PWD/docker/monitoring/prometheus:/etc/prometheus:ro" --entrypoint promtool prom/prometheus:v3.13.5)
+          prometheus=$(grep -o 'prom/prometheus:[^ ]*' compose.yaml) alertmanager=$(grep -o 'prom/alertmanager:[^ ]*' compose.yaml)
+          prom=(docker run --rm -v "$PWD/docker/monitoring/prometheus:/etc/prometheus:ro" --entrypoint promtool "$prometheus")
           for lanes in docker/monitoring/prometheus/lanes/*/; do # as compose mounts them, one lane count at a time
             echo "== $lanes"
             docker run --rm -v "$PWD/docker/monitoring/prometheus:/etc/prometheus:ro" \
-              -v "$PWD/$lanes:/etc/prometheus/lanes:ro" --entrypoint promtool prom/prometheus:v3.13.5 \
+              -v "$PWD/$lanes:/etc/prometheus/lanes:ro" --entrypoint promtool "$prometheus" \
               check config /etc/prometheus/prometheus.yml
           done
           "${prom[@]}" test rules /etc/prometheus/tests/pmrt.test.yml
-          am=(docker run --rm -v "$PWD/docker/monitoring/alertmanager:/etc/alertmanager:ro" --entrypoint amtool prom/alertmanager:v0.34.2)
+          am=(docker run --rm -v "$PWD/docker/monitoring/alertmanager:/etc/alertmanager:ro" --entrypoint amtool "$alertmanager")
           "${am[@]}" check-config /etc/alertmanager/alertmanager.yml
           "${am[@]}" config routes test --config.file=/etc/alertmanager/alertmanager.yml \
             --verify.receivers=log alertname=TargetDown job=clickhouse severity=critical

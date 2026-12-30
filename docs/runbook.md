@@ -137,6 +137,19 @@ minutes ago (warning) or 15 minutes ago (critical), while that lane's capture is
   stop the service, which starts again from its checkpoint.
 - Raw records are kept 6 hours: behind for longer than that would lose data.
 
+## NormalizerSlow
+
+For 10 minutes, one in a hundred of a lane's messages took more than 5 seconds from capture receiving them
+until the broker had every row made of them. That's the platform's goal, and it's missed. Nothing is lost:
+the raw records are kept 6 hours, and NormalizerBehind rings long before that's used up.
+
+- After a deploy or a restart it catches up, which takes a few minutes. Wait for it.
+- `measure` over the time shows which step was slow: `acknowledged_by_the_broker` (capture to the broker),
+  `processed_by_the_normalizer`, `with_all_its_rows_in_the_broker`.
+- If the normalizer's own CPU is near one core (`pmrt:process_cpu:cores{job="normalizer"}`), the lane has more
+  messages than it can take: a third lane is what helps ([ADR 0017](adr/0017-lanes.md)).
+- If not, the host was short of CPU: see [NormalizerBehind](#normalizerbehind).
+
 ## NormalizerStalled
 
 A lane's normalizer processed nothing for 3 minutes while that lane's capture streams (the

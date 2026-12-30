@@ -150,6 +150,15 @@ groups:
         annotations:
           summary: "The normalizer is more than 15 minutes behind capture"
           runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#normalizerbehind
+      - alert: NormalizerSlow # the goal, per lane: NormalizerBehind only starts at 2 minutes
+        expr: |
+          histogram_quantile(0.99, sum by (lane, le) (rate(pmrt_normalizer_receive_to_delivered_seconds_bucket[5m]))) > 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "For 10 minutes, 1% of a lane's messages took over 5 s until the broker had all their rows"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#normalizerslow
       - alert: NormalizerStalled # per lane, like CaptureNotStreaming
         expr: |
           sum by (lane) (rate(pmrt_normalizer_records_total[1m])) == 0

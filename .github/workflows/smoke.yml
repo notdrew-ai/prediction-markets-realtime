@@ -6,29 +6,12 @@ name: Live pipeline smoke test
 # stored rows against the derived topics, and sizes the storage.
 # Writes aggregates only (counts, sizes, timings); no market data leaves the runner.
 # Pull requests that change the pipeline run it for 5 minutes; by hand, up to 90.
+# "live test" is the check that main requires. It also passes when nothing in the pipeline
+# changed: a required check that never starts would block a change to the docs for good.
 # It runs twice: with one lane, and with the markets split in two lanes (ADR 0017), each
 # with its own capture, raw topic and normalizer.
 on:
   pull_request:
-    paths:
-      - .github/workflows/smoke.yml
-      - src/pmrt/capture/**
-      - src/pmrt/verify_raw.py
-      - src/pmrt/verify_store.py
-      - src/pmrt/lanes.py
-      - src/pmrt/measure.py
-      - src/pmrt/soccer.py
-      - src/pmrt/prices.py
-      - src/pmrt/normalize/**
-      - src/pmrt/sink/**
-      - src/pmrt/kafka.py
-      - src/pmrt/backup.py
-      - scripts/backup_test.sh
-      - infra/vm/restore-drill.sh
-      - infra/vm/data.sh
-      - infra/vm/missing-results.sh
-      - compose.yaml
-      - docker/**
   workflow_dispatch:
     inputs:
       minutes:
@@ -42,6 +25,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read # which files a pull request changes
 
 concurrency:
   group: smoke-${{ github.ref }}
@@ -52,8 +36,58 @@ defaults:
     shell: bash
 
 jobs:
+  changes:
+    name: what changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pipeline: ${{ steps.look.outputs.pipeline }}
+    steps:
+      - id: look
+        # Everything the live test runs or reads. Rather too much than too little: what lists the
+        # markets and the locked versions were missing here once.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          PIPELINE: >-
+            ^(src/|contracts/|docker/|compose\.yaml$|\.env\.example$|pyproject\.toml$|uv\.lock$|\.python-version$
+            |\.github/workflows/smoke\.yml$|scripts/backup_test\.sh$
+            |infra/vm/(data|missing-results|restore-drill)\.sh$)
+        run: |
+          if [ -z "$PR" ]; then
+            echo "Started by hand."
+            echo "pipeline=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
+            --jq '.[] | .filename, (.previous_filename // empty)')
+          if found=$(grep -E "${PIPELINE// /}" <<<"$files"); then
+            printf 'In the pipeline:\n%s\n' "$found"
+            echo "pipeline=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing in the pipeline changed."
+            echo "pipeline=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  live-test:
+    name: live test
+    needs: [changes, smoke]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: It passed with one lane and with two, or it wasn't needed
+        env:
+          PIPELINE: ${{ needs.changes.outputs.pipeline }}
+          SMOKE: ${{ needs.smoke.result }}
+        run: |
+          echo "The pipeline changed: ${PIPELINE:-unknown}. The live smoke test: $SMOKE."
+          [ "$PIPELINE-$SMOKE" = true-success ] || [ "$PIPELINE-$SMOKE" = false-skipped ]
+
   smoke:
     name: smoke (${{ matrix.lanes }} lane${{ matrix.lanes > 1 && 's' || '' }})
+    needs: changes
+    if: needs.changes.outputs.pipeline == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
