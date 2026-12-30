@@ -26,7 +26,7 @@ updates:
       - dependency-name: python # another Python is a change of its own (pyproject.toml, .python-version)
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
-  - package-ecosystem: docker-compose
+  - package-ecosystem: docker-compose # all of these are on Docker Hub, and named so: it answers (ADR 0040)
     directory: /
     patterns: ["*"]
     multi-ecosystem-group: everything

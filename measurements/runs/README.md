@@ -105,3 +105,4 @@ What each run that the docs link to printed ([ADR 0030](../../docs/adr/0030-what
 | [52622696872](52622696872.md) | Scratch (how other sports' markets are named) | 2026-12-29 21:58 UTC, 4 minutes | success |
 | [52766979760](52766979760.md) | Server: measure 2026-12-23T00:00Z 144 | 2026-12-30 14:16 UTC, 5 minutes | success |
 | [52769029788](52769029788.md) | Server: measure 2026-12-29T00:00Z 24 | 2026-12-30 14:22 UTC, 1 minute | success |
+| [52780723117](52780723117.md) | Which registry answers for the broker's image | 2026-12-30 15:27 UTC, 4 minutes | success |
