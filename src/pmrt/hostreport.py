@@ -194,7 +194,7 @@ def report(get: Get, start: int, end: int, store: ClickHouseHttp | None = None) 
         else {},
     }
     if (peak := busiest(everything)) is not None:
-        out[f"busiest_{BUSIEST}_minutes"] = _peak(frames, cores, busy, peak)
+        out[f"busiest_{BUSIEST}_minutes"] = _peak(window, frames, cores, busy, peak)
     out["the_usual_minute_by_load"] = _by_load(window, frames, cores) | {
         "host": bands(everything, {"cores busy": busy.get("all", {})})
     }
@@ -576,8 +576,11 @@ def bands(load: dict[int, float], measured: dict[str, dict[int, float]]) -> dict
     return out
 
 
-def _peak(frames: Series, cores: Series, busy: Series, peak: tuple[int, int]) -> dict[str, Any]:
+def _peak(
+    window: Window, frames: Series, cores: Series, busy: Series, peak: tuple[int, int]
+) -> dict[str, Any]:
     first, last = peak
+    quarter = Window(window.get, first - MINUTE_S, last)  # each minute's rate is of the one before it
 
     def mean(values: dict[int, float]) -> float:
         inside = [v for t, v in values.items() if first <= t <= last]
@@ -595,6 +598,13 @@ def _peak(frames: Series, cores: Series, busy: Series, peak: tuple[int, int]) ->
             for name, values in sorted(cores.items())
             for lane in name.split()[1:]
             if rates.get(lane)
+        },
+        "seconds_after_capture_received_it_p99": {
+            stage: {
+                f"lane {lane}": round(p99, 2)
+                for lane, p99 in sorted(quarter.total(_quantile(0.99, metric, "$"), "lane").items())
+            }
+            for stage, metric in STAGES.items()
         },
     }
 

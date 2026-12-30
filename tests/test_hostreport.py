@@ -62,7 +62,9 @@ def test_cpu_per_frame_is_from_the_busiest_minutes_and_each_lanes_own_frames():
                     ({"job": "capture", "lane": "0"}, quiet_then_busy(0.1, 0.4)),
                     ({"job": "capture", "lane": "1"}, quiet_then_busy(0.1, 0.3)),
                     ({"job": "sink"}, quiet_then_busy(0.1, 0.2)),
-                ]
+                ],
+                "receive_to_processed_seconds_bucket[900s]": [({"lane": "0"}, [0.9]), ({"lane": "1"}, [1.2])],
+                "receive_to_delivered_seconds_bucket[900s]": [({"lane": "0"}, [3.1]), ({"lane": "1"}, [3.4])],
             },
         ),
         START,
@@ -72,6 +74,9 @@ def test_cpu_per_frame_is_from_the_busiest_minutes_and_each_lanes_own_frames():
     assert peak["from"] == "2026-12-23T05:08Z"  # the first 15 minutes with all the frames
     assert peak["frames_a_second"] == {"all": 6000, "lane 0": 4000, "lane 1": 2000}
     assert peak["cpu_us_a_frame"] == {"capture 0": 100, "capture 1": 150}  # the sink has no lane
+    behind = peak["seconds_after_capture_received_it_p99"]
+    assert behind["processed_by_the_normalizer"] == {"lane 0": 0.9, "lane 1": 1.2}
+    assert behind["with_all_its_rows_in_the_broker"] == {"lane 0": 3.1, "lane 1": 3.4}
     assert report["frames_a_second"]["all"]["max"] == 6000
     assert report["cores"]["sink"]["max"] == 0.2
 
