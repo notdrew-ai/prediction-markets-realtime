@@ -265,7 +265,10 @@ class Results:
 
     def _write(self, lines: list[dict[str, Any]]) -> None:
         tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.write_bytes(b"".join(orjson.dumps(line) + b"\n" for line in lines))
+        with tmp.open("wb") as out:
+            out.write(b"".join(orjson.dumps(line) + b"\n" for line in lines))
+            out.flush()
+            os.fsync(out.fileno())  # a power cut right after leaves the old file or this one, whole
         os.replace(tmp, self.path)
 
     @property
