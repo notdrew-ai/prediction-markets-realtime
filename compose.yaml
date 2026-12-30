@@ -43,7 +43,8 @@ x-normalizer-env: &normalizer-env
 
 services:
   redpanda:
-    image: docker.redpanda.com/redpandadata/redpanda:v26.3.2
+    # docker.redpanda.com has the same image, but turns Dependabot's lookups away (ADR 0040)
+    image: redpandadata/redpanda:v26.3.2
     entrypoint: ["/bin/bash", "/opt/pmrt/start.sh"]
     command:
       - --overprovisioned # shares cores with the other services
