@@ -249,7 +249,7 @@ services:
 
   # --- monitoring (profile) ---------------------------------------------------------
   prometheus:
-    image: prom/prometheus:v3.13.5 # the long-term-support line, supported to July 2027
+    image: prom/prometheus:v3.13.7 # the long-term-support line, supported to July 2027
     profiles: [monitoring]
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -271,7 +271,7 @@ services:
     restart: unless-stopped
 
   alertmanager:
-    image: prom/alertmanager:v0.34.2
+    image: prom/alertmanager:v0.35.1
     profiles: [monitoring]
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
@@ -307,7 +307,7 @@ services:
     restart: unless-stopped
 
   grafana:
-    image: grafana/grafana:13.4.0
+    image: grafana/grafana:13.4.1
     profiles: [monitoring]
     # Refuses to start without an admin password from .env (not Grafana's default admin/admin)
     entrypoint:
@@ -337,7 +337,7 @@ services:
     restart: unless-stopped
 
   node-exporter: # the host's CPU, memory and disk
-    image: prom/node-exporter:v1.10.2
+    image: prom/node-exporter:v1.13.1
     profiles: [monitoring]
     command:
       - --path.rootfs=/host
