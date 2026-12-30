@@ -1,0 +1,2206 @@
+{
+  "css_width": 1600,
+  "css_to_pixels": 2,
+  "fps": 30,
+  "minutes_shown": 8.0,
+  "stats_before": {
+    "read_utc": "2026-12-30T16:09:22Z",
+    "frames_per_second": 6213.622222222221,
+    "connections_open": 102.0,
+    "normalizer_behind_seconds": 0.12880444526672363,
+    "rows_stored_per_second": 3291.933333333333,
+    "alerts_firing": 0.0,
+    "disk_used_ratio": 0.44441231221819444,
+    "lanes_up": 2.0,
+    "receive_to_broker_p99_seconds": 0.09951094285398476,
+    "receive_to_processed_p99_seconds": 0.2335847441230528,
+    "cpu_cores": [
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "capture",
+          "lane": "0"
+        },
+        "value": 0.06488888888888884
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "sink"
+        },
+        "value": 0.01600000000000001
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "capture",
+          "lane": "1"
+        },
+        "value": 0.06066666666666667
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "normalizer",
+          "lane": "0"
+        },
+        "value": 0.05955555555555554
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "normalizer",
+          "lane": "1"
+        },
+        "value": 0.06555555555555545
+      }
+    ],
+    "markets_named": 25055.0,
+    "markets_traded": 354.0,
+    "trades": 3771.0,
+    "usdc_traded": 131339.638745975,
+    "rows_in_clickhouse": 1300985.0
+  },
+  "clips": {
+    "overview": {
+      "file": "overview.mp4",
+      "seconds": 24.174,
+      "frames": 49,
+      "events": [
+        {
+          "event": "live",
+          "t": 0
+        },
+        {
+          "event": "end",
+          "t": 24.174
+        }
+      ],
+      "panels": {
+        "start": [
+          {
+            "title": "Frames in",
+            "text": "Frames in\n6.03K msg/s",
+            "box": [
+              40,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              41,
+              236,
+              238,
+              60
+            ],
+            "links": []
+          },
+          {
+            "title": "Connections open",
+            "text": "Connections open\n102",
+            "box": [
+              288,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              289,
+              247,
+              238,
+              49
+            ],
+            "links": []
+          },
+          {
+            "title": "Normalizer behind",
+            "text": "Normalizer behind\n115 ms",
+            "box": [
+              535,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              536,
+              247,
+              238,
+              49
+            ],
+            "links": []
+          },
+          {
+            "title": "Rows stored",
+            "text": "Rows stored\n3.30K rows/s",
+            "box": [
+              783,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              784,
+              234,
+              238,
+              62
+            ],
+            "links": []
+          },
+          {
+            "title": "Alerts firing",
+            "text": "Alerts firing\n0",
+            "box": [
+              1031,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              1032,
+              247,
+              238,
+              49
+            ],
+            "links": []
+          },
+          {
+            "title": "Disk used",
+            "text": "Disk used\n44.5%",
+            "box": [
+              1278,
+              153,
+              240,
+              144
+            ],
+            "plot": [
+              1279,
+              247,
+              238,
+              49
+            ],
+            "links": []
+          },
+          {
+            "title": "Frames and bytes in",
+            "text": "Frames and bytes in\nframes/s\nkB/s",
+            "box": [
+              40,
+              345,
+              487,
+              296
+            ],
+            "plot": [
+              78,
+              394,
+              432,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Connections",
+            "text": "Connections\nplanned\nopen",
+            "box": [
+              535,
+              345,
+              487,
+              296
+            ],
+            "plot": [
+              574,
+              394,
+              431,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Closes by reason",
+            "text": "Closes by reason\nNo data",
+            "box": [
+              1031,
+              345,
+              487,
+              296
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Receive to broker",
+            "text": "Receive to broker\np50\np99",
+            "box": [
+              40,
+              649,
+              487,
+              296
+            ],
+            "plot": [
+              99,
+              698,
+              411,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Overflow and drops",
+            "text": "Overflow and drops\noverflow bytes\noverflow bytes\ndropped records\ndropped records",
+            "box": [
+              535,
+              649,
+              487,
+              296
+            ],
+            "plot": [
+              574,
+              698,
+              431,
+              162
+            ],
+            "links": []
+          },
+          {
+            "title": "Tokens subscribed",
+            "text": "Tokens subscribed\ntokens",
+            "box": [
+              1031,
+              649,
+              487,
+              296
+            ],
+            "plot": [
+              1076,
+              698,
+              425,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Records in and processed",
+            "text": "Records in and processed\ncaptured\nprocessed",
+            "box": [
+              40,
+              993,
+              487,
+              296
+            ],
+            "plot": [
+              107,
+              1042,
+              403,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Behind capture",
+            "text": "Behind capture\nnewest record processed\np99 receive to processed\np99 receive to its rows delivered",
+            "box": [
+              535,
+              993,
+              487,
+              296
+            ],
+            "plot": [
+              596,
+              1042,
+              409,
+              162
+            ],
+            "links": []
+          },
+          {
+            "title": "Source lag",
+            "text": "Source lag\np50\np99",
+            "box": [
+              1031,
+              993,
+              487,
+              296
+            ],
+            "plot": [
+              1093,
+              1042,
+              408,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Rows published by kind",
+            "text": "Rows published by kind\ncoverage_1m\ndepth_1m\nlifecycle\noutcome\ntob\ntrade",
+            "box": [
+              40,
+              1297,
+              487,
+              296
+            ],
+            "plot": [
+              115,
+              1346,
+              395,
+              162
+            ],
+            "links": []
+          },
+          {
+            "title": "Books",
+            "text": "Books\nin memory\nwaiting for a snapshot\ndropped in the last hour",
+            "box": [
+              535,
+              1297,
+              487,
+              296
+            ],
+            "plot": [
+              580,
+              1346,
+              425,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Gaps and missed updates",
+            "text": "Gaps and missed updates\nupdates missed (seq)",
+            "box": [
+              1031,
+              1297,
+              487,
+              296
+            ],
+            "plot": [
+              1070,
+              1346,
+              431,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Books agree with Polymarket",
+            "text": "Books agree with Polymarket\nmatch",
+            "box": [
+              40,
+              1601,
+              487,
+              296
+            ],
+            "plot": [
+              93,
+              1650,
+              417,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Checkpoint",
+            "text": "Checkpoint\nage (s)\nage (s)\nlast save took (s)\nlast save took (s)\nprocessing paused (s)\nprocessing paused (s)",
+            "box": [
+              535,
+              1601,
+              487,
+              296
+            ],
+            "plot": [
+              609,
+              1650,
+              396,
+              162
+            ],
+            "links": []
+          },
+          {
+            "title": "Checkpoint size",
+            "text": "Checkpoint size\nbytes\nbytes",
+            "box": [
+              1031,
+              1601,
+              487,
+              296
+            ],
+            "plot": [
+              1087,
+              1650,
+              414,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Dead letters",
+            "text": "Dead letters\nnormalizer\nsink",
+            "box": [
+              40,
+              1905,
+              487,
+              296
+            ],
+            "plot": [
+              79,
+              1954,
+              431,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Rows stored by table",
+            "text": "Rows stored by table\npm.coverage_1m\npm.depth_1m\npm.lifecycle\npm.outcomes\npm.tob\npm.trades",
+            "box": [
+              40,
+              2249,
+              487,
+              296
+            ],
+            "plot": [
+              115,
+              2298,
+              395,
+              162
+            ],
+            "links": []
+          },
+          {
+            "title": "Insert time and failures",
+            "text": "Insert time and failures\nmean insert (s)\nfailing (1 = yes)",
+            "box": [
+              535,
+              2249,
+              487,
+              296
+            ],
+            "plot": [
+              589,
+              2298,
+              416,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Consumer lag",
+            "text": "Consumer lag\npmrt-normalizer-lane0\npmrt-normalizer-lane1\npmrt-sink",
+            "box": [
+              1031,
+              2249,
+              487,
+              296
+            ],
+            "plot": [
+              1068,
+              2298,
+              433,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "ClickHouse parts",
+            "text": "ClickHouse parts\nmost parts in a partition",
+            "box": [
+              40,
+              2553,
+              487,
+              296
+            ],
+            "plot": [
+              66,
+              2602,
+              444,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "ClickHouse inserted rows",
+            "text": "ClickHouse inserted rows\nrows/s",
+            "box": [
+              535,
+              2553,
+              487,
+              296
+            ],
+            "plot": [
+              611,
+              2602,
+              394,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "ClickHouse memory",
+            "text": "ClickHouse memory\ntracked",
+            "box": [
+              1031,
+              2553,
+              487,
+              296
+            ],
+            "plot": [
+              1094,
+              2602,
+              407,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "By day and lane",
+            "text": "By day and lane\nDay\nLane\nMinutes with data\nGaps\nGap seconds\nBooks out of date\nFrames\nTop of book\nTrades\nDepth, 1 min\nBooks, 15 min\nLiquidity, 1 h\nNo rows",
+            "box": [
+              40,
+              2897,
+              1478,
+              334
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "CPU cores used",
+            "text": "CPU cores used\ncapture lane 0\ncapture lane 1\nnormalizer lane 0\nnormalizer lane 1\nsink\nhost (all)",
+            "box": [
+              40,
+              3279,
+              487,
+              296
+            ],
+            "plot": [
+              77,
+              3328,
+              433,
+              162
+            ],
+            "links": []
+          },
+          {
+            "title": "Memory",
+            "text": "Memory\ncapture\nnormalizer\nsink\nhost available",
+            "box": [
+              535,
+              3279,
+              487,
+              296
+            ],
+            "plot": [
+              589,
+              3328,
+              416,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Disk",
+            "text": "Disk\nroot disk used",
+            "box": [
+              1031,
+              3279,
+              487,
+              296
+            ],
+            "plot": [
+              1077,
+              3328,
+              424,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Newest backup, age",
+            "text": "Newest backup, age\nNo data",
+            "box": [
+              40,
+              3623,
+              487,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Newest full one, age",
+            "text": "Newest full one, age\nNo data",
+            "box": [
+              535,
+              3623,
+              487,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "In the bucket",
+            "text": "In the bucket\n0 B",
+            "box": [
+              1031,
+              3623,
+              487,
+              144
+            ],
+            "plot": [
+              1032,
+              3715,
+              485,
+              51
+            ],
+            "links": []
+          }
+        ]
+      },
+      "readings": [
+        {
+          "t": 0.0,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 0.536,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 0.954,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 1.435,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 1.901,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 2.42,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 2.939,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 3.4,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 3.913,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 4.495,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 5.419,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 5.929,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 6.429,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 6.931,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 7.421,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 7.931,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 8.423,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 8.897,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 9.389,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 10.065,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 10.499,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 10.921,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 11.349,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 11.78,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 12.21,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 12.677,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 13.114,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 13.54,
+          "shown": {
+            "Frames in": "Frames in\n6.03K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n115 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 13.974,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.5%"
+          }
+        },
+        {
+          "t": 14.526,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 15.252,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 15.681,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 16.109,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 16.561,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 17.017,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 17.464,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 17.924,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 18.356,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 18.807,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 19.267,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 19.935,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 20.477,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 20.938,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 21.383,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 21.846,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 22.286,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 22.743,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 23.279,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        },
+        {
+          "t": 23.718,
+          "shown": {
+            "Frames in": "Frames in\n6.00K msg/s",
+            "Connections open": "Connections open\n102",
+            "Normalizer behind": "Normalizer behind\n119 ms",
+            "Rows stored": "Rows stored\n3.30K rows/s",
+            "Alerts firing": "Alerts firing\n0",
+            "Disk used": "Disk used\n44.6%"
+          }
+        }
+      ]
+    },
+    "markets": {
+      "file": "markets.mp4",
+      "seconds": 13.306,
+      "frames": 192,
+      "events": [
+        {
+          "event": "first market",
+          "t": 0,
+          "market": "0x010c726c99b05ebc357d89b72afca5e4d3000000000000000000000000000000",
+          "swing": 0.21,
+          "minutes": 8.0,
+          "spread_minutes": 7.0
+        },
+        {
+          "event": "price sweep",
+          "t": 2.9
+        },
+        {
+          "event": "price done",
+          "t": 7.4
+        },
+        {
+          "event": "click",
+          "t": 8.4,
+          "market": "0x014d9180f8968f790cb9b976cda69655e2000000000000000000000000000000",
+          "text": "M25 Marrakech: Walid Ahouda vs Yassine Dlimi",
+          "swing": 0.155,
+          "minutes": 8.0,
+          "spread_minutes": 7.0
+        },
+        {
+          "event": "second market",
+          "t": 13.306,
+          "market": "0x014d9180f8968f790cb9b976cda69655e2000000000000000000000000000000"
+        }
+      ],
+      "panels": {
+        "first market": [
+          {
+            "title": "Markets named",
+            "text": "Markets named\n25.1 K",
+            "box": [
+              40,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Markets traded",
+            "text": "Markets traded\n415",
+            "box": [
+              412,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Trades",
+            "text": "Trades\n4.25 K",
+            "box": [
+              783,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\n$152K",
+            "box": [
+              1155,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Most traded markets",
+            "text": "Most traded markets\nMarket\nTrades\nUSDC\nLast trade\nPrice\nWill the Iranian regime fall before 2027?\n1\n$30K\nNo\n99.8%\nBitcoin Up or Down - December 30, 11:00AM-11:05AM ET\n1.61 K\n$23K\nDown\n0.1%\nCounter-Strike: South Park vs WIMOK (BO3) - United21 Christmas Cup Playoffs\n369\n$9K\nWIMOK\n98.0%\nM25 Marrakech: ",
+            "box": [
+              40,
+              305,
+              859,
+              372
+            ],
+            "plot": null,
+            "links": [
+              {
+                "text": "Will the Iranian regime fall before 2027?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0xbb4d51e6364066d92eb6f9b8413dd7193de70966736044463b205834805a1f3b",
+                "box": [
+                  55,
+                  386.5,
+                  268.75,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 30, 11:00AM-11:05AM ET",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x017447f76fa2a26e18e1a666cba06ed781000000000000000000000000000000",
+                "box": [
+                  55,
+                  422.5,
+                  385.421875,
+                  22
+                ]
+              },
+              {
+                "text": "Counter-Strike: South Park vs WIMOK (BO3) - United21 Christmas Cup Playoffs",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x010c726c99b05ebc357d89b72afca5e4d3000000000000000000000000000000",
+                "box": [
+                  55,
+                  458.5,
+                  534.9375,
+                  22
+                ]
+              },
+              {
+                "text": "M25 Marrakech: Walid Ahouda vs Yassine Dlimi",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x014d9180f8968f790cb9b976cda69655e2000000000000000000000000000000",
+                "box": [
+                  55,
+                  494.5,
+                  320.8125,
+                  22
+                ]
+              },
+              {
+                "text": "Will Sunderland AFC win on 2026-12-30?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x026fb7ea998a34a45515bcf98b22ce5669000300000000000000000000000200",
+                "box": [
+                  55,
+                  530.5,
+                  279.328125,
+                  22
+                ]
+              },
+              {
+                "text": "Will Bitcoin dip to $40,000 by December 31, 2026?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x1e5564c1a2a6839cc2780a889437c63786a2c2ec5e95569b710ee659a3e8baa2",
+                "box": [
+                  55,
+                  566.5,
+                  342.90625,
+                  22
+                ]
+              },
+              {
+                "text": "Putin out as President of Russia by December 31, 2026?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x6bd56627aa21311850825edb27e53434a0e17a4f782be0086bc07f71eee00d0d",
+                "box": [
+                  55,
+                  602.5,
+                  377.890625,
+                  22
+                ]
+              },
+              {
+                "text": "Will OpenAI have the best AI model at the end of December 2026?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0xccc84033ab481e4c1ed49fce3889e54a9f6c127b819a3bc17bbf2359d1e4c2bd",
+                "box": [
+                  55,
+                  638.5,
+                  447.90625,
+                  22
+                ]
+              },
+              {
+                "text": "Will the U.S. invade Iran before 2027?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x5db999fad322cea2914535aae5517060c3f80ad6d8c0231cde2124a434d16846",
+                "box": [
+                  55,
+                  674.5,
+                  254.421875,
+                  22
+                ]
+              },
+              {
+                "text": "Will there be no change in Fed interest rates after the March 2027 meeting?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x473aa7f3b03f4bcb2fec9481ab6116e25e0a2cfbfb6781c01386e611427efc92",
+                "box": [
+                  55,
+                  710.5,
+                  509.546875,
+                  22
+                ]
+              },
+              {
+                "text": "Counter-Strike: South Park vs WIMOK - Map 2 Winner",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x01073c5043fdcbad1c56a058ee33eb54f5000000000000000000000000000000",
+                "box": [
+                  55,
+                  746.5,
+                  365.140625,
+                  22
+                ]
+              },
+              {
+                "text": "Will the Fed increase interest rates by 25 bps after the March 2027 meeting?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0xb1a8312921fde446e0a20c3c0a4f84add9b481e9ea720a638205fe3ebc94f581",
+                "box": [
+                  55,
+                  782.5,
+                  516.234375,
+                  22
+                ]
+              },
+              {
+                "text": "Will the price of Bitcoin be above $52,000 on December 30?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x01f811805e9a2e19955454a602c79249ff000000000000000000000000000000",
+                "box": [
+                  55,
+                  818.5,
+                  408.265625,
+                  22
+                ]
+              }
+            ]
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\nUSDC",
+            "box": [
+              907,
+              305,
+              611,
+              372
+            ],
+            "plot": [
+              957,
+              354,
+              544,
+              261
+            ],
+            "links": []
+          },
+          {
+            "title": "About this market",
+            "text": "About this market\nQuestion\nEvent\nOutcomes\nEnds\nCounter-Strike: South Park vs WIMOK (BO3) - United21 Christmas Cup Playoffs\nCounter-Strike: South Park vs WIMOK (BO3) - United21 Christmas Cup Playoffs\nSouth Park / WIMOK\n2026-12-30 20:00:00",
+            "box": [
+              40,
+              725,
+              1478,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Price by outcome",
+            "text": "Price by outcome\nSouth Park\nWIMOK",
+            "box": [
+              40,
+              877,
+              983,
+              334
+            ],
+            "plot": [
+              90,
+              926,
+              916,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "USDC traded by outcome",
+            "text": "USDC traded by outcome\nSouth Park\nWIMOK",
+            "box": [
+              1031,
+              877,
+              487,
+              334
+            ],
+            "plot": [
+              1073,
+              926,
+              428,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "Spread",
+            "text": "Spread\nSouth Park\nWIMOK",
+            "box": [
+              40,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              87,
+              1268,
+              671,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Liquidity within 5\u00a2 of the mid",
+            "text": "Liquidity within 5\u00a2 of the mid\nSouth Park\nWIMOK",
+            "box": [
+              783,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              833,
+              1268,
+              668,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Latest trades",
+            "text": "Latest trades\nTime\nOutcome\nSide\nPrice\nShares\nUSDC\n2026-12-30 16:10:47\nWIMOK\nBUY\n98.0%\n25.48\n$24.97\n2026-12-30 16:10:34\nWIMOK\nBUY\n97.0%\n14.43\n$14.00\n2026-12-30 16:10:22\nSouth Park\nBUY\n5.0%\n18.00\n$0.90\n2026-12-30 16:10:11\nWIMOK\nBUY\n97.0%\n30.51\n$29.59\n2026-12-30 16:10:11\nWIMOK\nBUY\n97.0%\n25.00\n$24.25\n20",
+            "box": [
+              40,
+              1523,
+              1478,
+              334
+            ],
+            "plot": null,
+            "links": []
+          }
+        ],
+        "before click": [
+          {
+            "title": "Markets named",
+            "text": "Markets named\n25.1 K",
+            "box": [
+              40,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Markets traded",
+            "text": "Markets traded\n415",
+            "box": [
+              412,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Trades",
+            "text": "Trades\n4.25 K",
+            "box": [
+              783,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\n$152K",
+            "box": [
+              1155,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Most traded markets",
+            "text": "Most traded markets\nMarket\nTrades\nUSDC\nLast trade\nPrice\nWill the Iranian regime fall before 2027?\n1\n$30K\nNo\n99.8%\nBitcoin Up or Down - December 30, 11:00AM-11:05AM ET\n1.61 K\n$23K\nDown\n0.1%\nCounter-Strike: South Park vs WIMOK (BO3) - United21 Christmas Cup Playoffs\n369\n$9K\nWIMOK\n98.0%\nM25 Marrakech: ",
+            "box": [
+              40,
+              305,
+              859,
+              372
+            ],
+            "plot": null,
+            "links": [
+              {
+                "text": "Will the Iranian regime fall before 2027?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0xbb4d51e6364066d92eb6f9b8413dd7193de70966736044463b205834805a1f3b",
+                "box": [
+                  55,
+                  386.5,
+                  268.75,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 30, 11:00AM-11:05AM ET",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x017447f76fa2a26e18e1a666cba06ed781000000000000000000000000000000",
+                "box": [
+                  55,
+                  422.5,
+                  385.421875,
+                  22
+                ]
+              },
+              {
+                "text": "Counter-Strike: South Park vs WIMOK (BO3) - United21 Christmas Cup Playoffs",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x010c726c99b05ebc357d89b72afca5e4d3000000000000000000000000000000",
+                "box": [
+                  55,
+                  458.5,
+                  534.9375,
+                  22
+                ]
+              },
+              {
+                "text": "M25 Marrakech: Walid Ahouda vs Yassine Dlimi",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x014d9180f8968f790cb9b976cda69655e2000000000000000000000000000000",
+                "box": [
+                  55,
+                  494.5,
+                  320.8125,
+                  22
+                ]
+              },
+              {
+                "text": "Will Sunderland AFC win on 2026-12-30?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x026fb7ea998a34a45515bcf98b22ce5669000300000000000000000000000200",
+                "box": [
+                  55,
+                  530.5,
+                  279.328125,
+                  22
+                ]
+              },
+              {
+                "text": "Will Bitcoin dip to $40,000 by December 31, 2026?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x1e5564c1a2a6839cc2780a889437c63786a2c2ec5e95569b710ee659a3e8baa2",
+                "box": [
+                  55,
+                  566.5,
+                  342.90625,
+                  22
+                ]
+              },
+              {
+                "text": "Putin out as President of Russia by December 31, 2026?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x6bd56627aa21311850825edb27e53434a0e17a4f782be0086bc07f71eee00d0d",
+                "box": [
+                  55,
+                  602.5,
+                  377.890625,
+                  22
+                ]
+              },
+              {
+                "text": "Will OpenAI have the best AI model at the end of December 2026?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0xccc84033ab481e4c1ed49fce3889e54a9f6c127b819a3bc17bbf2359d1e4c2bd",
+                "box": [
+                  55,
+                  638.5,
+                  447.90625,
+                  22
+                ]
+              },
+              {
+                "text": "Will the U.S. invade Iran before 2027?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x5db999fad322cea2914535aae5517060c3f80ad6d8c0231cde2124a434d16846",
+                "box": [
+                  55,
+                  674.5,
+                  254.421875,
+                  22
+                ]
+              },
+              {
+                "text": "Will there be no change in Fed interest rates after the March 2027 meeting?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x473aa7f3b03f4bcb2fec9481ab6116e25e0a2cfbfb6781c01386e611427efc92",
+                "box": [
+                  55,
+                  710.5,
+                  509.546875,
+                  22
+                ]
+              },
+              {
+                "text": "Counter-Strike: South Park vs WIMOK - Map 2 Winner",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x01073c5043fdcbad1c56a058ee33eb54f5000000000000000000000000000000",
+                "box": [
+                  55,
+                  746.5,
+                  365.140625,
+                  22
+                ]
+              },
+              {
+                "text": "Will the Fed increase interest rates by 25 bps after the March 2027 meeting?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0xb1a8312921fde446e0a20c3c0a4f84add9b481e9ea720a638205fe3ebc94f581",
+                "box": [
+                  55,
+                  782.5,
+                  516.234375,
+                  22
+                ]
+              },
+              {
+                "text": "Will the price of Bitcoin be above $52,000 on December 30?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x01f811805e9a2e19955454a602c79249ff000000000000000000000000000000",
+                "box": [
+                  55,
+                  818.5,
+                  408.265625,
+                  22
+                ]
+              }
+            ]
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\nUSDC",
+            "box": [
+              907,
+              305,
+              611,
+              372
+            ],
+            "plot": [
+              957,
+              354,
+              544,
+              261
+            ],
+            "links": []
+          },
+          {
+            "title": "About this market",
+            "text": "About this market\nQuestion\nEvent\nOutcomes\nEnds\nCounter-Strike: South Park vs WIMOK (BO3) - United21 Christmas Cup Playoffs\nCounter-Strike: South Park vs WIMOK (BO3) - United21 Christmas Cup Playoffs\nSouth Park / WIMOK\n2026-12-30 20:00:00",
+            "box": [
+              40,
+              725,
+              1478,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Price by outcome",
+            "text": "Price by outcome\nSouth Park\nWIMOK",
+            "box": [
+              40,
+              877,
+              983,
+              334
+            ],
+            "plot": [
+              90,
+              926,
+              916,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "USDC traded by outcome",
+            "text": "USDC traded by outcome\nSouth Park\nWIMOK",
+            "box": [
+              1031,
+              877,
+              487,
+              334
+            ],
+            "plot": [
+              1073,
+              926,
+              428,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "Spread",
+            "text": "Spread\nSouth Park\nWIMOK",
+            "box": [
+              40,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              87,
+              1268,
+              671,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Liquidity within 5\u00a2 of the mid",
+            "text": "Liquidity within 5\u00a2 of the mid\nSouth Park\nWIMOK",
+            "box": [
+              783,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              833,
+              1268,
+              668,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Latest trades",
+            "text": "Latest trades\nTime\nOutcome\nSide\nPrice\nShares\nUSDC\n2026-12-30 16:10:47\nWIMOK\nBUY\n98.0%\n25.48\n$24.97\n2026-12-30 16:10:34\nWIMOK\nBUY\n97.0%\n14.43\n$14.00\n2026-12-30 16:10:22\nSouth Park\nBUY\n5.0%\n18.00\n$0.90\n2026-12-30 16:10:11\nWIMOK\nBUY\n97.0%\n30.51\n$29.59\n2026-12-30 16:10:11\nWIMOK\nBUY\n97.0%\n25.00\n$24.25\n20",
+            "box": [
+              40,
+              1523,
+              1478,
+              334
+            ],
+            "plot": null,
+            "links": []
+          }
+        ],
+        "second market": [
+          {
+            "title": "Markets named",
+            "text": "Markets named\n25.1 K",
+            "box": [
+              40,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Markets traded",
+            "text": "Markets traded\n415",
+            "box": [
+              412,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Trades",
+            "text": "Trades\n4.25 K",
+            "box": [
+              783,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\n$152K",
+            "box": [
+              1155,
+              153,
+              364,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Most traded markets",
+            "text": "Most traded markets\nMarket\nTrades\nUSDC\nLast trade\nPrice\nWill the Iranian regime fall before 2027?\n1\n$30K\nNo\n99.8%\nBitcoin Up or Down - December 30, 11:00AM-11:05AM ET\n1.61 K\n$23K\nDown\n0.1%\nCounter-Strike: South Park vs WIMOK (BO3) - United21 Christmas Cup Playoffs\n369\n$9K\nWIMOK\n98.0%\nM25 Marrakech: ",
+            "box": [
+              40,
+              305,
+              859,
+              372
+            ],
+            "plot": null,
+            "links": [
+              {
+                "text": "Will the Iranian regime fall before 2027?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0xbb4d51e6364066d92eb6f9b8413dd7193de70966736044463b205834805a1f3b",
+                "box": [
+                  55,
+                  386.5,
+                  268.75,
+                  22
+                ]
+              },
+              {
+                "text": "Bitcoin Up or Down - December 30, 11:00AM-11:05AM ET",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x017447f76fa2a26e18e1a666cba06ed781000000000000000000000000000000",
+                "box": [
+                  55,
+                  422.5,
+                  385.421875,
+                  22
+                ]
+              },
+              {
+                "text": "Counter-Strike: South Park vs WIMOK (BO3) - United21 Christmas Cup Playoffs",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x010c726c99b05ebc357d89b72afca5e4d3000000000000000000000000000000",
+                "box": [
+                  55,
+                  458.5,
+                  534.9375,
+                  22
+                ]
+              },
+              {
+                "text": "M25 Marrakech: Walid Ahouda vs Yassine Dlimi",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x014d9180f8968f790cb9b976cda69655e2000000000000000000000000000000",
+                "box": [
+                  55,
+                  494.5,
+                  320.8125,
+                  22
+                ]
+              },
+              {
+                "text": "Will Sunderland AFC win on 2026-12-30?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x026fb7ea998a34a45515bcf98b22ce5669000300000000000000000000000200",
+                "box": [
+                  55,
+                  530.5,
+                  279.328125,
+                  22
+                ]
+              },
+              {
+                "text": "Will Bitcoin dip to $40,000 by December 31, 2026?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x1e5564c1a2a6839cc2780a889437c63786a2c2ec5e95569b710ee659a3e8baa2",
+                "box": [
+                  55,
+                  566.5,
+                  342.90625,
+                  22
+                ]
+              },
+              {
+                "text": "Putin out as President of Russia by December 31, 2026?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x6bd56627aa21311850825edb27e53434a0e17a4f782be0086bc07f71eee00d0d",
+                "box": [
+                  55,
+                  602.5,
+                  377.890625,
+                  22
+                ]
+              },
+              {
+                "text": "Will OpenAI have the best AI model at the end of December 2026?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0xccc84033ab481e4c1ed49fce3889e54a9f6c127b819a3bc17bbf2359d1e4c2bd",
+                "box": [
+                  55,
+                  638.5,
+                  447.90625,
+                  22
+                ]
+              },
+              {
+                "text": "Will the U.S. invade Iran before 2027?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x5db999fad322cea2914535aae5517060c3f80ad6d8c0231cde2124a434d16846",
+                "box": [
+                  55,
+                  674.5,
+                  254.421875,
+                  22
+                ]
+              },
+              {
+                "text": "Will there be no change in Fed interest rates after the March 2027 meeting?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x473aa7f3b03f4bcb2fec9481ab6116e25e0a2cfbfb6781c01386e611427efc92",
+                "box": [
+                  55,
+                  710.5,
+                  509.546875,
+                  22
+                ]
+              },
+              {
+                "text": "Counter-Strike: South Park vs WIMOK - Map 2 Winner",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x01073c5043fdcbad1c56a058ee33eb54f5000000000000000000000000000000",
+                "box": [
+                  55,
+                  746.5,
+                  365.140625,
+                  22
+                ]
+              },
+              {
+                "text": "Will the Fed increase interest rates by 25 bps after the March 2027 meeting?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0xb1a8312921fde446e0a20c3c0a4f84add9b481e9ea720a638205fe3ebc94f581",
+                "box": [
+                  55,
+                  782.5,
+                  516.234375,
+                  22
+                ]
+              },
+              {
+                "text": "Will the price of Bitcoin be above $52,000 on December 30?",
+                "href": "/d/pmrt-markets/markets?from=now-8m&to=now&timezone=utc&var-market=0x01f811805e9a2e19955454a602c79249ff000000000000000000000000000000",
+                "box": [
+                  55,
+                  818.5,
+                  408.265625,
+                  22
+                ]
+              }
+            ]
+          },
+          {
+            "title": "USDC traded",
+            "text": "USDC traded\nUSDC",
+            "box": [
+              907,
+              305,
+              611,
+              372
+            ],
+            "plot": [
+              957,
+              354,
+              544,
+              261
+            ],
+            "links": []
+          },
+          {
+            "title": "About this market",
+            "text": "About this market\nQuestion\nEvent\nOutcomes\nEnds\nM25 Marrakech: Walid Ahouda vs Yassine Dlimi\nM25 Marrakech: Walid Ahouda vs Yassine Dlimi\nWalid Ahouda / Yassine Dlimi\n2027-01-06 11:00:00",
+            "box": [
+              40,
+              725,
+              1478,
+              144
+            ],
+            "plot": null,
+            "links": []
+          },
+          {
+            "title": "Price by outcome",
+            "text": "Price by outcome\nWalid Ahouda\nYassine Dlimi",
+            "box": [
+              40,
+              877,
+              983,
+              334
+            ],
+            "plot": [
+              90,
+              926,
+              916,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "USDC traded by outcome",
+            "text": "USDC traded by outcome\nWalid Ahouda\nYassine Dlimi",
+            "box": [
+              1031,
+              877,
+              487,
+              334
+            ],
+            "plot": [
+              1073,
+              926,
+              428,
+              223
+            ],
+            "links": []
+          },
+          {
+            "title": "Spread",
+            "text": "Spread\nWalid Ahouda\nYassine Dlimi",
+            "box": [
+              40,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              87,
+              1268,
+              671,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Liquidity within 5\u00a2 of the mid",
+            "text": "Liquidity within 5\u00a2 of the mid\nWalid Ahouda\nYassine Dlimi",
+            "box": [
+              783,
+              1219,
+              735,
+              296
+            ],
+            "plot": [
+              837,
+              1268,
+              664,
+              185
+            ],
+            "links": []
+          },
+          {
+            "title": "Latest trades",
+            "text": "Latest trades\nTime\nOutcome\nSide\nPrice\nShares\nUSDC\n2026-12-30 16:10:48\nYassine Dlimi\nBUY\n59.0%\n18.86\n$11.13\n2026-12-30 16:10:21\nYassine Dlimi\nBUY\n61.0%\n20.00\n$12.20\n2026-12-30 16:10:21\nYassine Dlimi\nBUY\n61.0%\n10.00\n$6.10\n2026-12-30 16:10:21\nYassine Dlimi\nBUY\n61.0%\n87.75\n$53.53\n2026-12-30 16:10:21\nYas",
+            "box": [
+              40,
+              1523,
+              1478,
+              334
+            ],
+            "plot": null,
+            "links": []
+          }
+        ]
+      },
+      "readings": []
+    }
+  },
+  "problems": [],
+  "stats_after": {
+    "read_utc": "2026-12-30T16:12:04Z",
+    "frames_per_second": 6276.133333333332,
+    "connections_open": 102.0,
+    "normalizer_behind_seconds": 0.16037416458129883,
+    "rows_stored_per_second": 3061.533333333333,
+    "alerts_firing": 0.0,
+    "disk_used_ratio": 0.4498970857915985,
+    "lanes_up": 2.0,
+    "receive_to_broker_p99_seconds": 0.09990096976611523,
+    "receive_to_processed_p99_seconds": 0.23816703501656544,
+    "cpu_cores": [
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "capture",
+          "lane": "0"
+        },
+        "value": 0.06822222222222214
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "sink"
+        },
+        "value": 0.01866666666666666
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "capture",
+          "lane": "1"
+        },
+        "value": 0.07111111111111117
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "normalizer",
+          "lane": "0"
+        },
+        "value": 0.09066062262515821
+      },
+      {
+        "labels": {
+          "__name__": "pmrt:process_cpu:cores",
+          "job": "normalizer",
+          "lane": "1"
+        },
+        "value": 0.09155555555555564
+      }
+    ],
+    "markets_named": 25066.0,
+    "markets_traded": 455.0,
+    "trades": 4374.0,
+    "usdc_traded": 169759.309547336,
+    "rows_in_clickhouse": 1817880.0
+  }
+}
