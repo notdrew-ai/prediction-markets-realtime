@@ -91,6 +91,7 @@ ALLOWED = {
     "CaptureOverflowing",
     "DiskSpace",
     "NormalizerBehind",  # the warning (2 minutes) only; the critical one is checked below
+    "NormalizerSlow",
     "SinkBehind",
     "SourceLagging",  # Polymarket's side, not the platform's
     "UniverseRefreshStale",
