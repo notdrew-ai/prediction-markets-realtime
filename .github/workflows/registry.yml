@@ -1,0 +1,42 @@
+name: Which registry answers for the broker's image
+# Dependabot got "429 Too Many Requests" from docker.redpanda.com, which passes requests on to
+# Docker Hub. This asks both, with headers only: how often is the answer 429, whose limit is it,
+# and is it the same image?
+on:
+  push:
+    branches: [scratch/registry-limit]
+permissions: {}
+defaults:
+  run:
+    shell: bash
+jobs:
+  ask:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3]
+    steps:
+      - name: Ask both, 12 times over 4 minutes
+        run: |
+          repo=redpandadata/redpanda
+          accept='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json'
+          me=$(curl -s https://api.ipify.org || true)
+          token() { curl -s "https://auth.docker.io/token?scope=repository:$repo:pull&service=registry.docker.io" | jq -r .token; }
+          T=$(token)
+          for i in $(seq 1 12); do
+            for host in docker.redpanda.com registry.hub.docker.com; do
+              for tag in latest v26.3.2; do
+                h=$(curl -s -o /dev/null -D - -I -H "Authorization: Bearer $T" -H "Accept: $accept" "https://$host/v2/$repo/manifests/$tag" | tr -d '\r')
+                code=$(awk 'NR==1 {print $2}' <<<"$h")
+                field() { awk -F': ' -v k="$1" 'tolower($1)==k {print $2}' <<<"$h" | tail -1; }
+                src=$(field docker-ratelimit-source)
+                [ -n "$src" ] && { [ "$src" = "$me" ] && src="this runner" || src="somebody else"; }
+                printf '%-24s %-8s %s  limit %-14s left %-14s counted for %-14s %s\n' "$host" "$tag" "$code" \
+                  "$(field ratelimit-limit)" "$(field ratelimit-remaining)" "${src:--}" "$(field docker-content-digest | cut -c1-23)"
+              done
+            done
+            sleep 20
+          done | tee out.txt
+          echo; echo "answers by host and code:"; awk '{print $1, $3}' out.txt | sort | uniq -c
