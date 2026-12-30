@@ -25,7 +25,9 @@ LOG = """\ufeff2026-12-24T16:40:17.1Z Current runner version: '2.335.0'
 2026-12-24T16:40:21.0Z  Container pmrt-sink-1 Started
 2026-12-24T16:40:22.0Z ##[group]Run scripts/chaos.sh
 2026-12-24T16:40:22.0Z ##[endgroup]
+2026-12-24T16:40:23.0Z Resolved 45 packages in 2ms
 2026-12-24T16:40:23.0Z  + orjson==3.13.0
+2026-12-24T16:40:23.0Z Resolved markets: 12
 2026-12-24T16:40:23.0Z kill -9 sink, back in 15 s
 2026-12-24T16:40:24.0Z
 2026-12-24T16:40:24.0Z {"dead_letters":0}
@@ -66,7 +68,7 @@ def test_a_page_says_what_ran_and_what_it_printed() -> None:
     assert page.endswith(
         "\n## Services: success\n"
         "\n## Break it: failure\n"
-        '\n```text\nkill -9 sink, back in 15 s\n\n{"dead_letters":0}\n```\n'
+        '\n```text\nResolved markets: 12\nkill -9 sink, back in 15 s\n\n{"dead_letters":0}\n```\n'
     )
 
 

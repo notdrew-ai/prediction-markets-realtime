@@ -37,7 +37,8 @@ PROGRESS = re.compile(
     r"|^ ?[0-9a-f]{12} [A-Z]"  # pulling one, layer by layer
     r"|^ ((Image|Container|Network|Volume) \S+ +[A-Z]\w+( \S+)?|\S+ +(Pulling|Pulled|Building|Built))$"
     r"|^ [+-] \S+==\S+|^ *(Downloading|Downloaded|Building|Built) \S+"  # uv installing packages
-    r"|^(Using CPython|Creating virtual environment|Prepared|Installed|Resolved|Audited) "
+    r"|^(Using CPython|Creating virtual environment|(Prepared|Installed|Resolved|Audited) \d+ packages?) "
+    r"|^Cleaning up orphan processes$"  # the runner itself, after a job without anything to clean up
 )
 
 
