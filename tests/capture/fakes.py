@@ -87,10 +87,14 @@ class FakeMarketChannel:
 
 
 class FakeMessage:
-    """What a consumer gets for what a producer was given."""
+    """What a consumer gets for what a producer was given, and what the producer hears about it."""
 
-    def __init__(self, sent: dict[str, Any]) -> None:
+    def __init__(self, sent: dict[str, Any], offset: int | None = 0) -> None:
         self.sent = sent
+        self._offset = offset
+
+    def offset(self) -> int | None:
+        return self._offset
 
     def key(self) -> bytes | None:
         return self.sent.get("key")

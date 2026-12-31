@@ -22,7 +22,7 @@ from typing import Any
 
 from prometheus_client import CollectorRegistry
 
-from pmrt.kafka import client_config, ensure_topics
+from pmrt.kafka import client_config, ensure_topics, not_stored
 from pmrt.metrics import serve
 from pmrt.normalize.derived import TOPICS
 from pmrt.sink.clickhouse import DLQ_TOPIC, ClickHouseHttp, Loader, SinkStats, apply_schema, run
@@ -119,13 +119,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     dlq = Producer(client_config(args.brokers, **{"acks": "all", "enable.idempotence": True}))
 
     def dead_letter(table: str, row: bytes, error: str) -> None:
+        answers: list[str | None] = []
         dlq.produce(
             DLQ_TOPIC,
             value=row,
             headers=[("source", b"sink"), ("table", table.encode()), ("error", error.encode()[:1000])],
+            on_delivery=lambda *report: answers.append(not_stored(*report)),
         )
-        if dlq.flush(30):
-            raise RuntimeError("dead-letter row not delivered")
+        if dlq.flush(30) or any(answers):
+            raise RuntimeError(f"dead-letter row not delivered: {answers or 'timed out'}")
 
     loader = Loader(clickhouse, dead_letter, stop=lambda: stopping, stats=stats)
     last_batch: list[float | None] = [None]  # the idle timer starts with the first batch

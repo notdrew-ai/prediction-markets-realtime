@@ -158,6 +158,32 @@ tests:
         alertname: CaptureDroppingRecords
         exp_alerts: []
 
+  - name: missing raw records fire at once, even if they were missing at the first look, and clear after 15 minutes
+    interval: 15s
+    input_series:
+      - series: 'pmrt_normalizer_raw_records_missing_timestamp_seconds{job="normalizer", instance="normalizer:9109", lane="0"}'
+        values: "0x100"
+      - series: 'pmrt_normalizer_raw_records_missing_timestamp_seconds{job="normalizer", instance="normalizer-lane1:9109", lane="1"}'
+        values: "_x79 1190x100" # up after 20 minutes, with a hole from 10 seconds before
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: RawRecordsMissing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: RawRecordsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: normalizer
+              instance: normalizer-lane1:9109
+              lane: "1"
+            exp_annotations:
+              summary: "Records from capture never reached the normalizer: raw data was lost"
+              runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#rawrecordsmissing
+      - eval_time: 35m
+        alertname: RawRecordsMissing
+        exp_alerts: []
+
   - name: a stuck normalizer is behind (warning, then critical) while capture streams
     interval: 15s
     input_series:

@@ -33,10 +33,17 @@ Without a price they'd have dropped out of the analysis, and they're what it's a
 ## Checked
 - An integration test has a book that nobody bids on, one that nobody sells into, one with both sides empty and an
   hour without a book.
-- **The server's own prices against the history.** Of 1,248 books from December 29 at 12:00 UTC, up to 250 of each kind,
-  97.4% were within a cent of the history. 15 more were after their first change, because the history takes the first
-  price that it sees in 12 hours, and it sees one when a book changes. That leaves 17
-  ([52862997594](../../measurements/runs/52862997594.md)). Since then `data` also looks how many minutes later a book had the price.
+- **The server's own prices against the history.** Of 1,243 books from December 30 at 12:00 UTC, up to 250 of each
+  kind, 97.7% were within a cent of the history ([52987720932](../../measurements/runs/52987720932.md)). The day before,
+  it was 97.4% of 1,248 ([52862997594](../../measurements/runs/52862997594.md)).
+- **Why the rest differ** (*corrected on 2026-12-31*). I had written that the history only gets a price when a book
+  changes. It doesn't: it looks at every book once a minute, and the point of 12 hours is the first of those looks, for
+  600 of 600 books ([52990896907](../../measurements/runs/52990896907.md)). The store has the book on the hour, and
+  Polymarket looks some 20 seconds later. To see that, a run kept 1,000 soccer books for half an hour and compared them
+  with the history minute by minute. 20 seconds into the minute, 95% of 20,938 looks had exactly the store's price and
+  98% were within a cent. For every other one, the book had that price at most 40 seconds before or after
+  ([52994041675](../../measurements/runs/52994041675.md)). So `data` now looks for a price that differs in the book's
+  changes around that moment, and says how many it finds there.
 
 ## Alternatives
 - **Computing it in the analysis:** then the check against Polymarket's history would test another

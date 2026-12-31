@@ -64,10 +64,11 @@ def test_a_row_counts_once_in_the_window_it_is_from():
     assert rows.there == {"pm.outcomes": {"listed at 1500"}, "pm.lifecycle": {"closed"}}
 
 
-def result(start, ok=True, daily=True):
+def result(start, ok=True, daily=True, missing=0):
     tables = {"pm.tob": {"implied": 10, "stored": 10 - (not ok), "same": ok}}
     found = {"start": start, "minutes": 35, "finished": start + 2 * HOUR, "seconds": 60, "records": 5}
-    return found | {"ok": ok, "tables": tables} | ({"daily": True} if daily else {})
+    found |= {"missing": missing, "ok": ok and not missing}
+    return found | {"tables": tables} | ({"daily": True} if daily else {})
 
 
 def test_one_check_a_day_is_due_and_it_stays_due_until_one_is_done(tmp_path):
@@ -99,6 +100,23 @@ def test_days_in_a_row_end_at_a_difference_or_a_day_without_a_check(tmp_path):
     assert lines[1] == "2027-01-06 06:55 UTC, 35 minutes: 10 rows, no difference"
     assert lines[4].endswith("(by hand): 10 rows, DIFFERENT in tob")
     assert lines[-1] == "Days in a row without a difference: 0"
+
+
+def test_a_day_with_records_that_never_arrived_isnt_clean_even_if_the_store_has_all_the_rest(tmp_path):
+    results, first = Results(tmp_path / "checks.jsonl"), at("2027-01-06 06:55")
+    old = result(first)
+    del old["missing"]  # from before they were counted
+    for one in (old, result(first + DAY, missing=1_234), result(first + 2 * DAY, ok=False, missing=5)):
+        results.add(one)
+    assert results.in_a_row() == 0
+    lines = results.lines()
+    assert lines[1].endswith("10 rows, no difference")
+    assert lines[2].endswith("10 rows, 1,234 RECORDS NEVER ARRIVED")
+    assert lines[3].endswith("10 rows, DIFFERENT in tob and 5 RECORDS NEVER ARRIVED")
+    assert verify_live.printed(result(first, missing=1_234))[-2:] == [
+        "No difference.",
+        "Records that capture sent and that never arrived, by their numbers: 1,234",
+    ]
 
 
 def test_the_service_has_a_process_of_its_own_do_it(tmp_path, monkeypatch):

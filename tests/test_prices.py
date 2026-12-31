@@ -13,10 +13,10 @@ ROWS = [  # kind, first outcome, best bid and ask in millionths
     ("totals", "same", 400_000, 450_000),
     ("totals", "nobody-bids", None, 970_000),
     ("spreads", "moved", 300_000, 500_000),
-    ("soccer_team_totals", "stood-still", 300_000, 500_000),
+    ("soccer_team_totals", "never-seen", 300_000, 500_000),
     ("moneyline", "a-cent-off", 480_000, 500_000),
     ("moneyline", "far-off", 480_000, 500_000),
-    ("moneyline", "looked-later", 480_000, 500_000),
+    ("moneyline", "just-left-it", 480_000, 500_000),
     ("first_half_totals", "empty", None, None),
 ]
 
@@ -28,11 +28,11 @@ def bucket(price, at=MARK, seconds=43_200):
 HISTORY = {
     "same": [bucket(0.9, MARK - 43_200), bucket(0.425), bucket(0.6, MARK + 43_200), bucket(0.7, MARK, 0)],
     "nobody-bids": [bucket(0.485)],
-    "moved": [bucket(0.55)],  # it stood still at first, and then moved
-    "stood-still": [bucket(0.4, MARK - 43_200)],
+    "moved": [bucket(0.55)],  # between the hour and the look
+    "never-seen": [bucket(0.4, MARK - 43_200)],
     "a-cent-off": [bucket(0.5)],
     "far-off": [bucket(0.7)],
-    "looked-later": [bucket(0.62)],  # not the first change, but the one after
+    "just-left-it": [bucket(0.62)],  # the price from before the hour
     "empty": [bucket(0.485)],
 }
 
@@ -57,12 +57,15 @@ class ClickHouse:
                 for kind, asset, bid, ask in ROWS
             )
         return "\n".join(
-            json.dumps({"asset": asset, "minutes": minutes, "bid": bid, "ask": ask})
-            for asset, minutes, bid, ask in (
-                ("moved", 120, 540_000, 560_000),
-                ("moved", 121, 550_000, 570_000),
-                ("looked-later", 0.5, 500_000, 520_000),
-                ("looked-later", 1.5, 610_000, 630_000),
+            json.dumps({"asset": asset, "seconds": seconds, "bid": bid, "ask": ask})
+            for asset, seconds, bid, ask in (
+                ("moved", -900, 300_000, 500_000),
+                ("moved", 12, 540_000, 560_000),
+                ("moved", 31, 550_000, 590_000),
+                ("far-off", -800, 480_000, 500_000),
+                ("far-off", 500, 690_000, 710_000),  # long after
+                ("just-left-it", -700, 610_000, 630_000),
+                ("just-left-it", -4, 480_000, 500_000),
             )
         )
 
@@ -79,19 +82,21 @@ def test_each_kind_says_how_many_agree_and_why_the_others_dont(monkeypatch, caps
     assert prices.main(["--at", "2026-12-30T12:00Z"], ask=HISTORY.get) == 0
     lines = capsys.readouterr().out.splitlines()
     assert "2026-12-30 12:00 UTC" in lines[0] and "8 first outcomes" in lines[1]
-    assert [line.split() for line in lines[3:-1]] == [
-        # compared, nobody bids, within a cent, %, as its first change, as a later one, other, no price
-        ["totals", "2", "1", "2", "100.0", "0", "0", "0", "0"],
-        ["spreads", "1", "0", "0", "0.0", "1", "0", "0", "0"],
-        ["team", "totals", "0", "0", "0", "-", "0", "0", "0", "1"],
-        ["first-half", "totals", "0", "0", "0", "-", "0", "0", "0", "1"],
-        ["match", "winners", "3", "0", "1", "33.3", "0", "1", "1", "0"],
-        ["all", "of", "them", "6", "1", "3", "50.0", "1", "1", "1", "2"],
+    assert [line.split() for line in lines[3:-2]] == [
+        # compared, nobody bids, within a cent, %, a moment away, other, no price
+        ["totals", "2", "1", "2", "100.0", "0", "0", "0"],
+        ["spreads", "1", "0", "0", "0.0", "1", "0", "0"],
+        ["team", "totals", "0", "0", "0", "-", "0", "0", "1"],
+        ["first-half", "totals", "0", "0", "0", "-", "0", "0", "1"],
+        ["match", "winners", "3", "0", "1", "33.3", "1", "1", "0"],
+        ["all", "of", "them", "6", "1", "3", "50.0", "2", "1", "2"],
     ]
-    assert lines[-1] == "later: 1.5 minutes in at the middle one, 1.5 at most"
+    # moved: at the look. just-left-it: 4 seconds before the hour, so 24 before the look. far-off: 480 after
+    assert lines[-2].endswith("the book had that price 24.0 s from Polymarket's look in the")
+    assert lines[-1].startswith("usual case, 480.0 at most.")
     books, changes = clickhouse.asked
     assert f"at = {MARK * 1000})" in books and "LIMIT 250 BY kind" in books
-    assert "'moved', 'far-off', 'looked-later'" in changes  # only what differs is looked up
+    assert "'moved', 'far-off', 'just-left-it'" in changes  # only what differs is looked up
 
 
 def test_nothing_from_that_time_is_said_and_no_one_is_asked(monkeypatch, capsys):
