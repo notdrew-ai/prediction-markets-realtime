@@ -1,0 +1,32 @@
+name: Scratch (the price history's looks against the store's books)
+on:
+  push:
+    branches: [scratch/looks-against-books]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv sync --frozen
+      - run: |
+          umask 077
+          {
+            echo "KAFKA_SASL_USERNAME=pmrt"
+            echo "KAFKA_SASL_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_USER=pmrt"
+            echo "CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_GRAFANA_PASSWORD=$(openssl rand -hex 24)"
+            echo "LANES=2"
+          } > .env
+          docker compose build capture
+          docker compose --profile lanes up -d --wait --wait-timeout 300 redpanda clickhouse capture capture-lane1 normalizer normalizer-lane1 sink
+      - run: sleep 2700
+      - run: |
+          set -a; source ./.env; set +a
+          uv run python scratch/looks.py
