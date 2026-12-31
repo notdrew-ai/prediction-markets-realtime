@@ -28,7 +28,11 @@ class Sink:
         self.processor.record(r.conn, r.kind, r.payload, r.recv_ns, (r.session, r.seq))
         if r.kind == CONTROL:
             return
-        data = orjson.loads(r.payload)
+        try:
+            data = orjson.loads(r.payload)
+        except orjson.JSONDecodeError:
+            print("  not JSON:", r.payload[:200], flush=True)
+            return
         for e in data if isinstance(data, list) else [data]:
             if e.get("event_type") == "book":
                 token = str(e["asset_id"])
@@ -56,6 +60,8 @@ async def main():
         ("subscribe again", ("subscribe",)),
         ("subscribe again, once more", ("subscribe",)),
         ("unsubscribe and subscribe", ("unsubscribe", "subscribe")),
+        ("a tenth of them: subscribe again", ("subscribe", 10)),
+        ("a tenth of them: unsubscribe and subscribe", ("unsubscribe", "subscribe", 10)),
         ("a reconnect", None),
     ):
         before = {t: len(v) for t, v in sink.books.items()}
@@ -64,8 +70,10 @@ async def main():
         if operations is None:
             conn.ws.disconnect(graceful=False)
         else:
+            every = operations[-1] if operations and type(operations[-1]) is int else 1
             for operation in operations:
-                conn._operation(tokens, operation)
+                if type(operation) is str:
+                    conn._operation(tokens[::every], operation)
         await asyncio.sleep(45)
         new = {t: v[before.get(t, 0):] for t, v in sink.books.items() if len(v) > before.get(t, 0)}
         took = sorted(v[0][0] - asked for v in new.values())
