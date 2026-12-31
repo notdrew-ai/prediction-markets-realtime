@@ -71,6 +71,13 @@ class NormalizerCollector(Collector):
         )
         yield by_label(
             CounterMetricFamily,
+            "pmrt_normalizer_books_until_gaps",
+            "Books that came again after a gap, by whether every change from before it had come",
+            "result",
+            dict(p.until_gaps),
+        )
+        yield by_label(
+            CounterMetricFamily,
             "pmrt_normalizer_late_price_changes",
             "Price changes received more than 10 s after their own timestamp, by connection",
             "conn",
