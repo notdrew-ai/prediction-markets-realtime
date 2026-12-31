@@ -739,8 +739,12 @@ def test_the_checks_against_polymarket_find_their_rows():
     asset = f"over-0-{tag}"
     # What it had ten minutes before, and every change until ten minutes after
     around = [(-1200.0, 495_000), (60.0, 500_000), (120.0, 735_000)]
-    assert prices.changes(ch, [asset], mark // 1000) == {asset: around}
-    assert prices.changes(ch, [asset], mark // 1000 + 7 * 86_400) == {}
+    assert prices.changes(ch, asset, mark // 1000) == around
+    assert prices.changes(ch, asset, mark // 1000, 3_600) == [(-1800.0, 490_000), *around]
+    assert prices.changes(ch, asset, mark // 1000 + 7 * 86_400) == []
+    # How long it had been the same, and stayed so
+    assert prices.quiet(ch, asset, mark // 1000) == (20, 1)
+    assert prices.quiet(ch, "unknown", mark // 1000) == (None, None)
 
 
 def test_a_days_completeness_is_counted_per_lane_and_matches_the_gaps_table():
