@@ -18,6 +18,7 @@ from pmrt.normalize.processor import ON_TIME_MS, Processor
 dropped_last: dict[str, int] = {}  # token -> Polymarket's time of the newest change thrown away
 dropping: set[str] = set()  # markets
 own_against_ours = Counter()
+looked: dict[str, str] = {}  # token -> what its copy after a cut said, for the ones with changes thrown away
 
 
 def say(*parts):
@@ -59,6 +60,17 @@ class Sink:
                     if track is not None and token not in dropped_last and token in self.last_change and track.book.seq == e.get("seq"):
                         d = own - self.last_change[token]
                         own_against_ours["the same" if d == 0 else "within a second" if abs(d) <= 1000 else "earlier" if d < 0 else "later"] += 1
+                    if token in dropped_last and token in self.processor.unsynced and token not in looked:
+                        cut = self.processor.cut_ms.get(self.processor.asset_conn.get(token, ""))
+                        ours = track.book if track else None
+                        looked[token] = (
+                            "no book here" if ours is None else "no cut known" if cut is None
+                            else "another epoch" if ours.epoch != str(e.get("epoch"))
+                            else "same number" if ours.seq == e.get("seq")
+                            else "changed again after the cut" if own > cut
+                            else "changed in the 5 s before" if own >= cut - ON_TIME_MS
+                            else "found"
+                        )
                     if e.get("market") in dropping and token in self.processor.tracks and token not in self.processor.unsynced:
                         continue  # a whole book after a trade: it would tell
                 keep.append(e)
@@ -93,7 +105,7 @@ async def amain():
     running = asyncio.create_task(service.run(stop))
     await started.wait()
     say("connections:", len(service.connections))
-    for n, wait_s in enumerate((300, 240, 600, 420), 1):
+    for n, wait_s in enumerate((90, 240, 240, 240), 1):
         await asyncio.sleep(wait_s)
         before = Counter(processor.until_gaps)
         cut = int(time.time() * 1000)
@@ -103,15 +115,18 @@ async def amain():
             if conn.ws is not None:
                 conn.ws.disconnect(graceful=False)
         dropping.clear()
+        looked.clear()
         await asyncio.sleep(45)
         found = Counter(processor.until_gaps) - before
         say(f"cut {n}: books that came again {sum(found.values())}, {dict(found)}; thrown away before: "
             f"{len(should)} tokens' changes, and {len(maybe)} with one in the last 5 s")
+        say("   of the ones thrown away for longer:", dict(Counter(looked.get(t, "never came again") for t in should)),
+            "with one in the last 5 s:", dict(Counter(looked.get(t, "never came again") for t in maybe)))
         say("   numbers:", dict(processor.seq), "missing:", processor.missing, "unsynced:", len(processor.unsynced))
         dropped_last.clear()
         if n in (1, 2, 3):
             markets = sorted({t.market for t in processor.tracks.values()})
-            dropping.update(markets[:: max(1, len(markets) // (100 * n))][: 100 * n])
+            dropping.update(markets[n :: max(1, len(markets) // 400)][:400])
             say("   from now on thrown away:", len(dropping), "markets")
     say("a new copy's own time against the last change here, at the same number:", dict(own_against_ours))
     say("levels:", dict(processor.levels), "summary:", processor.summary()["books_until_gaps"])
