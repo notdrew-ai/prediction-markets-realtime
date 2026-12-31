@@ -55,7 +55,8 @@ class Sender(threading.Thread):
             for m in c.consume(500, 10):
                 if not m.error():
                     at = m.offset() + 1
-                    numbers += [seq for *_, s, seq in read(m) if s == self.session.id]
+                    if m.headers():  # not what the log was filled with
+                        numbers += [seq for *_, s, seq in read(m) if s == self.session.id]
         c.close()
         return numbers
 
@@ -86,7 +87,7 @@ if what == "fill":
     p = Producer(client_config(BROKERS, **{"acks": "1", "linger.ms": 0, "batch.num.messages": 1, "queue.buffering.max.messages": 200000}))
     began = time.time()
     body = os.urandom(1000)
-    for n in range(800_000):
+    for n in range(4_000_000):
         while True:
             try:
                 p.produce(names[n % 4], value=body, partition=0)
@@ -94,7 +95,7 @@ if what == "fill":
             except BufferError:
                 p.poll(0.05)
         p.poll(0)
-    print("not sent:", p.flush(300), f"800,000 batches in {time.time() - began:.0f} s", flush=True)
+    print("not sent:", p.flush(300), f"4,000,000 batches in {time.time() - began:.0f} s", flush=True)
     raise SystemExit
 
 tally, answered = Counter(), []
