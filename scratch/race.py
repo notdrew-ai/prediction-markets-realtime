@@ -52,7 +52,7 @@ class Sender(threading.Thread):
         c.assign([TopicPartition(self.topic, 0, at)])
         numbers = []
         while at < high:
-            for m in c.consume(500, 10):
+            for m in c.consume(500, 0.3):
                 if not m.error():
                     at = m.offset() + 1
                     numbers += [seq for *_, seq in read(m)]
@@ -62,8 +62,8 @@ class Sender(threading.Thread):
 
 print("==", sys.argv[1], confluent_kafka.version(), confluent_kafka.libversion()[0])
 tally, t0 = Counter(), time.time()
-for n in range(12):
-    print(f'round {n}', round(time.time()), flush=True)
+for n in range(30):
+    print(f'round {n}, {time.time() - t0:.0f} s', dict(tally) if n % 5 == 0 else '', flush=True)
     senders = [Sender() for _ in range(8)]
     for s in senders:
         s.start()
