@@ -1,7 +1,7 @@
-name: Scratch (do a token's updates ever just stop?)
+name: Scratch (are the looks at midnight different?)
 on:
   push:
-    branches: [scratch/silent-books]
+    branches: [scratch/looks-at-midnight]
 permissions:
   contents: read
 jobs:
@@ -10,10 +10,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {minutes: 30, lane: 3}
-          - {minutes: 120, lane: 1}
-          - {minutes: 315, lane: 2}
-    name: ${{ matrix.minutes }} minutes
+          - {minutes: 70, lane: 0, until: "23:15"}
+          - {minutes: 70, lane: 2, until: "23:15"}
+          - {minutes: 25, lane: 1, until: "00:00"}
+    name: lane ${{ matrix.lane }}, ${{ matrix.minutes }} minutes
     runs-on: ubuntu-24.04
     timeout-minutes: 358
     steps:
@@ -22,6 +22,9 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv sync --frozen --no-dev
+      - run: |
+          wait=$(( $(date -u -d "${{ matrix.until }}" +%s) - $(date -u +%s) ))
+          if ((wait > 0 && wait < 12000)); then echo "waiting $wait s"; sleep "$wait"; fi
       - run: uv run --no-sync python scratch/silent_books.py
         env:
           MINUTES: ${{ matrix.minutes }}

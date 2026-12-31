@@ -197,8 +197,17 @@ async def watch(processor, stop):
         await asyncio.sleep(1)
 
 
+def on_row(kind, row):
+    """Every change of a best price, with Polymarket's own time."""
+    if kind == "tob" and row["asset_id"] in firsts:
+        exact[row["asset_id"]].append((row["ts"] / 1000, prices.middle(row["bid"], row["ask"])))
+
+
+exact: dict[str, list[tuple[float, int | None]]] = defaultdict(list)
+
+
 async def amain():
-    processor = Processor(lane=0)
+    processor = Processor(on_row, lane=0)
     events = Events()
 
     def fetch():
@@ -264,15 +273,13 @@ def compare(began, ended):
     failed = Counter()
     with ThreadPoolExecutor(prices.AT_ONCE) as pool:
         got = dict(zip(tokens, pool.map(looks, tokens), strict=True))
-    total, odd_kinds, lengths, per_book = Counter(), Counter(), [], Counter()
-    odd_age, odd_same, verdict = Counter(), Counter(), Counter()
-    quiet = 0
+    total, by_minute, seen_by_minute, distance = Counter(), Counter(), Counter(), Counter()
+    lengths, per_book, detail = [], Counter(), Counter()
     for token, points in got.items():
-        had = mids[token]
+        # Every change, and what a poll a second saw as well: a book that came anew has no change
+        had = sorted([*exact.get(token, []), *mids[token]], key=lambda x: x[0])
         times = [t for t, _ in had]
-        quiet += len(had) == 1
-        run = 0
-        before = None
+        run, before = 0, None
         for ts, theirs in points:
             at = ts + prices.LOOK_S + 0.5
             i = bisect_right(times, at) - 1
@@ -281,36 +288,43 @@ def compare(began, ended):
                 before = theirs
                 continue
             total["looks"] += 1
+            seen_by_minute[ts] += 1
+            first = max(bisect_right(times, at - 60) - 1, 0)  # what it had a minute before, and all from then on
+            near = [x for _, x in had[first : bisect_right(times, at + 60)]]
             if abs(had[i][1] - theirs) <= CENT:
                 total["within a cent"] += 1
-                lengths += [run] if run else []
-                run = 0
-                before = theirs
-                continue
-            near = [m for n, (t, m) in enumerate(had) if m is not None and t <= at + 60 and (had[n + 1][0] if n + 1 < len(had) else 1e12) >= at - 60]
-            if any(abs(m - theirs) <= CENT for m in near):
+            elif any(x is not None and abs(x - theirs) <= CENT for x in near):
                 total["a moment away"] += 1
-                lengths += [run] if run else []
-                run = 0
             else:
                 total["odd"] += 1
                 run += 1
+                by_minute[ts] += 1
                 per_book[token] += 1
-                odd_kinds[firsts[token]] += 1
-                odd_age[min(9, int((at - had[i][0]) // 600)) * 10] += 1
-                odd_same["the look before had that price too" if before is not None and abs(before - theirs) <= 1 else "a new price"] += 1
-                for t, top in fresh_tops[token]:
-                    if abs(t - at) <= 40 and top is not None:
-                        verdict["new book: like theirs" if abs(top - theirs) <= CENT else "new book: like ours" if abs(top - had[i][1]) <= CENT else "new book: like neither"] += 1
-            before = theirs
+                away = [
+                    (max(t - at, at - (times[k + 1] if k + 1 < len(times) else 1e12), 0), t > at)
+                    for k, (t, x) in enumerate(had) if x is not None and abs(x - theirs) <= CENT
+                ]
+                if away:
+                    far, after = min(away)
+                    distance[f"{'after' if after else 'before'}, {'1-2' if far < 120 else '2-5' if far < 300 else '5-10' if far < 600 else '10-30' if far < 1800 else '30+'} min"] += 1
+                else:
+                    distance["never"] += 1
+                detail[firsts[token]] += 1
+                detail["the look before had that price too" if before is not None and abs(before - theirs) <= 1 else "a new price"] += 1
+                last = at - times[i]
+                detail[f"our book last changed {'<1' if last < 60 else '1-10' if last < 600 else '10+'} min before"] += 1
+                before = theirs
+                continue
+            lengths += [run] if run else []
+            run, before = 0, theirs
         lengths += [run] if run else []
-    say("history asked for", len(got), "books, failed:", dict(failed), "books that never changed here:", quiet)
+    say("history asked for", len(got), "books, failed:", dict(failed))
     say(dict(total))
-    say("odd ones:", dict(odd_kinds), "on", len(per_book), "books; most on one:", [n for _, n in per_book.most_common(12)])
-    say("  looks in a row:", Counter(lengths).most_common(12), "longest:", max(lengths, default=0))
-    say("  our book had last changed (minutes before):", sorted(odd_age.items()), dict(odd_same))
-    say("  a new book from that minute:", dict(verdict))
-    say("  books that had missed changes in a check:", len(stale_seen), "of them odd here:", sum(t in per_book for t in stale_seen))
+    say("odd ones, when the book had that price:", dict(distance.most_common()))
+    say("  ", dict(detail), "on", len(per_book), "books; looks in a row:", Counter(lengths).most_common(8))
+    say("odd looks by the minute (of how many):")
+    for ts in sorted(seen_by_minute):
+        print(f"  {datetime.fromtimestamp(ts, UTC):%H:%M} {by_minute[ts]:>4} of {seen_by_minute[ts]}")
 
 
 if __name__ == "__main__":
