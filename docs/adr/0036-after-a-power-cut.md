@@ -76,7 +76,9 @@ themselves. The connections were away for about a minute and a half ([5298589505
 of the store from 01:10 to 01:45 UTC found no difference in 9.9 million rows
 ([52881953207](../../measurements/runs/52881953207.md)).
 
-Without that box, the panel's Power Off is a clean shutdown ([52876394974](../../measurements/runs/52876394974.md)).
+Without that box, the panel's Power Off is a clean shutdown ([52876394974](../../measurements/runs/52876394974.md)). That
+had been the first try, 14 minutes earlier, and after that start something was missing:
+[ADR 0041](0041-the-first-message-goes-alone.md).
 
 The provider had done it before, on December 29 at 22:19 UTC: its restart for a security update had no shutdown before
 it either ([52766530425](../../measurements/runs/52766530425.md)). I only saw that 16 hours later, and the check goes
