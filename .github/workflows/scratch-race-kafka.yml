@@ -7,7 +7,11 @@ permissions:
 jobs:
   race:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        first: [together, alone]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -22,8 +26,8 @@ jobs:
             -e KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0 -e KAFKA_NUM_PARTITIONS=1 -e KAFKA_AUTO_CREATE_TOPICS_ENABLE=true apache/kafka:latest
           for i in $(seq 1 60); do docker logs kafka 2>&1 | grep -q "Kafka Server started" && break; sleep 2; done
           docker logs kafka 2>&1 | grep -oE "Kafka version: [0-9.]+" | head -1
-      - run: |
-          uv run python scratch/race.py together
-          uv run python scratch/race.py alone
+      - run: timeout 700 uv run python scratch/race.py "${{ matrix.first }}"
+      - if: always()
+        run: docker logs kafka 2>&1 | tail -5 | cut -c1-300; docker stats --no-stream
       - if: failure()
         run: docker logs --tail 40 kafka

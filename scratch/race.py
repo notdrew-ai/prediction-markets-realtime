@@ -41,10 +41,10 @@ class Sender(threading.Thread):
             now = time.monotonic()
             if sink.delivered and first is None:
                 first = now
-            if sink.broken or now - began > 60 or (first and now - first > 1.5):
+            if sink.broken or now - began > 25 or (first and now - first > 1.5):
                 break
             time.sleep(0.01)
-        sink.flush(30)
+        self.left = sink.flush(10)
 
     def there(self):
         c = Consumer({"bootstrap.servers": BROKERS, "group.id": "scratch", "enable.auto.commit": False})
@@ -61,8 +61,9 @@ class Sender(threading.Thread):
 
 
 print("==", sys.argv[1], confluent_kafka.version(), confluent_kafka.libversion()[0])
-tally = Counter()
-for n in range(30):
+tally, t0 = Counter(), time.time()
+for n in range(12):
+    print(f'round {n}', round(time.time()), flush=True)
     senders = [Sender() for _ in range(8)]
     for s in senders:
         s.start()
@@ -71,6 +72,7 @@ for n in range(30):
         numbers = s.there()
         missing = sorted(set(range(1, s.session.last_seq + 1)) - set(numbers))
         tally["starts"] += 1
+        tally["starts with something left to send"] += bool(s.left)
         tally["records"] += s.session.last_seq
         tally["starts that lost records and went on as if nothing had happened"] += bool(missing) and not s.sink.broken
         tally["records lost that way"] += len(missing) if not s.sink.broken else 0
@@ -79,5 +81,6 @@ for n in range(30):
         tally["... that were there all the same"] += len(set(s.numbers_nowhere) & set(numbers))
         tally["... and lost ones that weren't reported like that"] += len(set(missing) - set(s.numbers_nowhere)) if not s.sink.broken else 0
         tally["out of order or twice"] += numbers != sorted(set(numbers))
+print(f'done in {time.time() - t0:.0f} s')
 for name, count in tally.items():
     print(f"{count:>8}  {name}")
