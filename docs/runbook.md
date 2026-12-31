@@ -150,6 +150,18 @@ the raw records are kept 6 hours, and NormalizerBehind rings long before that's 
   messages than it can take: a third lane is what helps ([ADR 0017](adr/0017-lanes.md)).
 - If not, the host was short of CPU: see [NormalizerBehind](#normalizerbehind).
 
+## RawRecordsMissing
+
+Capture numbers every record, and the normalizer saw one skip some: they were lost on the way, and never
+reached the raw topic ([ADR 0041](adr/0041-the-first-message-goes-alone.md)). It has recorded a gap
+for those connections, and their books count as out of date until Polymarket sends each one whole again.
+
+- `docker compose logs capture | grep -e "delivery failed" -e dropped` (and `capture-lane1`): did it know?
+  Dropped means that the broker was away for too long: see CaptureOverflowing.
+- If capture didn't start again by itself, `docker compose restart capture capture-lane1` gets every book new.
+- It rings for 15 minutes. `pmrt_normalizer_raw_records_missing_total` has how many there were, and
+  `pm.gaps` which connections and when (`records lost before the broker`).
+
 ## NormalizerStalled
 
 A lane's normalizer processed nothing for 3 minutes while that lane's capture streams (the

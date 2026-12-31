@@ -202,6 +202,13 @@ groups:
         annotations:
           summary: "More than 1% of books have had no snapshot since their connection closed"
           runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#booksunsynced
+      - alert: RawRecordsMissing # capture numbers its records, and the normalizer counts along
+        expr: time() - pmrt_normalizer_raw_records_missing_timestamp_seconds < 900
+        labels:
+          severity: critical
+        annotations:
+          summary: "Records from capture never reached the normalizer: raw data was lost"
+          runbook_url: https://github.com/notdrew-ai/prediction-markets-realtime/blob/main/docs/runbook.md#rawrecordsmissing
       - alert: NormalizerDeadLetters
         expr: increase(pmrt_normalizer_dead_letters_total[15m]) > 0
         labels:

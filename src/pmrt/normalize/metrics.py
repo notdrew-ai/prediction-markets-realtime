@@ -42,6 +42,18 @@ class NormalizerCollector(Collector):
         yield counter(
             "pmrt_normalizer_seq_missing_updates", "Updates missed at the source (seq jumps)", p.missing
         )
+        yield counter(
+            "pmrt_normalizer_raw_records_missing",
+            "Records that capture numbered and that never got here",
+            p.records_missing,
+        )
+        # When, too: found right after a start, the first of them can be there before Prometheus
+        # looks for the first time, and increase() would never see it
+        yield gauge(
+            "pmrt_normalizer_raw_records_missing_timestamp_seconds",
+            "When the newest record behind missing ones was received (unix seconds; 0: none missing)",
+            p.missed_ns / 1e9,
+        )
         yield by_label(
             CounterMetricFamily,
             "pmrt_normalizer_seq_checks",

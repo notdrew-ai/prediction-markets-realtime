@@ -104,6 +104,9 @@ class Processor:
         self.unsynced: set[str] = set()  # assets whose connection closed since their last snapshot
         self.closed_at: dict[str, tuple[int, str | None]] = {}  # conn -> (its last recv_ns, reason)
         self.last_recv_ns: dict[str, int] = {}  # conn -> newest record's receive time
+        self.numbers: dict[str, tuple[str, int]] = {}  # conn -> newest record's session, and number in it
+        self.records_missing = 0  # numbers that were skipped ...
+        self.missed_ns = 0  # ... and when the newest record behind such a hole was received
         self.behind_ms: dict[str, int] = {}  # conn -> how late its newest price change came
         self.counts: Counter[str] = Counter()
         self.events: Counter[Any] = Counter()  # by event_type; merged into counts in the summary
@@ -178,6 +181,7 @@ class Processor:
             "unsynced": sorted(self.unsynced),
             "closed_at": {conn: [ns, reason] for conn, (ns, reason) in self.closed_at.items()},
             "last_recv_ns": self.last_recv_ns,
+            "numbers": self.numbers,
             "behind_ms": self.behind_ms,
             "receiving": [self.minute_end_ns, self._this_minute()[0]],
             "receiving_updates": self._this_minute()[1:],  # apart, for a rollback, like the trades
@@ -216,6 +220,7 @@ class Processor:
         self.unsynced = set(state["unsynced"])
         self.closed_at = {conn: (ns, reason) for conn, (ns, reason) in state["closed_at"].items()}
         self.last_recv_ns = dict(state["last_recv_ns"])
+        self.numbers = {conn: (session, n) for conn, (session, n) in state.get("numbers", {}).items()}
         self.behind_ms = dict(state.get("behind_ms", {}))
         self.minute_end_ns, frames = state.get("receiving", (0, 0))
         so_far = (frames, *state.get("receiving_updates", (0, 0)))
@@ -242,7 +247,16 @@ class Processor:
         position: str | tuple[str, int] | None = None,
     ) -> None:
         """One raw record. ``position`` names it in the raw topic (session and number, or
-        the two joined by a colon); trades take their id from it."""
+        the two joined by a colon); trades take their id from it, and a number that's
+        missing shows here."""
+        if type(position) is tuple:
+            session, number = position
+            before = self.numbers.get(conn)
+            self.numbers[conn] = position
+            if before is not None:
+                due = before[1] + 1 if before[0] == session else 1
+                if number > due:
+                    self._hole(conn, number - due, recv_ns)
         if kind == CONTROL:
             self._control(conn, payload, recv_ns)
             self.last_recv_ns[conn] = recv_ns
@@ -332,16 +346,10 @@ class Processor:
                 {"reason": "capture stopped abruptly"},
             )
         if event == "closed":
-            mine = [asset for asset, owner in self.asset_conn.items() if owner == conn]
             # The gap runs from the last thing the connection received, which for one that died
-            # is half a minute before capture gave up on it. Older records don't say when. And one
-            # that had fallen behind had only got to what happened that much earlier.
+            # is half a minute before capture gave up on it. Older records don't say when
             since = min(recv_ns, control.get("last_recv_ns") or recv_ns)
-            since -= max(0, self.behind_ms.pop(conn, 0)) * 1_000_000
-            self.closed_at[conn] = (since, control.get("reason"))
-            self.unsynced.update(mine)
-            for asset in mine:  # rows of what has ended, while it's known until when this one was live
-                self._roll(self.tracks[asset], recv_ns // 1_000_000)
+            self._closed(conn, since, recv_ns, control.get("reason"))
         elif event == "subscribed":
             if conn in self.closed_at:
                 since, reason = self.closed_at.pop(conn)
@@ -364,6 +372,29 @@ class Processor:
                     self.counts["bad_market_records"] += 1
                 else:
                     self._emit("lifecycle", row)
+
+    def _closed(self, conn: str, since: int, until: int, reason: str | None) -> None:
+        """The connection's books are out of date from here on, each until its next snapshot. One that
+        had fallen behind had only got to what happened that much earlier."""
+        mine = [asset for asset, owner in self.asset_conn.items() if owner == conn]
+        since -= max(0, self.behind_ms.pop(conn, 0)) * 1_000_000
+        self.closed_at[conn] = (since, reason)
+        self.unsynced.update(mine)
+        for asset in mine:  # rows of what has ended, while it's known until when this one was live
+            self._roll(self.tracks[asset], until // 1_000_000)
+
+    def _hole(self, conn: str, missing: int, recv_ns: int) -> None:
+        """Capture numbered records that never got here (ADR 0041). A book may have missed a change in
+        them, or the snapshot after a restart, so it's as if the connection had been cut meanwhile."""
+        self.records_missing += missing
+        self.missed_ns = recv_ns
+        if conn not in self.closed_at:
+            if conn not in self.asset_conn.values():
+                return  # it has no books: the listing, with names and results
+            last = self.last_recv_ns.get(conn, recv_ns)
+            self._closed(conn, last, last, "records lost before the broker")
+        since, reason = self.closed_at.pop(conn)
+        self._emit("gap", derived.session_gap(conn, since, recv_ns, reason))
 
     def _markets(self, markets: Any, listed_ms: int) -> None:
         """Capture's listing (see ``pmrt.capture.listing``): one row per outcome token,
@@ -862,6 +893,7 @@ class Processor:
             "books": len(self.tracks),
             "seq": dict(sorted(self.seq.items())),
             "seq_missing_updates": self.missing,
+            "raw_records_missing": self.records_missing,
             "late_price_changes": self._late_summary(),
             "seq_in_order_share": round(self.seq["in_order"] / checked, 6) if checked else None,
             "every_level_check": dict(self.levels),
