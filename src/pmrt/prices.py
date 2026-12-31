@@ -10,9 +10,14 @@ same tokens, and compares.
 The Server workflow's ``data`` runs it (infra/vm/data.sh). It prints counts, and no prices.
 
 Polymarket looks at every book once a minute, about 20 seconds into it, and a point is the first look of
-its 12 hours. The store has the book on the hour, so the two differ if it changed in between. A price
-that isn't the same is looked for in the book's changes around that look: how many seconds away was it
-the one Polymarket has?
+its 12 hours. The store has the book on the hour, so the two differ if it changed in between. That's the
+usual reason (ADR 0034), and for each price that isn't the same this finds out which one it was:
+
+- **a moment away:** the book had that price within a minute of the look
+- **one odd look:** the looks of the minutes before and after are the store's prices
+- **an old price:** the book had it once, and Polymarket's hasn't changed since the book left it
+- **other:** none of these. The store's book may be the old one then, so it says how long each of the two
+  hadn't changed
 
 The points come late: on 2026-12-28 at 20:41 UTC the newest ones were from the day before at 12:00. So
 without ``--at`` it goes back until it finds a time that Polymarket has.
@@ -30,7 +35,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from statistics import median
-from typing import Any
+from typing import Any, NamedTuple
 
 import orjson
 
@@ -44,14 +49,27 @@ MARKS_BACK = 6  # how many of them it goes back at most: three days
 PROBE = 4  # books of each kind that show whether Polymarket has a time yet
 EACH = 250  # books of each kind
 LOOK_S = 20  # when in the minute Polymarket looks (ADR 0034)
-AROUND_S = 600  # before and after the mark: how far a book's changes are looked up
 NEAR_S = 60  # so far from the look a price may be: a book can change many times a second
-DAY_MS = 86_400_000
+BESIDE_S = 480  # how far the looks before and after may be
+AROUND_S = BESIDE_S + 2 * NEAR_S  # how far around the look the book's changes are looked up for that
+MINUTE_S, DAY_MS = 60, 86_400_000
 AT_ONCE, PAUSE_S = 4, 0.8  # five requests a second, like the first project
 
 Row = dict[str, Any]
-Changes = list[tuple[float, int]]  # seconds after the mark, and the price from then on
-History = Callable[[str], list[dict[str, Any]] | None]
+Points = list[dict[str, Any]] | None  # what the Data API answers, None if it doesn't
+Prices = list[tuple[float, int]]  # when, in seconds after the look's minute began, and the price from then on
+
+
+REASONS = AWAY, ODD, OLD, OTHER = "a moment away", "one odd look", "an old price", "other"
+
+
+class Why(NamedTuple):
+    """Why a price differs."""
+
+    reason: str
+    late_s: float  # how long after the hour Polymarket first looked
+    seconds: float = 0  # a moment away: from the look. An old price: how old. Other: how long it was the same
+    beside: str = ""  # how many of the looks before and after are the store's price
 
 
 def books(clickhouse: ClickHouseHttp, at_s: int, each: int) -> list[Row]:
@@ -65,41 +83,58 @@ def books(clickhouse: ClickHouseHttp, at_s: int, each: int) -> list[Row]:
     return [orjson.loads(line) for line in text.splitlines() if line]
 
 
-def changes(clickhouse: ClickHouseHttp, assets: list[str], at_s: int) -> dict[str, Changes]:
-    """The prices each book had around that time, each from how many seconds after it on. The first one is
-    from before that: what the book had when it all began."""
-    if not assets:
-        return {}
-    at, since, until = at_s * 1000, (at_s - AROUND_S) * 1000, (at_s + AROUND_S) * 1000
-    wanted = ", ".join(f"'{asset}'" for asset in assets)
-    rows = f"SELECT asset_id AS asset, ts, seq, bid, ask FROM pm.tob WHERE asset_id IN ({wanted})"  # noqa: S608
+def changes(clickhouse: ClickHouseHttp, asset: str, at_s: int, before_s: int = AROUND_S) -> Prices:
+    """The prices a book had around that time. The first one is from before that: what it had when it all
+    began."""
+    at, since, until = at_s * 1000, (at_s - before_s) * 1000, (at_s + AROUND_S) * 1000
+    rows = f"SELECT ts, seq, bid, ask FROM pm.tob WHERE asset_id = '{asset}'"  # noqa: S608 (a token)
     around = f"{rows} AND ts >= {since} AND ts < {until}"
-    before = f"{rows} AND ts >= {since - DAY_MS} AND ts < {since} ORDER BY ts DESC, seq DESC LIMIT 1 BY asset"
+    before = f"{rows} AND ts >= {since - DAY_MS} AND ts < {since} ORDER BY ts DESC, seq DESC LIMIT 1"
     text = clickhouse.query(
-        f"SELECT asset, (ts - {at}) / 1000 AS seconds, bid, ask "  # noqa: S608 (numbers, and tokens)
-        f"FROM ({around} UNION ALL ({before})) ORDER BY asset, ts, seq FORMAT JSONEachRow"
+        f"SELECT (ts - {at}) / 1000 AS seconds, bid, ask "  # noqa: S608 (numbers, and a token)
+        f"FROM ({around} UNION ALL ({before})) ORDER BY ts, seq FORMAT JSONEachRow"
     )
-    found: dict[str, Changes] = defaultdict(list)
-    for row in (orjson.loads(line) for line in text.splitlines() if line):
-        found[row["asset"]].append((row["seconds"], middle(row["bid"], row["ask"])))
-    return dict(found)
+    found = [orjson.loads(line) for line in text.splitlines() if line]
+    return [(row["seconds"], middle(row["bid"], row["ask"])) for row in found]
+
+
+def quiet(clickhouse: ClickHouseHttp, asset: str, at_s: int) -> tuple[float | None, float | None]:
+    """How many minutes before that time the store's book had last changed, and after how many it changed
+    again. None if it didn't: in the day before, or in the 12 hours after."""
+    at = at_s * 1000
+    text = clickhouse.query(
+        f"SELECT ({at} - maxOrNullIf(ts, ts <= {at})) / 60000 AS since, "  # noqa: S608 (numbers, and a token)
+        f"(minOrNullIf(ts, ts > {at}) - {at}) / 60000 AS until FROM pm.tob WHERE asset_id = '{asset}' "
+        f"AND ts >= {at - DAY_MS} AND ts < {at + BUCKET_S * 1000} FORMAT JSONEachRow"
+    )
+    row = orjson.loads(text)
+    return row["since"], row["until"]
 
 
 def middle(bid: int | None, ask: int | None) -> int:
     return ((bid or 0) + (SCALE if ask is None else ask)) // 2
 
 
-def history(token: str) -> list[dict[str, Any]] | None:
+def history(token: str) -> Points:
     """What Polymarket's Data API has of a token, as the first project asks for it."""
+    return _ask({"token_id": token, "interval": "max", "bucket_seconds": BUCKET_S})
+
+
+def minutes(token: str, at_s: int) -> Points:
+    """The looks themselves, from 12 hours before that time until 12 hours after."""
+    start, end = at_s - BUCKET_S, at_s + BUCKET_S
+    return _ask({"token_id": token, "start": start, "end": end, "bucket_seconds": MINUTE_S})
+
+
+def _ask(params: dict[str, Any]) -> Points:
     time.sleep(PAUSE_S)
-    params = {"token_id": token, "interval": "max", "bucket_seconds": BUCKET_S}
     try:
         return measure.http_get_json(HISTORY_URL, params).get("data") or []
     except urllib.error.HTTPError:
         return None
 
 
-def point(points: list[dict[str, Any]] | None, at_s: int) -> int | None:
+def point(points: Points, at_s: int) -> int | None:
     """The price of the bucket that begins then, in millionths."""
     for found in points or ():
         if found["timestamp"] == at_s and found["resolution_seconds"] == BUCKET_S:
@@ -107,44 +142,93 @@ def point(points: list[dict[str, Any]] | None, at_s: int) -> int | None:
     return None
 
 
-def seconds_away(theirs: int, had: Changes) -> float | None:
-    """How far from Polymarket's look the book had that price. None if it didn't, anywhere near."""
+def seconds_away(theirs: int, had: Prices, look_s: float = LOOK_S) -> float | None:
+    """How far from a look the book had that price. None if it didn't, anywhere near."""
     away = []
     for n, (since, price) in enumerate(had):
         if abs(theirs - price) <= CENT:
             until = had[n + 1][0] if n + 1 < len(had) else AROUND_S
-            away.append(max(since - LOOK_S, LOOK_S - until, 0))
+            away.append(max(since - look_s, look_s - until, 0))
     return min(away, default=None)
 
 
-def compare(
-    rows: list[Row], points: dict[str, int | None], changed: dict[str, Changes]
-) -> tuple[dict[str, Counter[str]], list[float]]:
-    """Per kind, how the store's price and Polymarket's compare. And how many seconds from the look the
-    book had Polymarket's, for the ones that weren't the same on the hour."""
+def same_since(looks: Prices) -> float:
+    """Since when Polymarket's price had been the same at the look, in seconds after its minute began."""
+    until_then = [(begins, price) for begins, price in looks if begins <= 0]
+    since = 0.0
+    for begins, price in reversed(until_then):
+        if price != until_then[-1][1]:
+            break
+        since = begins
+    return since
+
+
+def age(theirs: int, had: Prices, since: float) -> float | None:
+    """How old Polymarket's price was: the seconds since the book left it. None if Polymarket's has changed
+    after that, so that it isn't simply an old one. ``since``: when it last did."""
+    left = [
+        had[n + 1][0]
+        for n, (_, price) in enumerate(had[:-1])
+        if abs(theirs - price) <= CENT and had[n + 1][0] <= LOOK_S
+    ]
+    if left:
+        return LOOK_S - left[-1] if since <= left[-1] else None
+    # The book didn't have it in the 12 hours before. If it moved in them and Polymarket's price didn't,
+    # it's older still. (A few looks are missing, so the first one may be a little later)
+    then = [price for begins, price in had if begins <= LOOK_S]
+    moved = bool(then) and max(then) - min(then) > CENT
+    return LOOK_S - since if moved and since <= -BUCKET_S + 5 * MINUTE_S else None
+
+
+def explain(clickhouse: ClickHouseHttp, asset: str, theirs: int, points: Points, at_s: int) -> Why:
+    """Why Polymarket has another price than the store on the hour. ``points``: its looks (``minutes``)."""
+    looks = sorted(
+        (found["timestamp"] - at_s, round(float(found["price"]) * SCALE))
+        for found in points or ()
+        if found["resolution_seconds"] == MINUTE_S
+    )
+    late = next((begins for begins, _ in looks if begins >= 0), 0)  # there can be none for a while
+    looks = [(begins - late, price) for begins, price in looks]
+    had = changes(clickhouse, asset, at_s + late)
+    away = seconds_away(theirs, had)
+    if away is not None and away <= NEAR_S:
+        return Why(AWAY, late, away)
+    beside = [
+        seconds_away(price, had, begins + LOOK_S)
+        for begins, price in looks
+        if begins and abs(begins) <= BESIDE_S
+    ]
+    same = sum(away is not None and away <= NEAR_S for away in beside)
+    if beside and same >= 0.75 * len(beside):
+        return Why(ODD, late)
+    since = same_since(looks)
+    old = age(theirs, changes(clickhouse, asset, at_s + late, BUCKET_S), since)
+    if old is not None:
+        return Why(OLD, late, old)
+    return Why(OTHER, late, -since, f"{same} of {len(beside)}")
+
+
+def compare(rows: list[Row], points: dict[str, int | None], whys: dict[str, Why]) -> dict[str, Counter[str]]:
+    """Per kind, how many prices are the same, and why the others aren't."""
     found: dict[str, Counter[str]] = defaultdict(Counter)
-    seconds = []
     for row in rows:
-        kind = soccer.KINDS.get(row["kind"], "match winners")
-        theirs, ours = points.get(row["asset"]), row["price"]
-        if theirs is None or ours is None:
+        kind, why = kind_of(row), whys.get(row["asset"])
+        if points.get(row["asset"]) is None or row["price"] is None:
             found[kind]["no price"] += 1
             continue
         found[kind]["compared"] += 1
         found[kind]["nobody bids"] += row["bid"] is None
-        if abs(theirs - ours) <= CENT:
-            found[kind]["within a cent"] += 1
-            continue
-        away = seconds_away(theirs, changed.get(row["asset"], []))
-        found[kind]["a moment away" if away is not None and away <= NEAR_S else "other"] += 1
-        if away is not None:
-            seconds.append(away)
-    return found, seconds
+        found[kind][why.reason if why else "within a cent"] += 1
+    return found
+
+
+def kind_of(row: Row) -> str:
+    return soccer.KINDS.get(row["kind"], "match winners")
 
 
 def table(found: dict[str, Counter[str]]) -> list[str]:
-    columns = ("compared", "nobody bids", "within a cent", "%", "a moment away", "other", "no price")
-    line = "{:<18} {:>9} {:>12} {:>14} {:>6} {:>14} {:>6} {:>9}"
+    columns = ("compared", "nobody bids", "within a cent", "%", *REASONS, "no price")
+    line = "{:<18}" + "".join(f" {{:>{max(len(column), 6)}}}" for column in columns)
     lines = [line.format("kind", *columns)]
     everything: Counter[str] = sum(found.values(), Counter())
     kinds = [(kind, found.get(kind, Counter())) for kind in (*soccer.KINDS.values(), "match winners")]
@@ -154,13 +238,44 @@ def table(found: dict[str, Counter[str]]) -> list[str]:
     return lines
 
 
-def asked(tokens: list[str], at_s: int, ask: History) -> dict[str, int | None]:
+def notes(clickhouse: ClickHouseHttp, rows: list[Row], whys: dict[str, Why], at_s: int) -> list[str]:
+    """How far away, how old and how late they were. And the ones without a reason, one by one."""
+    lines = []
+    away, old = ([w.seconds for w in whys.values() if w.reason == reason] for reason in (AWAY, OLD))
+    if away:
+        lines.append(
+            f"{AWAY}: {median(away):.1f} s from Polymarket's look in the usual case, {max(away):.1f}"
+        )
+        lines.append(f"at most. It looks {LOOK_S} s after the hour, and the store has the book on it")
+    if old:
+        lines.append(f"{OLD}: the book had left it {median(old) / 60:,.0f} minutes before in the usual case,")
+        lines.append(f"{max(old) / 60:,.0f} at most, and Polymarket's hadn't changed since")
+    late = [why.late_s for why in whys.values() if why.late_s > MINUTE_S]
+    if late:
+        lines.append(f"{len(late)} of them got their first look later, up to {max(late) / 60:,.0f} minutes")
+    others = [row for row in rows if row["asset"] in whys and whys[row["asset"]].reason == OTHER]
+    if others:
+        lines.append(
+            f"{OTHER}, one by one, in minutes: since the store's book had last changed, until it did"
+        )
+        lines.append(
+            "again, and since Polymarket's price had. Then how many of its looks around it are the store's"
+        )
+    for row in others:
+        why = whys[row["asset"]]
+        since, until = quiet(clickhouse, row["asset"], int(at_s + why.late_s))
+        ours = " ".join("     -" if n is None else f"{n:>6.0f}" for n in (since, until))
+        lines.append(f"  {kind_of(row):<18} {ours} {why.seconds / 60:>6.0f}   {why.beside}")
+    return lines
+
+
+def asked(tokens: list[str], at_s: int, ask: Callable[[str], Points]) -> dict[str, int | None]:
     """The price Polymarket has of each token from then, if there is one."""
     with ThreadPoolExecutor(AT_ONCE) as pool:
         return dict(zip(tokens, (point(points, at_s) for points in pool.map(ask, tokens)), strict=True))
 
 
-def newest_mark(clickhouse: ClickHouseHttp, now_s: float, ask: History) -> int:
+def newest_mark(clickhouse: ClickHouseHttp, now_s: float, ask: Callable[[str], Points]) -> int:
     """The last 00:00 or 12:00 UTC that Polymarket has some points for. The oldest one looked at if
     there's none."""
     at_s = int(now_s) // BUCKET_S * BUCKET_S
@@ -172,7 +287,11 @@ def newest_mark(clickhouse: ClickHouseHttp, now_s: float, ask: History) -> int:
     return at_s
 
 
-def main(argv: list[str] | None = None, ask: History = history) -> int:
+def main(
+    argv: list[str] | None = None,
+    ask: Callable[[str], Points] = history,
+    look: Callable[[str, int], Points] = minutes,
+) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--at", help="00:00 or 12:00 UTC of a day, as in 2026-12-30T12:00Z")
     parser.add_argument("--each", type=int, default=EACH, help="books of each kind")
@@ -193,20 +312,19 @@ def main(argv: list[str] | None = None, ask: History = history) -> int:
     print(f"price Polymarket's own history has for then: {len(rows)} first outcomes")
     if not rows:
         return 0
-    tokens = [row["asset"] for row in rows]
-    points = asked(tokens, at_s, ask)
-    differ = [
-        row["asset"]
-        for row in rows
-        if row["price"] is not None
-        and points[row["asset"]] is not None
-        and abs(points[row["asset"]] - row["price"]) > CENT
-    ]
-    found, seconds = compare(rows, points, changes(clickhouse, differ, at_s))
-    print("\n".join(table(found)))
-    if seconds:
-        print(f"a moment away: the book had that price {median(seconds):.1f} s from Polymarket's look in the")
-        print(f"usual case, {max(seconds):.1f} at most. It looks {LOOK_S} s after the hour, the store on it")
+    points = asked([row["asset"] for row in rows], at_s, ask)
+    differ = {}
+    for row in rows:
+        theirs = points[row["asset"]]
+        if theirs is not None and row["price"] is not None and abs(theirs - row["price"]) > CENT:
+            differ[row["asset"]] = theirs
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        seen = pool.map(look, differ, [at_s] * len(differ))
+        whys = {
+            asset: explain(clickhouse, asset, theirs, looks, at_s)
+            for (asset, theirs), looks in zip(differ.items(), seen, strict=True)
+        }
+    print("\n".join([*table(compare(rows, points, whys)), *notes(clickhouse, rows, whys, at_s)]))
     return 0
 
 
