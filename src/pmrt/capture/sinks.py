@@ -4,7 +4,9 @@
 message, compressed with zstd (ADR 0025): handing over each frame by itself took up to a
 third of capture's CPU. ``acks=all`` with idempotence means a retried send can't duplicate or
 reorder messages within a partition. At most five messages are on their way at a time, and
-while the broker is slow the next one gets bigger instead (ADR 0027).
+while the broker is slow the next one gets bigger instead (ADR 0027). The first one goes alone:
+a broker that's still starting can refuse it and take the second, and then the first is lost
+(ADR 0041).
 
 ``send`` never blocks the WebSocket reader: messages that can't leave yet wait in memory,
 oldest first. Past ``max_overflow_bytes`` a message is dropped and its records counted.
@@ -12,7 +14,9 @@ Their numbers are already taken, so the drop shows up as a gap in the raw topic 
 disappearing.
 
 If the broker has lost a message that it had answered for, librdkafka can't promise the order
-any more, and never sends again. ``broken`` says so, and capture starts again (ADR 0036).
+any more, and never sends again. ``broken`` says so, and capture starts again (ADR 0036). So it
+does when a message may not have been stored: every connection then gets new books, and the
+time without them is a recorded gap.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ from typing import Any, NamedTuple, Protocol
 from confluent_kafka import KafkaError, KafkaException
 
 from pmrt.capture.frames import ROUND, Record, pack
+from pmrt.kafka import not_stored
 
 log = logging.getLogger(__name__)
 MESSAGE_MS = 50  # how long the first record of a message waits for others
@@ -38,7 +43,7 @@ ON_THE_WAY = 5
 
 
 class Sink(Protocol):
-    broken: str | None  # why it can't send anything any more
+    broken: str | None  # why the broker doesn't get everything any more
 
     def send(self, record: Record) -> None: ...
 
@@ -164,7 +169,7 @@ class KafkaSink:
     def end_round(self) -> None:
         if self.on_the_way:
             self._hear(0)  # each of the broker's answers makes room for a message
-        room = self.on_the_way < ON_THE_WAY and not self.overflow
+        room = self._room() and not self.overflow
         if self.next and room and (time.monotonic() - self.next_since) * 1000 >= self.message_ms:
             self._pack()
         self._drain()
@@ -197,6 +202,10 @@ class KafkaSink:
             "messages_on_the_way": self.on_the_way,
             "max_overflow_bytes_seen": self.max_overflow_seen,
         }
+
+    def _room(self) -> bool:
+        """Whether another message may leave. Until the broker has the first one, only that one."""
+        return self.on_the_way < (ON_THE_WAY if self.delivered else 1)
 
     def _produce(self, packed: Packed) -> bool:
         if self.broken:
@@ -245,19 +254,20 @@ class KafkaSink:
 
     def _drain(self) -> None:
         """Send what waits, oldest first, while there's room on the way."""
-        while self.overflow and self.on_the_way < ON_THE_WAY and self._produce(self.overflow[0]):
+        while self.overflow and self._room() and self._produce(self.overflow[0]):
             packed = self.overflow.popleft()
             self.overflow_records -= packed.records
             self.overflow_bytes -= len(packed.value)
         self.max_overflow_seen = max(self.max_overflow_seen, self.overflow_bytes)
 
-    def _delivered(self, first: Record, records: int, err: Any, _: Any) -> None:
+    def _delivered(self, first: Record, records: int, error: Any, message: Any) -> None:
         self.on_the_way -= 1
-        if err is not None:
+        if (why := not_stored(error, message)) is not None:
             self.failed += records
             log.error(
-                "delivery failed for %d records, from %s seq %d on: %s", records, first.conn, first.seq, err
+                "delivery failed for %d records, from %s seq %d on: %s", records, first.conn, first.seq, why
             )
+            self.broken = self.broken or why
             return
         self.delivered += records
         if self.on_delivery:

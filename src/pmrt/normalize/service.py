@@ -27,6 +27,7 @@ from typing import Any
 import orjson
 
 from pmrt.capture.frames import RAW_TOPIC
+from pmrt.kafka import not_stored
 from pmrt.normalize import checkpoint
 from pmrt.normalize.derived import ROLLUPS, TOPICS
 from pmrt.normalize.histogram import LagHistogram
@@ -47,21 +48,21 @@ class Stretch:
 
     def __init__(self) -> None:
         self.waiting = 0  # rows the broker hasn't answered for
-        self.lost = 0  # rows it refused for good
+        self.lost = 0  # rows it refused for good, or may not have
         self.why = ""
         self.received: list[tuple[int, int]] = []  # when capture got what these rows are from, how much
         self.offsets: dict[int, int] = {}  # partition -> the next raw offset, when the stretch ended
         self.save: Callable[[], None] | None = None  # writes the state at those offsets
         self.ended = 0.0  # when, on the monotonic clock; 0 while it's still going
 
-    def answered(self, error: Any, _: Any) -> None:
+    def answered(self, error: Any, message: Any) -> None:
         """Called from the producer's poll() and flush(). A row that fails for good (its topic
         doesn't exist, say) leaves the producer's queue like a delivered one, so without this
         the offsets behind it would be committed and the row lost."""
         self.waiting -= 1
-        if error is not None:
+        if (why := not_stored(error, message)) is not None:
             self.lost += 1
-            self.why = str(error)
+            self.why = why
 
 
 class Normalizer:

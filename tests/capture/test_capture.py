@@ -334,6 +334,16 @@ class SlowProducer(FakeProducer):
         return len(answered)
 
 
+def past_the_first(producer: FakeProducer, **kwargs: Any) -> tuple[KafkaSink, Session]:
+    """A sink whose first message the broker has, so that several may be on their way."""
+    sink, session = KafkaSink(producer, "pm.raw.v1", message_ms=0, **kwargs), Session("c000")
+    sink.send(session.data(b"x"))
+    sink.end_round()
+    producer.answers = 1  # for a slow one
+    sink.poll()
+    return sink, session
+
+
 def test_records_wait_50_ms_for_others_to_travel_with(monkeypatch):
     clock = SimpleNamespace(monotonic=lambda: clock.now, now=100.0)
     monkeypatch.setattr(sinks, "time", clock)
@@ -353,8 +363,7 @@ def test_records_wait_50_ms_for_others_to_travel_with(monkeypatch):
 
 def test_with_five_messages_on_their_way_the_next_one_grows_instead():
     producer = SlowProducer()
-    sink = KafkaSink(producer, "pm.raw.v1", message_ms=0)
-    session = Session("c000")
+    sink, session = past_the_first(producer)
     for _ in range(8):
         sink.send(session.data(b"x"))
         sink.end_round()
@@ -365,14 +374,64 @@ def test_with_five_messages_on_their_way_the_next_one_grows_instead():
     assert len(producer.queue) == 5
     producer.answers = 5
     sink.poll()
-    assert sent_by(producer) == [[1], [2], [3], [4], [5], [6, 7, 8]]
+    assert sent_by(producer) == [[1], [2], [3], [4], [5], [6], [7, 8, 9]]
     assert sink.stats()["messages_on_the_way"] == 0
+
+
+class StillStarting(FakeProducer):
+    """librdkafka and a broker that has only just started. The broker isn't ready for the first
+    messages, and takes the last one that's on its way. From its success librdkafka concludes that the
+    others are there as well, and says so, only without an offset (its issue 5728)."""
+
+    def __init__(self) -> None:
+        super().__init__(capacity=100)
+
+    def poll(self, timeout: float = 0) -> int:
+        *refused, taken = self.queue if self.queue and not self.delivered else [None]
+        if taken is None:
+            return super().poll(timeout)
+        self.queue = []
+        self.delivered.append(taken)
+        for message in refused:
+            message["on_delivery"](None, FakeMessage(message, offset=None))
+        taken["on_delivery"](None, FakeMessage(taken))
+        return len(refused) + 1
+
+
+def test_the_first_message_goes_alone_so_a_broker_thats_still_starting_loses_nothing():
+    producer = StillStarting()
+    deliver, producer.poll = producer.poll, lambda timeout=0: 0
+    sink = KafkaSink(producer, "pm.raw.v1", message_ms=0)
+    session = Session("c000")
+    for _ in range(4):
+        sink.send(session.data(b"x"))
+        sink.end_round()
+    assert len(producer.queue) == 1  # the broker hasn't answered: the rest waits
+    producer.poll = deliver
+    assert sink.flush(1.0) == 0
+    assert sent_by(producer) == [[1], [2, 3, 4]] and sink.broken is None
+
+
+def test_a_message_without_an_offset_isnt_there_so_capture_starts_again(monkeypatch, caplog):
+    monkeypatch.setattr(KafkaSink, "_room", lambda self: self.on_the_way < 5)  # as before ADR 0041
+    producer = StillStarting()
+    deliver, producer.poll = producer.poll, lambda timeout=0: 0
+    sink = KafkaSink(producer, "pm.raw.v1", message_ms=0)
+    session = Session("c000")
+    for _ in range(3):
+        sink.send(session.data(b"x"))
+        sink.end_round()
+    producer.poll = deliver
+    sink.poll()
+    assert sent_by(producer) == [[3]]
+    assert sink.stats()["failed"] == 2 and sink.stats()["delivered"] == 1
+    assert sink.broken == "reported as delivered, but without an offset"
+    assert "delivery failed for 1 records, from c000 seq 1 on: reported as delivered" in caplog.text
 
 
 def test_full_messages_wait_in_memory_for_a_slow_broker_and_keep_their_order():
     producer = SlowProducer()
-    sink = KafkaSink(producer, "pm.raw.v1", message_ms=0)
-    session = Session("c000")
+    sink, session = past_the_first(producer)
     for _ in range(5):
         sink.send(session.data(b"x"))
         sink.end_round()
@@ -384,14 +443,13 @@ def test_full_messages_wait_in_memory_for_a_slow_broker_and_keep_their_order():
     for _ in range(4):
         producer.answers = 2
         sink.end_round()
-    assert sent_by(producer) == [[1], [2], [3], [4], [5], [6, 7, 8], [9, 10, 11], [12]]
-    assert sink.stats()["overflow_bytes"] == 0 and sink.stats()["delivered"] == 12
+    assert sent_by(producer) == [[1], [2], [3], [4], [5], [6], [7, 8, 9], [10, 11, 12], [13]]
+    assert sink.stats()["overflow_bytes"] == 0 and sink.stats()["delivered"] == 13
 
 
 def test_flush_delivers_what_waits_and_says_what_it_couldnt():
     producer = SlowProducer()
-    sink = KafkaSink(producer, "pm.raw.v1", message_ms=0)
-    session = Session("c000")
+    sink, session = past_the_first(producer)
     for _ in range(5):
         sink.send(session.data(b"x"))
         sink.end_round()
@@ -404,7 +462,7 @@ def test_flush_delivers_what_waits_and_says_what_it_couldnt():
         return answer(timeout)
 
     producer.poll = one_by_one
-    assert sink.flush(5.0) == 0 and sink.stats()["delivered"] == 6
+    assert sink.flush(5.0) == 0 and sink.stats()["delivered"] == 7
 
 
 def test_a_round_leaves_as_one_message():
@@ -440,10 +498,9 @@ def test_a_full_message_doesnt_wait_for_the_round_to_end():
 
 def test_kafka_sink_overflows_instead_of_blocking_and_keeps_order():
     producer = FakeProducer(capacity=2)  # the client's own queue is full first
-    producer.poll, deliver = lambda timeout=0: 0, producer.poll
     acked = []
-    sink = KafkaSink(producer, "pm.raw.v1", message_ms=0, on_delivery=lambda first: acked.append(first.seq))
-    session = Session("c000")
+    sink, session = past_the_first(producer, on_delivery=lambda first: acked.append(first.seq))
+    producer.poll, deliver = lambda timeout=0: 0, producer.poll
     for _ in range(5):  # rounds of two records
         sink.send(session.data(b"x" * 10))
         sink.send(session.data(b"x" * 10))
@@ -452,12 +509,12 @@ def test_kafka_sink_overflows_instead_of_blocking_and_keeps_order():
     size = sink.stats()["overflow_bytes"]
     producer.poll = deliver
     assert sink.flush(1.0) == 0
-    assert sent_by(producer) == [[1, 2], [3, 4], [5, 6], [7, 8, 9, 10]]
+    assert sent_by(producer) == [[1], [2, 3], [4, 5], [6, 7], [8, 9, 10, 11]]
     stats = sink.stats()
     assert stats.pop("max_overflow_bytes_seen") >= size
     assert stats == {
-        "sent": 10,
-        "delivered": 10,
+        "sent": 11,
+        "delivered": 11,
         "failed": 0,
         "dropped": 0,
         "dropped_bytes": 0,
@@ -465,10 +522,10 @@ def test_kafka_sink_overflows_instead_of_blocking_and_keeps_order():
         "overflow_bytes": 0,
         "messages_on_the_way": 0,
     }
-    assert acked == [1, 3, 5, 7]
+    assert acked == [1, 2, 4, 6, 8]
 
 
-def test_kafka_sink_drops_past_its_limit_and_counts_failures(caplog):
+def test_kafka_sink_drops_past_its_limit_and_stops_at_a_failure(caplog):
     producer = FakeProducer(capacity=1)
     producer.poll, deliver = lambda timeout=0: 0, producer.poll
     session = Session("c000")
@@ -479,8 +536,9 @@ def test_kafka_sink_drops_past_its_limit_and_counts_failures(caplog):
     assert stats["dropped"] == 3 and stats["dropped_bytes"] == stats["overflow_bytes"] > 2_400_000
     producer.fail_next = True
     producer.poll = deliver
-    assert sink.flush(1.0) == 0
-    assert sink.stats()["failed"] == 3 and sink.stats()["delivered"] == 3
+    assert sink.flush(1.0) == 1  # what comes after a message that isn't there stays here
+    assert sink.stats()["failed"] == 3 and sink.stats()["delivered"] == 0
+    assert sink.broken == "broker down"
     assert "delivery failed for 3 records, from c000 seq 1 on: broker down" in caplog.text
 
 

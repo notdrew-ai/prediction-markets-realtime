@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+from types import SimpleNamespace
 
 import orjson
 import pytest
@@ -204,7 +205,7 @@ class NullProducer:
 
     def flush(self, timeout=0) -> int:
         while self.answers:
-            self.answers.pop()(None, None)
+            self.answers.pop()(None, SimpleNamespace(offset=lambda: 0))
         return 0
 
 

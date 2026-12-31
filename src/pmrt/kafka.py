@@ -31,6 +31,18 @@ def client_config(brokers: str, **extra: Any) -> dict[str, Any]:
     return config | extra
 
 
+def not_stored(error: Any, message: Any) -> str | None:
+    """Why the broker may not have a message, from its delivery report. None: it has it.
+
+    A message without an error isn't always there. With several on their way, the broker can refuse the
+    first ones and take a later one, when it has only just started. librdkafka takes that one's success for
+    all of them, and reports the others as delivered, only without an offset
+    (https://github.com/confluentinc/librdkafka/issues/5728, ADR 0041)."""
+    if error is not None:
+        return str(error)
+    return "reported as delivered, but without an offset" if message.offset() is None else None
+
+
 def ensure_topics(brokers: str, topics: Iterable[str], *, timeout_s: float = 60.0) -> list[str]:
     """Create the derived topics the broker doesn't have yet, and set the retention of those
     it has; returns the ones it changed.
