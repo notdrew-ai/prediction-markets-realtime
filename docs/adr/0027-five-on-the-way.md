@@ -32,7 +32,8 @@ at the same moment.
 ## Decision
 - **Capture puts its messages together itself.** One holds 50 ms of frames, and leaves at once, as a
   request of its own.
-- **At most five are on their way,** as many as librdkafka sends. None ever waits in its queue.
+- **At most five are on their way,** as many as librdkafka sends. None ever waits in its queue. (*Since
+  2026-12-31* the first one after a start goes alone: [ADR 0041](0041-the-first-message-goes-alone.md).)
 - **While the broker is behind, the next message grows,** up to 2 MB, and leaves with the next answer.
   Full ones wait in memory, in order, up to 768 MB together. That's as much as before, when 256 MB
   of it were in the client.

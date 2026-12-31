@@ -133,3 +133,8 @@ What each run that the docs link to printed ([ADR 0030](../../docs/adr/0030-what
 | [52985874529](52985874529.md) | Server: verify | 2026-12-31 15:07 UTC, 1 minute | success |
 | [52985895052](52985895052.md) | Server: measure 2026-12-30T23:30Z 2 | 2026-12-31 15:08 UTC, 1 minute | success |
 | [52987720932](52987720932.md) | Server: data | 2026-12-31 15:13 UTC, 13 minutes | success |
+| [52990896907](52990896907.md) | Scratch (how often the price history looks at a book) | 2026-12-31 15:29 UTC, 6 minutes | success |
+| [52993023232](52993023232.md) | Scratch (what the first records after a boot go through) | 2026-12-31 15:43 UTC, 18 minutes | success |
+| [52994041675](52994041675.md) | Scratch (the price history's looks against the store's books) | 2026-12-31 15:50 UTC, 50 minutes | success |
+| [53003093409](53003093409.md) | Chaos test | 2026-12-31 16:51 UTC, 36 minutes | success |
+| [53014012951](53014012951.md) | Scratch (what librdkafka's issue 5728 does to capture's sender) | 2026-12-31 18:07 UTC, 3 minutes | success |

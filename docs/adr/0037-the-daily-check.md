@@ -46,6 +46,8 @@ whole tables, and the topic goes back 6 hours, the tables weeks.
   which everything was broken, from checkpoints that the two normalizers kept.
 
 ## Consequences
-- It proves that what the broker had is stored. What never reached the broker is in `pm.gaps`.
+- It proves that what the broker had is stored. What never reached the broker is in `pm.gaps`. (*Corrected on
+  2026-12-31:* not all of it was. Since [ADR 0041](0041-the-first-message-goes-alone.md) the check also says whether a
+  record's number is missing.)
 - A deploy that changes how rows are derived can show as a difference, if it falls into the window. The next
   day's check is clean again.

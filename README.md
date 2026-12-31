@@ -37,7 +37,7 @@ $1,000 has been traded. A week before a match, hardly any of these markets have.
 the order books live: every market once it has traded $1,000, which it looks up every 5 minutes, and in
 soccer, whatever they've traded, match winners from the day they're listed and totals and spreads from 8
 days before kickoff ([ADR 0033](docs/adr/0033-soccer-totals-and-spreads.md)). It rebuilds the books, keeps what
-the answer needs for good, and proves that it loses nothing that it received.
+the answer needs for good, and proves that nothing it received goes missing unnoticed.
 
 ## The first finding: a week out, most of these books are empty
 
@@ -108,19 +108,19 @@ flowchart LR
 | `pmrt.sink` | Loads the derived topics into ClickHouse, committing offsets only after the insert. Rows ClickHouse rejects go to `pm.dlq.v1` |
 | ClickHouse | The tick store. Each table's sorting key is the row's identity, so a replay or redelivery stores a row once. The detail expires after weeks; what the analysis needs is kept for good, behind one view: every resolved market's books from 7, 6, 3 and 1 days before its end, with what it paid ([ADR 0020](docs/adr/0020-kept-for-analysis.md)). A daily count per lane says how complete each day is ([ADR 0022](docs/adr/0022-completeness.md)) |
 | `pmrt.backup` | Every day, the tables kept for good go to a private bucket: in full once a week, and only what changed on the days between. Each backup is restored into a scratch database and compared, table by table, before it counts ([ADR 0024](docs/adr/0024-backups.md)) |
-| Monitoring | Prometheus, 32 alerts each with a [runbook](docs/runbook.md) section, Alertmanager, alerts to a phone through the ntfy app, a check outside the server that rings it when the whole server goes quiet ([ADR 0015](docs/adr/0015-phone-alerts.md)), and two generated Grafana dashboards: the platform (from Prometheus) and the markets (prices, trades and liquidity per market, from ClickHouse through a read-only user) |
+| Monitoring | Prometheus, 33 alerts each with a [runbook](docs/runbook.md) section, Alertmanager, alerts to a phone through the ntfy app, a check outside the server that rings it when the whole server goes quiet ([ADR 0015](docs/adr/0015-phone-alerts.md)), and two generated Grafana dashboards: the platform (from Prometheus) and the markets (prices, trades and liquidity per market, from ClickHouse through a read-only user) |
 
 ## How it's checked
 
 - **`pmrt.verify_raw`** reads the raw topic back. Every session must be numbered 1..N with nothing missing or repeated, and match capture's own count.
 - **`pmrt.verify_store`** replays the raw topic through the normalizer's own code and compares, per table, the number of distinct rows and a fingerprint of their identities with ClickHouse. It reads no service's counters, so it holds across crashes.
-- **`pmrt.verify_live`** does the same on the server, every day, for 35 minutes of the last night: it starts from a checkpoint from before them, replays both lanes, and compares every table. A difference rings my phone ([ADR 0037](docs/adr/0037-the-daily-check.md)).
+- **`pmrt.verify_live`** does the same on the server, every day, for 35 minutes of the last night: it starts from a checkpoint from before them, replays both lanes, and compares every table. A difference rings my phone ([ADR 0037](docs/adr/0037-the-daily-check.md)). So does a hole in the numbers that capture gives its records, at any time ([ADR 0041](docs/adr/0041-the-first-message-goes-alone.md)).
 - **The chaos test** (`scripts/chaos.sh`) runs everything from compose on live data, with two lanes like the server, and breaks each part in turn, both lanes at once included. Then both checks above must pass, and the alerts must behave: the outages must raise their alerts and deliver them, all the way to a phone channel (a throwaway ntfy topic, read back after), and no alert that means lost data may fire.
 - **Every pull request** that touches the pipeline runs a 5-minute live smoke test (twice: with one lane and with two), integration tests against a real Redpanda and ClickHouse, and the alert rules' unit tests. The smoke test also checks that every token stored has a name, that three markets decided long ago come out as they were decided, and that every query of the Markets dashboard returns rows through Grafana.
 
 ## How I built this
 
-My first project, a [daily Polymarket pipeline](https://github.com/notdrew-ai/prediction-markets-pipeline), left the question at the top of this page. It can't answer it: it looks once a day, and only at markets that have traded $1,000. So this platform captures the order books live and loses nothing it receives, and it proves that with measurements instead of claims.
+My first project, a [daily Polymarket pipeline](https://github.com/notdrew-ai/prediction-markets-pipeline), left the question at the top of this page. It can't answer it: it looks once a day, and only at markets that have traded $1,000. So this platform captures the order books live, and proves with measurements instead of claims that nothing it receives goes missing unnoticed.
 
 I built it with Claude (Anthropic's AI), which wrote most of the code, tests and docs. I owned the what and the why: the goal, the rules, the big calls, and the sign-off on every change. The design decisions and their reasoning are in [docs/adr](docs/adr).
 
@@ -153,6 +153,11 @@ What went wrong, and what changed:
 - The first restore drill failed. It asked for the newest backup, and there wasn't a finished one: the
   first was a folder of small files that took 8 minutes to upload. A backup is one file now, and counts
   only once it has been restored and compared ([ADR 0024](docs/adr/0024-backups.md)).
+- After the whole server had been shut down and started again, four of its 108 connections went on with the books
+  from before, and nothing said so. Only 104 of them had a gap on record, and that's how it showed. The broker had
+  refused the first messages while it was still starting, and its client library reported them as delivered. Now
+  the first message goes alone, and a record that never arrives rings my phone
+  ([ADR 0041](docs/adr/0041-the-first-message-goes-alone.md)).
 - In the server's first days, half of the markets that closed were never announced to it, though no
   connection had been down. One message that didn't ask for announcements switched them off for
   others on the same connection. Every result is looked up now, which can't miss one

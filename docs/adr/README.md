@@ -46,3 +46,4 @@ costs, and the measurement behind it. Numbers link to what the run they come fro
 | [0038](0038-every-level.md) | Whole books from Polymarket are compared with the rebuilt ones on every level, not only the best |
 | [0039](0039-lost-time.md) | Lost time is counted from the gaps, over all connections and the whole day |
 | [0040](0040-what-a-merge-needs.md) | A merge needs the live test and an up-to-date branch; the platform's goal has an alert; updates come once a month |
+| [0041](0041-the-first-message-goes-alone.md) | After a start, capture's first message goes alone, because a broker that's still starting can lose it without a word; a record that never arrives is noticed |
