@@ -100,7 +100,7 @@ if what == "fill":
 
 tally, answered = Counter(), []
 run = lambda *c: subprocess.run(c, check=True, capture_output=True)
-for n in range(5):
+for n in range(4):
     run("docker", "kill", "-s", "KILL", "pmrt-redpanda-1")
     senders = [Sender(name) for name in names]
     for s in senders:
