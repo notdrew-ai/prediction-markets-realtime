@@ -102,6 +102,10 @@ status() {
     '(time() - pmrt_backup_newest_timestamp_seconds) / 3600 and pmrt_backup_on == 1')
   echo "${backups:-Backups: off (no BACKUP_S3_URL)}"
   ask "Gaps recorded in the last 24 hours" 'sum(increase(pmrt_normalizer_rows_total{kind="gap"}[24h]))'
+  # Counted since the normalizers started, for right after a deploy: all books come again then
+  ask "Books that came again after a gap" 'sum(pmrt_normalizer_books_until_gaps_total)'
+  ask "Of those, had missed a change before it" \
+    'sum(pmrt_normalizer_books_until_gaps_total{result="a change missed"})'
   echo "Alerts firing: $(curl -fsS -m 10 "$PROMETHEUS/api/v1/alerts" | jq -r '
     [.data.alerts[] | select(.state == "firing" and .labels.severity != "none") | .labels.alertname]
     | if length == 0 then "none" else unique | join(", ") end')"

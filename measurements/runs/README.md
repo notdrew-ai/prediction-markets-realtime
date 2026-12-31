@@ -140,3 +140,4 @@ What each run that the docs link to printed ([ADR 0030](../../docs/adr/0030-what
 | [53014012951](53014012951.md) | Scratch (what librdkafka's issue 5728 does to capture's sender) | 2026-12-31 18:07 UTC, 3 minutes | success |
 | [53020317593](53020317593.md) | Chaos test | 2026-12-31 18:51 UTC, 35 minutes | success |
 | [53020816355](53020816355.md) | Server: data | 2026-12-31 19:03 UTC, 13 minutes | success |
+| [53024216155](53024216155.md) | Scratch (is a closed market's 12-hour point its first look too?) | 2026-12-31 19:19 UTC, 12 minutes | success |

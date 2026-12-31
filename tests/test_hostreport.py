@@ -334,6 +334,10 @@ def test_books_are_compared_with_polymarkets_own():
                 ({"result": "sizes differ"}, [1.0]),
                 ({"result": "levels missing"}, [0.0]),
             ],
+            pmrt_normalizer_books_until_gaps_total=[
+                ({"result": "nothing missed"}, [476.0]),
+                ({"result": "a change missed"}, [0.0]),
+            ],
         ),
         START,
         START + 3600,
@@ -341,6 +345,7 @@ def test_books_are_compared_with_polymarkets_own():
     assert report["books_against_polymarkets_own"] == {
         "best_prices": {"compared": 2_000_000, "the_same_pct": 100.0, "different": {}},
         "every_level": {"compared": 10_000, "the_same_pct": 99.99, "different": {"sizes differ": 1}},
+        "until_a_gap": {"compared": 476, "the_same_pct": 100.0, "different": {}},
     }
 
 
