@@ -51,3 +51,15 @@ command after an allowed one and a commit that isn't on `main` are all refused.
   with sudo ([ADR 0023](0023-own-account.md); as root before it). That's one person, as before.
 - Each deploy now leaves a record: the commit, who approved it and what happened.
 - SSH from the PC still works, for what this can't do.
+
+## Undone once, for real
+*Added on 2026-12-31.* On December 30 at 23:33 UTC the server got a new commit of `main`
+([52862357840](../../measurements/runs/52862357840.md)). At 23:48 it went back to the one before
+([52864609719](../../measurements/runs/52864609719.md)), stayed there for an hour, and got `main` again, with one more
+pull request in it ([52873187281](../../measurements/runs/52873187281.md)). From my approval to a running platform the
+rollback took a little over two minutes. Each of the three restarted every service and cost the usual connection
+30 s, and the slowest one 52 ([52985895052](../../measurements/runs/52985895052.md)).
+
+The check of the store ([ADR 0037](0037-the-daily-check.md)) went over all of it, from 23:25 to 01:10 UTC: 23.9
+million rows in three runs, and no difference ([52868223284](../../measurements/runs/52868223284.md),
+[52877713785](../../measurements/runs/52877713785.md), [52881364102](../../measurements/runs/52881364102.md)).

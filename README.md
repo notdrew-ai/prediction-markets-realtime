@@ -11,9 +11,9 @@ more ([52363717995](measurements/runs/52363717995.md)). Whether that explains th
 answer is due in the first days of February, calculated in a way that was
 [written down](docs/adr/0035-the-method.md) before the first match was played.
 
-**Running** 24/7 since December 22, 2026, on a small server for $11.95 a month. On December 30 it was recording
-the order books of all 214 soccer matches of the next 6 days ([52862997594](measurements/runs/52862997594.md)), and the last
-daily check of what it stores found no difference ([52766551346](measurements/runs/52766551346.md)).
+**Running** 24/7 since December 22, 2026, on a small server for $11.95 a month. On December 31 it had the order
+books of 439 soccer matches, all 214 of the next 6 days among them ([52987720932](measurements/runs/52987720932.md)), and
+the last daily check of what it stores found no difference ([52985874529](measurements/runs/52985874529.md)).
 
 ## Demo
 
@@ -66,8 +66,8 @@ kept here, each with a link to its run ([ADR 0030](docs/adr/0030-what-a-run-prin
 | | Result | Run |
 | --- | --- | --- |
 | **24/7 on the server** | Over Christmas, 53 hours: 7,488 messages a second, 12,169 in the busiest minute. Books were out of date 0.11% of the time; 99% of messages were processed within 3 s | [52313964864](measurements/runs/52313964864.md), [52766956116](measurements/runs/52766956116.md) |
-| **Nothing lost, nothing stored twice** | Live, with every part killed (`kill -9`), the network cut and a power cut imitated: 8.6 million messages, and every table exactly what a replay of them gives | [52382752324](measurements/runs/52382752324.md) |
-| **The server's own data, checked daily** | 35 minutes of every night are replayed and compared with what's stored, table by table. The first night, December 30: 6.5 million rows, no difference | [52766551346](measurements/runs/52766551346.md) |
+| **Nothing lost, nothing stored twice** | Live, with every part killed (`kill -9`), the network cut and a power cut imitated: 13.3 million messages, and every table exactly what a replay of them gives | [52877836623](measurements/runs/52877836623.md) |
+| **The server's own data, checked daily** | 35 minutes of every night are replayed and compared with what's stored, table by table. The first two nights: 13.5 million rows, no difference | [52985874529](measurements/runs/52985874529.md) |
 | **Books rebuilt correctly** | In 24 hours on the server the best prices equal Polymarket's own after all 1.24 billion changes to a book, and every level does in all 1.24 million whole books | [52862053740](measurements/runs/52862053740.md) |
 | **Latency** | From Polymarket's own time until stored, in those 53 hours: p50 0.9 s, p99 7.1 s. 1.6% took over 5 s, most of it before the server had them | [52766956116](measurements/runs/52766956116.md) |
 | **Every market's result** | 18,561 markets closed in the server's first six days, and what each of them paid is stored | [52313990294](measurements/runs/52313990294.md) |

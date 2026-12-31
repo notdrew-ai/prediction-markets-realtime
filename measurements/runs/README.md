@@ -119,4 +119,17 @@ What each run that the docs link to printed ([ADR 0030](../../docs/adr/0030-what
 | [52780723117](52780723117.md) | Which registry answers for the broker's image | 2026-12-30 15:27 UTC, 4 minutes | success |
 | [52786606652](52786606652.md) | Live pipeline smoke test | 2026-12-30 16:00 UTC, 21 minutes | success |
 | [52862053740](52862053740.md) | Server: measure 2026-12-29T21:00Z 24 | 2026-12-30 23:29 UTC, 1 minute | success |
+| [52862357840](52862357840.md) | Server: deploy | 2026-12-30 23:31 UTC, 3 minutes | success |
 | [52862997594](52862997594.md) | Server: data | 2026-12-30 23:34 UTC, 10 minutes | success |
+| [52864609719](52864609719.md) | Server: rollback de7b5e4fe41b21224c89bd31336672b96be4d154 | 2026-12-30 23:46 UTC, 2 minutes | success |
+| [52868223284](52868223284.md) | Server: verify 2026-12-30T23:25Z | 2026-12-31 00:12 UTC, 28 minutes | success |
+| [52873187281](52873187281.md) | Server: deploy | 2026-12-31 00:47 UTC, 3 minutes | success |
+| [52876394974](52876394974.md) | Server: status | 2026-12-31 01:10 UTC, 1 minute | success |
+| [52877564074](52877564074.md) | Server: status | 2026-12-31 01:19 UTC, 1 minute | success |
+| [52877713785](52877713785.md) | Server: verify 2026-12-31T00:00Z | 2026-12-31 01:20 UTC, 31 minutes | success |
+| [52877836623](52877836623.md) | Chaos test | 2026-12-31 01:21 UTC, 36 minutes | success |
+| [52881364102](52881364102.md) | Server: verify 2026-12-31T00:35Z | 2026-12-31 01:52 UTC, 40 minutes | success |
+| [52881953207](52881953207.md) | Server: verify 2026-12-31T01:10Z | 2026-12-31 02:33 UTC, 43 minutes | success |
+| [52985874529](52985874529.md) | Server: verify | 2026-12-31 15:07 UTC, 1 minute | success |
+| [52985895052](52985895052.md) | Server: measure 2026-12-30T23:30Z 2 | 2026-12-31 15:08 UTC, 1 minute | success |
+| [52987720932](52987720932.md) | Server: data | 2026-12-31 15:13 UTC, 13 minutes | success |
