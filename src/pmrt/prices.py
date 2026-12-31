@@ -11,7 +11,8 @@ The Server workflow's ``data`` runs it (infra/vm/data.sh). It prints counts, and
 
 A bucket's point is the first price Polymarket saw in those 12 hours, and it sees one when a book
 changes. So a book that stood still has no point, and one that stood still for a while after the mark
-has the price of its first change. That's what a price that differs is compared with next.
+has the price of its first change. That's what a price that differs is compared with next, and then with
+every price the book had later in those 12 hours: how many minutes in was it the one Polymarket has?
 
 The points come late: on 2026-12-28 at 20:41 UTC the newest ones were from the day before at 12:00. So
 without ``--at`` it goes back until it finds a time that Polymarket has.
@@ -28,6 +29,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from statistics import median
 from typing import Any
 
 import orjson
@@ -44,6 +46,7 @@ EACH = 250  # books of each kind
 AT_ONCE, PAUSE_S = 4, 0.8  # five requests a second, like the first project
 
 Row = dict[str, Any]
+Changes = list[tuple[float, int]]  # minutes after the mark, and the price from then on
 History = Callable[[str], list[dict[str, Any]] | None]
 
 
@@ -58,18 +61,20 @@ def books(clickhouse: ClickHouseHttp, at_s: int, each: int) -> list[Row]:
     return [orjson.loads(line) for line in text.splitlines() if line]
 
 
-def first_changes(clickhouse: ClickHouseHttp, assets: list[str], at_s: int) -> dict[str, int]:
-    """The price each book had after its first change in the 12 hours that began then."""
+def changes(clickhouse: ClickHouseHttp, assets: list[str], at_s: int) -> dict[str, Changes]:
+    """The prices each book had in the 12 hours that began then, and from how many minutes in."""
     if not assets:
         return {}
     wanted = ", ".join(f"'{asset}'" for asset in assets)
     text = clickhouse.query(
-        "SELECT asset_id AS asset, argMin((bid, ask), (ts, seq)) AS top FROM pm.tob "  # noqa: S608
+        f"SELECT asset_id AS asset, (ts - {at_s * 1000}) / 60000 AS minutes, bid, ask FROM pm.tob "  # noqa: S608
         f"WHERE asset_id IN ({wanted}) AND ts >= {at_s * 1000} AND ts < {(at_s + BUCKET_S) * 1000} "
-        "GROUP BY asset_id FORMAT JSONEachRow"
+        "ORDER BY asset_id, ts, seq FORMAT JSONEachRow"
     )
-    rows = [orjson.loads(line) for line in text.splitlines() if line]
-    return {row["asset"]: middle(*row["top"]) for row in rows}
+    found: dict[str, Changes] = defaultdict(list)
+    for row in (orjson.loads(line) for line in text.splitlines() if line):
+        found[row["asset"]].append((row["minutes"], middle(row["bid"], row["ask"])))
+    return dict(found)
 
 
 def middle(bid: int | None, ask: int | None) -> int:
@@ -94,9 +99,22 @@ def point(points: list[dict[str, Any]] | None, at_s: int) -> int | None:
     return None
 
 
-def compare(rows: list[Row], points: dict[str, int | None], later: dict[str, int]) -> dict[str, Counter[str]]:
-    """Per kind, how the store's price and Polymarket's compare."""
+def why(theirs: int, changed: Changes) -> tuple[str, float]:
+    """Why a price differs: it's the one after the book's first change, or a later one, and after how
+    many minutes."""
+    for n, (minutes, price) in enumerate(changed):
+        if abs(theirs - price) <= CENT:
+            return ("later" if n else "first change"), minutes
+    return "other", 0
+
+
+def compare(
+    rows: list[Row], points: dict[str, int | None], changed: dict[str, Changes]
+) -> tuple[dict[str, Counter[str]], list[float]]:
+    """Per kind, how the store's price and Polymarket's compare. And for the ones that are a later price,
+    how many minutes after the mark the book had it."""
     found: dict[str, Counter[str]] = defaultdict(Counter)
+    minutes = []
     for row in rows:
         kind = soccer.KINDS.get(row["kind"], "match winners")
         theirs, ours = points.get(row["asset"]), row["price"]
@@ -107,16 +125,17 @@ def compare(rows: list[Row], points: dict[str, int | None], later: dict[str, int
         found[kind]["nobody bids"] += row["bid"] is None
         if abs(theirs - ours) <= CENT:
             found[kind]["within a cent"] += 1
-        elif row["asset"] in later and abs(theirs - later[row["asset"]]) <= CENT:
-            found[kind]["first change"] += 1
-        else:
-            found[kind]["other"] += 1
-    return found
+            continue
+        reason, after = why(theirs, changed.get(row["asset"], []))
+        found[kind][reason] += 1
+        if reason == "later":
+            minutes.append(after)
+    return found, minutes
 
 
 def table(found: dict[str, Counter[str]]) -> list[str]:
-    columns = ("compared", "nobody bids", "within a cent", "%", "first change", "other", "no price")
-    line = "{:<18} {:>9} {:>12} {:>14} {:>6} {:>13} {:>6} {:>9}"
+    columns = ("compared", "nobody bids", "within a cent", "%", "first change", "later", "other", "no price")
+    line = "{:<18} {:>9} {:>12} {:>14} {:>6} {:>13} {:>6} {:>6} {:>9}"
     lines = [line.format("kind", *columns)]
     everything: Counter[str] = sum(found.values(), Counter())
     kinds = [(kind, found.get(kind, Counter())) for kind in (*soccer.KINDS.values(), "match winners")]
@@ -174,7 +193,10 @@ def main(argv: list[str] | None = None, ask: History = history) -> int:
         and points[row["asset"]] is not None
         and abs(points[row["asset"]] - row["price"]) > CENT
     ]
-    print("\n".join(table(compare(rows, points, first_changes(clickhouse, differ, at_s)))))
+    found, minutes = compare(rows, points, changes(clickhouse, differ, at_s))
+    print("\n".join(table(found)))
+    if minutes:
+        print(f"later: {median(minutes):.1f} minutes in at the middle one, {max(minutes):.1f} at most")
     return 0
 
 

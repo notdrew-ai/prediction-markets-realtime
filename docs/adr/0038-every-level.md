@@ -26,7 +26,9 @@ both should be the same book. The normalizer loaded the new one over its own wit
 - **In half an hour of live data** with two lanes, while the chaos test broke everything in turn, 46,735 whole books
   came with the number that the rebuilt one was at. All of them were the same on every level. So were the best
   prices, on 14,814,228 of 14,814,228 messages ([52367075343](../../measurements/runs/52367075343.md)).
-- **On the server** it's counted all the time, and `measure` shows it for any window.
+- **On the server** it's counted all the time, and `measure` shows it for any window. In the 24 hours from
+  December 29 at 21:00 UTC all 1,244,278 whole books were the same on every level, and so were the best prices,
+  1,238,501,312 times ([52862053740](../../measurements/runs/52862053740.md)).
 
 ## Consequences
 - A book that Polymarket never sends again after subscribing isn't compared. Those are the ones nobody trades.

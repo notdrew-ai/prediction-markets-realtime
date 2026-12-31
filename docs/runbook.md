@@ -204,8 +204,9 @@ example too many tokens on one connection).
 
 ## DeadLetters
 
-Messages were set aside in `pm.dlq.v1`: frames the normalizer couldn't read, or rows
-ClickHouse rejected. Usually a change in Polymarket's message format (schema drift).
+Messages were set aside in `pm.dlq.v1`: frames the normalizer couldn't read (`NormalizerDeadLetters`),
+or rows ClickHouse rejected (`SinkDeadLetters`). Usually a change in Polymarket's message format
+(schema drift).
 
 - Read a few: `rpk topic consume pm.dlq.v1 -n 5` (inside the redpanda container, with the
   SASL options from `.env`). The headers say where each came from.
@@ -242,9 +243,9 @@ measured rate). Derived topics are kept 12 hours.
 
 ## ClickHouseTooManyParts
 
-A partition has more than 300 active parts (warning), or ClickHouse refused inserts
-(critical). Merges aren't keeping up: too many small inserts, or the host is short of CPU
-or disk.
+A partition has more than 300 active parts (`ClickHouseTooManyParts`, a warning), or ClickHouse refused
+inserts because of them (`ClickHouseInsertsRejected`, critical). Merges aren't keeping up: too many small
+inserts, or the host is short of CPU or disk.
 
 - `SELECT table, partition, count() FROM system.parts WHERE active GROUP BY table, partition ORDER BY 3 DESC LIMIT 5`.
 - Bigger sink batches, or less load on the host, let merges catch up.
@@ -270,7 +271,7 @@ To see which, and why:
 ## DiskSpace
 
 The host's disk is more than 70% full (warning) or 85% (critical), or Redpanda reports
-its disk low. Retention is set to fit 200 GB (ADR 0020): ClickHouse TTLs (top of book 21
+its disk low (`RedpandaDiskSpace`). Retention is set to fit 200 GB (ADR 0020): ClickHouse TTLs (top of book 21
 days, depth 30, 15-minute books 14), the raw topic 6 hours or 40 GiB, derived topics 12
 hours. The tables kept for good (hourly liquidity, trades, books before markets end) grow
 slowly.
@@ -294,7 +295,9 @@ server, but only there: if its disk dies now, everything since the last backup d
   write to the bucket. Make a new one and run `infra/vm/backups.sh`
   ([infra/README.md](../infra/README.md#backups)).
 - **A cap was exceeded:** Backblaze's first 10 GB are free, and without a card on file it takes no
-  more. The dashboard's Backups row shows how much there is.
+  more. This account has had a card since 2026-12-29, and a cap of $1 a day, far more than the backups
+  need. So look under Caps & Alerts whether the cap is still there, and whether the card was refused.
+  The dashboard's Backups row shows how much there is.
 - **`NOT_ENOUGH_SPACE`:** ClickHouse writes each backup to its own disk first, so it needs room for
   one more full copy of the kept tables, and for a moment another to compare it with.
 - Take one now, and see what it says: `docker compose exec backup python -m pmrt.backup now`.
@@ -317,10 +320,10 @@ up (top of book, per-minute depth, 15-minute books), are gone with the disk.
 Then run `infra/vm/missing-results.sh`: capture asks what the markets paid that closed since that
 backup.
 
-A free Backblaze account hands out 1 GB a day. If the week's full backup and the newest daily one
-are more than that together (Buckets says how big it all is), the download is refused halfway with
-`AccessDenied`. Before restoring, add a card to the account, and raise the download cap under Caps
-& Alerts.
+Backblaze hands out as much a day as the download cap under Caps & Alerts allows. Since 2026-12-29
+that's $1, about 100 GB. Without a card it's 1 GB: if the week's full backup and the newest daily one
+are more than that together, the download is refused halfway with `AccessDenied`. So on a new account,
+add a card and raise that cap before restoring.
 
 To see that it works before you need it, run the **Server** workflow's `restore-drill`: it does the
 same into an empty, throwaway ClickHouse next to the real one, and prints each table's rows.

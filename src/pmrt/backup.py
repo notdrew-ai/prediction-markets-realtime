@@ -294,9 +294,10 @@ class Backups:
             self._remove(old.name)
         return backup
 
-    def restore(self) -> tuple[Backup, Tables]:
+    def restore(self) -> tuple[Backup, Tables, int]:
         """The newest backup back into ``pm``, after comparing it with its description. Rows
-        that are there already stay: the tables keep one of each."""
+        that are there already stay: the tables keep one of each. Also what's in ``pm`` then, and
+        how many bytes had to come from the bucket."""
         backups = self.store.backups()
         if not backups:
             raise BackupError("there's no complete backup to restore")
@@ -304,14 +305,16 @@ class Backups:
         needed = [b for b in backups if b.name in (backup.base, backup.name)]
         if len(needed) != (2 if backup.base else 1):
             raise BackupError(f"{backup.name} adds to {backup.base}, which isn't in the bucket")
+        downloaded = 0
         for one in needed:
             if not self._file(one.name).exists():
                 self.store.download(one, self._file(one.name))
+                downloaded += self._file(one.name).stat().st_size
         apply_schema(self.clickhouse)
         with self._restored(backup):
             for table in KEPT:
                 self.clickhouse.query(f"ALTER TABLE pm.{table} ATTACH PARTITION ALL FROM {SCRATCH}.{table}")
-        return backup, self.count("pm")
+        return backup, self.count("pm"), downloaded
 
     def _file(self, name: str) -> Path:
         return self.local / f"{name}.zip"
@@ -486,10 +489,10 @@ def connect(**options: Any) -> Backups | None:
     return Backups(clickhouse, store, Path(os.environ.get("BACKUP_LOCAL", LOCAL)), **options)
 
 
-def print_restored(backup: Backup, now: Tables) -> bool:
+def print_restored(backup: Backup, now: Tables, downloaded: int) -> bool:
     """One line per table, and whether everything in the backup is there again."""
     kind = "a day's changes, on top of the week's full one" if backup.base else "a full one"
-    print(f"Restored the backup of {utc(backup.taken)} ({kind}).")
+    print(f"Restored the backup of {utc(backup.taken)} ({kind}), {downloaded / 1e6:,.1f} MB from the bucket.")
     print(f"{'table':<18}{'rows backed up':>15}{'rows there now':>15}")
     for table, (rows, fingerprint) in backup.tables.items():
         found = now[table][0]

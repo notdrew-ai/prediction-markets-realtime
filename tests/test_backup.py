@@ -103,7 +103,7 @@ class FakeStore:
     def download(self, backup: b.Backup, file: Path) -> None:
         self.downloaded.append(backup.name)
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.touch()
+        file.write_bytes(b"-" * backup.bytes)
 
     def add(self, backup: b.Backup) -> None:
         self.complete[backup.name] = backup
@@ -294,16 +294,15 @@ def test_a_stop_cancels_the_backup_in_clickhouse(backups):
 
 
 def test_a_restore_compares_first_then_adds_to_whats_there(backups):
-    base = full(0, tables=same(10))
-    newest = daily(1, base, tables=same(12))
+    base = full(0, tables=same(10), bytes=70)
+    newest = daily(1, base, tables=same(12), bytes=5)
     store, clickhouse = FakeStore(base, newest), FakeClickHouse(live=12)
-    backup, now = backups(clickhouse, store, on_disk=False).restore()
-    assert (backup, now) == (newest, same(12)) and store.downloaded == [base.name, newest.name]
+    assert backups(clickhouse, store, on_disk=False).restore() == (newest, same(12), 75)
+    assert store.downloaded == [base.name, newest.name]
     assert clickhouse.index("CREATE DATABASE IF NOT EXISTS pm") < clickhouse.index("RESTORE")
     assert clickhouse.index("RESTORE") < clickhouse.index("ALTER TABLE pm.trades ATTACH PARTITION ALL")
     # What's on the disk isn't downloaded again
-    backups(clickhouse, store, on_disk=False).restore()
-    assert len(store.downloaded) == 2
+    assert backups(clickhouse, store, on_disk=False).restore()[2] == 0 and len(store.downloaded) == 2
     with pytest.raises(b.BackupError, match="no complete backup"):
         backups(clickhouse, FakeStore()).restore()
     with pytest.raises(b.BackupError, match=f"adds to {base.name}, which isn't in the bucket"):
@@ -312,12 +311,13 @@ def test_a_restore_compares_first_then_adds_to_whats_there(backups):
 
 def test_the_restores_report_says_what_is_the_same(capsys):
     backup = full(0, tables=same(10))
-    assert b.print_restored(backup, same(10))
-    assert "Every table is the same" in capsys.readouterr().out
-    assert b.print_restored(backup, same(10) | {"trades": (12, 5)})
+    assert b.print_restored(backup, same(10), 1_234_567_890)
+    said = capsys.readouterr().out
+    assert "Every table is the same" in said and "(a full one), 1,234.6 MB from the bucket." in said
+    assert b.print_restored(backup, same(10) | {"trades": (12, 5)}, 0)
     said = capsys.readouterr().out
     assert "rows of this server's own" in said and "Every table is the same" not in said
-    assert not b.print_restored(backup, same(10) | {"trades": (9, 5)})
+    assert not b.print_restored(backup, same(10) | {"trades": (9, 5)}, 0)
     assert "ROWS MISSING" in capsys.readouterr().out
 
 

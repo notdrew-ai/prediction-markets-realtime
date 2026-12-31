@@ -15,8 +15,10 @@ off in the service (on in the check tool). Capture doesn't parse at all.
 ## Why
 - Profiling a replay of live data took the normalizer from 52 µs a record
   ([50427894099](../../measurements/runs/50427894099.md)), or 68 on a slower runner ([50421655206](../../measurements/runs/50421655206.md)), to 28. At
-  14,000 records a second it kept up: event to stored p50 0.70 s, p99 1.37 s
-  ([50430117746](../../measurements/runs/50430117746.md)).
+  14,000 records a second it kept up: on a GitHub runner, from Polymarket's own time until a row was stored took p50
+  0.70 s and p99 1.37 s ([50430117746](../../measurements/runs/50430117746.md)). On the server it's 0.89 and 7.06 s, over
+  53 hours in December ([52766956116](../../measurements/runs/52766956116.md)). There 1.6% of the updates took over 5 s,
+  and 1.2% were that late already when they arrived.
 - A second round took another 19% off the whole service, on the same machine: 31.6 to 25.6 µs
   a record at 4,500 a second, 29.7 to 24.1 at 9,000
   ([51205257590](../../measurements/runs/51205257590.md),

@@ -326,35 +326,38 @@ OVERVIEW = [
                     SQL(
                         """
 SELECT
-    day AS Day,
-    lane AS Lane,
-    minutes_streaming AS `Minutes with data`,
-    gaps AS Gaps,
-    gap_seconds AS `Gap seconds`,
-    unsynced_share AS `Books out of date`,
-    frames AS Frames,
-    tob_rows AS `Top of book`,
-    trades_rows AS Trades,
-    depth_1m_rows AS `Depth, 1 min`,
-    books_15m_rows AS `Books, 15 min`,
-    liquidity_1h_rows AS `Liquidity, 1 h`
-FROM pm.coverage_daily FINAL
-ORDER BY day DESC, lane
+    l.day AS Day,
+    l.lane AS Lane,
+    l.out_of_date AS `Books out of date`,
+    l.seconds_down AS `Seconds with nothing`,
+    c.gaps AS `Connections cut`,
+    l.cut_behind AS `Cut for being behind`,
+    l.late AS `Updates over 5 s late`,
+    c.frames AS Frames,
+    c.tob_rows AS `Top of book`,
+    c.trades_rows AS Trades,
+    c.depth_1m_rows AS `Depth, 1 min`,
+    c.books_15m_rows AS `Books, 15 min`,
+    c.liquidity_1h_rows AS `Liquidity, 1 h`
+FROM pm.lost_time AS l
+LEFT JOIN (SELECT * FROM pm.coverage_daily FINAL) AS c ON c.day = l.day AND c.lane = l.lane
+ORDER BY Day DESC, Lane
 LIMIT 28
 """,
                         table=True,
                     )
                 ],
-                "Each day (UTC), counted again every hour. A whole day has 1,440 minutes. A gap is one "
-                "connection closing and coming back, and its seconds add up over connections. Books out of "
-                "date: the share of all books, minute by minute. Then the rows stored in each table",
+                "Each day (UTC). Books out of date: for how much of it a book wasn't followed, on average "
+                "(the seconds connections were cut, of all that they had). Seconds with nothing: every "
+                "connection was down at once. Then the rows stored in each table, counted again every hour",
                 kind="table",
                 width=24,
                 height=9,
                 columns={
                     "Lane": {"custom.width": 60},
-                    "Gap seconds": {"decimals": 0},
                     "Books out of date": {"unit": "percentunit", "decimals": 3},
+                    "Seconds with nothing": {"decimals": 0},
+                    "Updates over 5 s late": {"unit": "percentunit", "decimals": 2},
                 },
                 datasource=CLICKHOUSE,
             ),

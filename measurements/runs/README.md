@@ -45,6 +45,7 @@ What each run that the docs link to printed ([ADR 0030](../../docs/adr/0030-what
 | [51231681069](51231681069.md) | Chaos test | 2026-12-23 02:49 UTC, 32 minutes | success |
 | [51250516803](51250516803.md) | Server: measure 2026-12-22T23:48Z 3 | 2026-12-23 14:25 UTC, 1 minute | success |
 | [51250535681](51250535681.md) | Server: measure 2026-12-23T02:49Z 2 | 2026-12-23 14:28 UTC, 1 minute | success |
+| [51360432599](51360432599.md) | Server: restore-drill | 2026-12-23 14:55 UTC, 1 minute | failure |
 | [51364727420](51364727420.md) | Server: drill | 2026-12-23 15:09 UTC, 7 minutes | success |
 | [51369426294](51369426294.md) | Scratch (CPU per frame, before and after) | 2026-12-23 15:30 UTC, 14 minutes | success |
 | [51371998148](51371998148.md) | Server: restore-drill | 2026-12-23 15:49 UTC, 1 minute | success |
@@ -96,13 +97,26 @@ What each run that the docs link to printed ([ADR 0030](../../docs/adr/0030-what
 | [52346828825](52346828825.md) | Scratch (what the price in the history is) | 2026-12-28 17:23 UTC, 4 minutes | success |
 | [52352085768](52352085768.md) | Scratch (load test, soccer's totals and spreads) | 2026-12-28 17:53 UTC, 108 minutes | success |
 | [52355390859](52355390859.md) | Scratch (what soccer lists of totals and spreads) | 2026-12-28 18:12 UTC, 5 minutes | success |
+| [52361503439](52361503439.md) | Scratch (markets that closed with $1,000) | 2026-12-28 18:47 UTC, 2 minutes | success |
 | [52363717995](52363717995.md) | How empty soccer's order books are | 2026-12-28 18:59 UTC, 2 minutes | success |
 | [52367075343](52367075343.md) | Chaos test | 2026-12-28 19:18 UTC, 31 minutes | success |
 | [52372858736](52372858736.md) | Chaos test | 2026-12-28 19:52 UTC, 34 minutes | failure |
+| [52380061264](52380061264.md) | Server: data | 2026-12-28 20:34 UTC, 3 minutes | success |
 | [52381011625](52381011625.md) | Scratch (what the broker loses when it's killed) | 2026-12-28 20:39 UTC, 6 minutes | success |
 | [52382748942](52382748942.md) | Chaos test | 2026-12-28 20:49 UTC, 34 minutes | success |
 | [52382752324](52382752324.md) | Chaos test | 2026-12-28 20:49 UTC, 36 minutes | success |
+| [52397409735](52397409735.md) | Scratch (what the broker loses when it's killed) | 2026-12-28 22:17 UTC, 6 minutes | success |
+| [52606489133](52606489133.md) | Server: measure 2026-12-28T20:25Z 24 | 2026-12-29 20:29 UTC, 1 minute | success |
+| [52607719385](52607719385.md) | Server: profile network | 2026-12-29 20:31 UTC, 1 minute | success |
+| [52615708075](52615708075.md) | Server: measure 2026-12-29T20:45Z 1 | 2026-12-29 21:19 UTC, 1 minute | success |
 | [52622696872](52622696872.md) | Scratch (how other sports' markets are named) | 2026-12-29 21:58 UTC, 4 minutes | success |
+| [52766530425](52766530425.md) | Server: status | 2026-12-30 14:09 UTC, 1 minute | success |
+| [52766551346](52766551346.md) | Server: verify | 2026-12-30 14:09 UTC, 1 minute | success |
+| [52766956116](52766956116.md) | Server: measure 2026-12-26T00:00Z 53 | 2026-12-30 14:13 UTC, 2 minutes | success |
 | [52766979760](52766979760.md) | Server: measure 2026-12-23T00:00Z 144 | 2026-12-30 14:16 UTC, 5 minutes | success |
 | [52769029788](52769029788.md) | Server: measure 2026-12-29T00:00Z 24 | 2026-12-30 14:22 UTC, 1 minute | success |
+| [52769449905](52769449905.md) | Server: profile network | 2026-12-30 14:25 UTC, 1 minute | success |
 | [52780723117](52780723117.md) | Which registry answers for the broker's image | 2026-12-30 15:27 UTC, 4 minutes | success |
+| [52786606652](52786606652.md) | Live pipeline smoke test | 2026-12-30 16:00 UTC, 21 minutes | success |
+| [52862053740](52862053740.md) | Server: measure 2026-12-29T21:00Z 24 | 2026-12-30 23:29 UTC, 1 minute | success |
+| [52862997594](52862997594.md) | Server: data | 2026-12-30 23:34 UTC, 10 minutes | success |

@@ -1,6 +1,6 @@
 # 0022. How complete each day is, counted from the data itself
 
-- **Status:** accepted
+- **Status:** accepted; how lost time is counted is in [ADR 0039](0039-lost-time.md) now
 - **Date:** 2026-12-23
 
 ## Context
@@ -14,10 +14,11 @@ short of rows. Prometheus knows more, but it forgets after 15 days and isn't nex
   out of date (their connection closed, no new snapshot yet). A minute without frames has no
   row. It comes from the raw topic like every other table, so the replay check covers it.
 - **`pm.coverage_daily`:** ClickHouse adds it up every hour, for today and yesterday, per lane:
-  minutes with data (of 1,440), gaps and their seconds from `pm.gaps`, the share of books out
-  of date, and the rows stored in each table. It runs on one thread, since it goes over two
-  days of rows on a host that's short of CPU. Both tables are kept for good; together they
-  grow by about 3,000 small rows a day.
+  the frames, the gaps that began that day, and the rows stored in each table. It runs on one thread,
+  since it goes over two days of rows on a host that's short of CPU. Both tables are kept for good;
+  together they grow by about 3,000 small rows a day.
+- **How much of a day was lost** is counted from `pm.gaps` ([ADR 0039](0039-lost-time.md)). At first it was
+  counted by the minute, which hid most of it.
 - **A gap starts with the last thing the connection received,** a frame or the answer to a
   `PING`, which capture's `closed` record says. Capture gives up on a silent connection only
   after half a minute, and gaps used to start there: the chaos test's network cut of 60 s was
@@ -38,26 +39,24 @@ short of rows. Prometheus knows more, but it forgets after 15 days and isn't nex
   them got lost on the way, and the bytes that have arrived and wait for capture. If updates are late
   and neither is high, the delay is Polymarket's.
 - **On the overview dashboard,** the last two weeks of it. And in public, when it's needed: an
-  approved `data` run of the Server workflow prints the last week, next to the same gaps
-  counted again from `pm.gaps` ([ADR 0018](0018-approved-deploys.md)).
+  approved `data` run of the Server workflow prints it ([ADR 0018](0018-approved-deploys.md)).
 - **Rows are counted per lane from the market,** not from a lane column in the big tables: a
   market's lane is the CRC-32 of its id modulo the lanes, in ClickHouse as in Python.
 
 ## What it shows
-The first days on the server ([52313990294](../../measurements/runs/52313990294.md)), lane 0 and lane 1:
+The days so far are in [ADR 0039](0039-lost-time.md). *Corrected on 2026-12-30:* here was a table that said the
+books were out of date for 0.006 to 0.023% of December 26 and 27, and that both days had data in all of their
+1,440 minutes. And it said that each day's gaps equal the ones in `pm.gaps`, as if that were a check. They're
+counted from that table, so they always will. The check is the daily one, which replays what came in
+([ADR 0037](0037-the-daily-check.md)).
 
-| Day (UTC) | Minutes with data, of 1,440 | Gaps | Books out of date |
-| --- | --- | --- | --- |
-| 12-23, not from its start | 1,266 and 1,266 | 627 and 600 | 0.667 and 0.656% |
-| 12-24 | 1,440 and 1,440 | 216 and 219 | 0.164 and 0.167% |
-| 12-25 | 1,439 and 1,439 | 181 and 180 | 0.340 and 0.344% |
-| 12-26 | 1,440 and 1,440 | 43 and 43 | 0.006 and 0.009% |
-| 12-27 | 1,440 and 1,440 | 227 and 219 | 0.017 and 0.023% |
-
-On every one of these days the gaps and their seconds equal the ones listed in `pm.gaps`. The first
-three days had deploys, and each restarts capture, which cuts every connection for about 38 seconds. On
-the last two there was only the server's own restart for security updates. What's left are connections
-that Polymarket's side or the network cuts, usually for 1.7 seconds.
+**When `packets not read` happened.** It means that capture was too slow, so each one needs a reason. From December 23
+to 28 there were 8 ([52766979760](../../measurements/runs/52766979760.md)). Seven came in the same second, 13:35:31 UTC on December 25,
+while the provider was moving the server to another machine ([ADR 0016](0016-paid-vps.md)). The eighth was at 03:05
+UTC on December 27, an evening with 3.4 of the 6 cores on average and 2.2 at worst
+([52180230515](../../measurements/runs/52180230515.md)). On December 29 five more came between 19:01 and 20:04 UTC
+([52769029788](../../measurements/runs/52769029788.md)), when it was 2.7 to 2.9 ([52769449905](../../measurements/runs/52769449905.md)). So capture is only
+too slow when the server doesn't get its CPU time.
 
 ## Alternatives
 - **Counting in the normalizer only:** it knows what it published, not what was stored.
@@ -67,8 +66,6 @@ that Polymarket's side or the network cuts, usually for 1.7 seconds.
 
 ## Consequences
 - A gap counts on the day it began, even if it ended the next one.
-- The books of a connection that went silent count as out of date only from when capture gives
-  up on it, up to 40 s later. The gap itself has the right start.
 - "Rows stored" counts rows as they are, so rows delivered twice after a crash count twice
   until ClickHouse merges them. The replay check is what proves there are no duplicates.
 - To leave incomplete hours out of an analysis, join on `pm.coverage_1m` (the lane) or on

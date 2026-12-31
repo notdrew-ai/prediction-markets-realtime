@@ -56,6 +56,23 @@ minutes each, from ten minutes after the markets were added
 - A listing takes 2.8 minutes, where it took 1.4. So capture counts the five minutes between two of them from the
   start of the first now, and a stop doesn't wait until one is done.
 
+## On the server
+*Added on 2026-12-30.* Live since 2026-12-28 at 20:20 UTC. A quarter of an hour later the store had a book of every one of the
+7,326 markets of these kinds that Polymarket listed for the next 6 days, in 206 matches, and of all 696 match winners
+([52380061264](../../measurements/runs/52380061264.md)).
+
+In the first 24 hours ([52606489133](../../measurements/runs/52606489133.md)) no frame was dropped, and at least 7.7 GB
+of memory stayed free. The goal, 99% of what comes in with all its rows in the broker within 5 s, held in one lane
+and not in the other: 4.9 and 5.7 s. These markets aren't the reason. The services used as much CPU as on the weekend
+before, and for the first eleven and a half hours, with all of these markets, the platform was at its fastest
+([52607719385](../../measurements/runs/52607719385.md), half hour by half hour). Then the provider gave the server 2.5
+to 3.2 of its 6 cores, on the day it restarted all of its machines ([ADR 0016](0016-paid-vps.md)). Looking less far
+ahead wouldn't have helped, so it stays at 8 days.
+
+The 24 hours from December 29 at 21:00 UTC met the goal in both lanes: 3.8 and 4.1 s, although the provider restarted
+the server in the middle of them ([52862053740](../../measurements/runs/52862053740.md)). Nothing was dropped, and at
+least 6.1 GB of memory stayed free.
+
 ## Alternatives
 - **Exact scores too:** over the year they missed most, by 37 points. But a week before kickoff hardly any
   is priced 40-50% now: 26 of the 2,035 that were 5 to 7 days out

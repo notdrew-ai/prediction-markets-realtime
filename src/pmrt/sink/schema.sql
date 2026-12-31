@@ -293,10 +293,11 @@ ALTER TABLE pm.coverage_1m
     ADD COLUMN IF NOT EXISTS updates_late UInt32 CODEC(ZSTD(1)) AFTER updates,
     ADD COLUMN IF NOT EXISTS connections UInt16 CODEC(ZSTD(1)) AFTER books_unsynced;
 
--- How complete each day (UTC) is, per lane: what to check before trusting a time window.
--- minutes_streaming is out of 1,440. A gap is a connection that closed and came back, on the
--- day it closed (pm.gaps has each one). unsynced_share: of all books, minute by minute, how
--- many were out of date. Then the rows each table holds for the lane's markets.
+-- What each lane received and stored on each day (UTC), counted while the tables still have it: the
+-- frames, the gaps that began on it (pm.gaps has each one), and the rows each table holds for the
+-- lane's markets. How much of the day was lost is in pm.lost_time. minutes_streaming (with at least
+-- one frame) and unsynced_share (of all books, how many were out of date at the end of a minute) said
+-- it before, and said too little: a restart of 110 seconds left no trace in either.
 CREATE TABLE IF NOT EXISTS pm.coverage_daily
 (
     day Date,
@@ -394,8 +395,107 @@ LEFT JOIN closed AS c ON c.day = m.day AND c.lane = m.lane
 LEFT JOIN rows AS r ON r.day = m.day AND r.lane = m.lane
 SETTINGS max_threads = 1;
 
+-- How much of each day (UTC) each lane lost: what to check before trusting a time window. Counted
+-- from pm.gaps, which has every time a connection was cut, from the last thing it received until it was
+-- subscribed again. A view, so when the way to count changes, so does every day there has been.
+--   seconds       of the day, since the lane's first minute and until now
+--   connections   how many it had, on average
+--   seconds_lost  on all its connections together
+--   out_of_date   those, as a share of all the seconds of all connections: for how much of the day
+--                 a book wasn't followed, on average
+--   seconds_down  with every connection down at once, so the lane got nothing
+--   cut_behind    connections cut because they had fallen so far behind that the answer to a PING was
+--                 stuck in line behind old data
+--   late          the share of price changes that came over 5 seconds after Polymarket's own time
+CREATE OR REPLACE VIEW pm.lost_time AS
+WITH
+    -- What only Prometheus counted, for 15 days, until pm.coverage_1m had it
+    CAST([
+        ('2026-12-23', 0, 33.9, 32, 0.03582), ('2026-12-23', 1, 34.2, 33, 0.02664),
+        ('2026-12-24', 0, 34.9, 34, 0.05297), ('2026-12-24', 1, 35.0, 35, 0.05811),
+        ('2026-12-25', 0, 35.0, 35, 0.00537), ('2026-12-25', 1, 35.0, 35, 0.00717),
+        ('2026-12-26', 0, 35.3, 35, 0.00551), ('2026-12-26', 1, 35.8, 35, 0.00494),
+        ('2026-12-27', 0, 36.0, 36, 0.02342), ('2026-12-27', 1, 37.0, 37, 0.01853),
+        ('2026-12-28', 0, 38.3, 36, 0.00401), ('2026-12-28', 1, 39.2, 37, 0.00179),
+        ('2026-12-29', 0, 52.6, 52, 0.06694), ('2026-12-29', 1, 53.1, 52, 0.06253)
+    ], 'Array(Tuple(day Date, lane UInt8, connections Float64, fewest UInt16, late Float64))') AS from_prometheus,
+    minutes AS (SELECT * FROM pm.coverage_1m FINAL WHERE frames > 0),
+    days AS
+    (
+        SELECT
+            toDate(fromUnixTimestamp64Milli(m.minute, 'UTC')) AS day,
+            m.lane AS lane,
+            greatest(toInt64(day) * 86400000, any(f.first)) AS since,
+            least((toInt64(day) + 1) * 86400000, toUnixTimestamp64Milli(now64(3))) AS until,
+            avgIf(m.connections, m.connections > 0) AS counted,
+            minIf(m.connections, m.connections > 0) AS counted_least,
+            sum(m.updates_late) / nullIf(sum(m.updates), 0) AS counted_late,
+            arrayFirst(d -> d.day = day AND d.lane = lane, from_prometheus) AS known,
+            if(known.connections > 0, known.connections, counted) AS connections,
+            if(known.connections > 0, known.fewest, counted_least) AS fewest,
+            if(known.connections > 0, known.late, counted_late) AS late
+        FROM minutes AS m
+        INNER JOIN (SELECT lane, min(minute) AS first FROM minutes GROUP BY lane) AS f ON f.lane = m.lane
+        GROUP BY day, lane
+    ),
+    cut AS -- each gap, once for every day it's a part of
+    (
+        SELECT
+            d.day AS day, d.lane AS lane, d.fewest AS fewest,
+            greatest(g.closed, d.since) AS first, least(g.back, d.until) AS last,
+            g.behind AND g.closed >= d.since AS counts_as_behind
+        FROM
+        (
+            SELECT
+                toUInt8OrZero(extract(assumeNotNull(conn), '^l([0-9]+)c')) AS lane,
+                intDiv(assumeNotNull(from_ns), 1000000) AS closed,
+                intDiv(assumeNotNull(to_ns), 1000000) AS back,
+                ifNull(reason, '') LIKE '%but other frames%' AS behind,
+                toDate(arrayJoin(range(toUInt32(intDiv(closed, 86400000)), toUInt32(intDiv(back, 86400000)) + 1))) AS day
+            FROM pm.gaps FINAL WHERE kind = 'session'
+        ) AS g
+        INNER JOIN days AS d ON d.day = g.day AND d.lane = g.lane
+        WHERE last > first
+    ),
+    lost AS
+    (
+        SELECT day, lane, sum(last - first) / 1000 AS seconds_lost, countIf(counts_as_behind) AS cut_behind
+        FROM cut GROUP BY day, lane
+    ),
+    down AS -- a sweep over when each gap began and ended
+    (
+        SELECT day, lane, sumIf(next - at, down >= greatest(fewest, 1)) / 1000 AS seconds_down
+        FROM
+        (
+            SELECT
+                day, lane, fewest, at,
+                sum(step) OVER (PARTITION BY day, lane ORDER BY at ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS down,
+                leadInFrame(at, 1, at) OVER (PARTITION BY day, lane ORDER BY at ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) AS next
+            FROM
+            (
+                SELECT day, lane, any(fewest) AS fewest, edge.1 AS at, sum(edge.2) AS step
+                FROM cut ARRAY JOIN [(first, 1), (last, -1)] AS edge
+                GROUP BY day, lane, at
+            )
+        )
+        GROUP BY day, lane
+    )
+SELECT
+    d.day AS day,
+    d.lane AS lane,
+    (d.until - d.since) / 1000 AS seconds,
+    d.connections AS connections,
+    l.seconds_lost AS seconds_lost,
+    seconds_lost / (connections * seconds) AS out_of_date,
+    w.seconds_down AS seconds_down,
+    l.cut_behind AS cut_behind,
+    d.late AS late
+FROM days AS d
+LEFT JOIN lost AS l ON l.day = d.day AND l.lane = d.lane
+LEFT JOIN down AS w ON w.day = d.day AND w.lane = d.lane;
+
 -- Each token's 15-minute book from 7, 6 and 3 days and 24 hours before its market's
--- scheduled end, kept for good: books_15m has them for 14 days. (Half of soccer's match
+-- scheduled end, kept for good: books_15m has them for 14 days. (Most of soccer's match
 -- markets are listed less than 7 days before kickoff, so 7 days alone would miss them.)
 CREATE TABLE IF NOT EXISTS pm.books_before_end
 (
