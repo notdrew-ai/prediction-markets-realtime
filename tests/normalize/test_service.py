@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import orjson
 import pytest
@@ -50,6 +51,10 @@ class Raw:
         return None
 
 
+THERE = SimpleNamespace(offset=lambda: 7)  # what the producer hears about a row that the broker has
+NOWHERE = SimpleNamespace(offset=lambda: None)
+
+
 class FakeProducer:
     def __init__(self, *, full_once: bool = False) -> None:
         self.queue: list[dict] = []
@@ -72,10 +77,10 @@ class FakeProducer:
         queued, self.queue = self.queue, []
         for row in queued:
             if row["topic"] == refused:
-                row["on_delivery"]("UNKNOWN_TOPIC_OR_PART", None)
+                row["on_delivery"]("UNKNOWN_TOPIC_OR_PART", NOWHERE)
             else:
                 self.delivered.append(row)
-                row["on_delivery"](None, None)
+                row["on_delivery"](None, THERE)
         return len(queued)
 
     def flush(self, timeout: float = 0) -> int:
@@ -161,7 +166,7 @@ def test_unreadable_frames_go_to_the_dead_letter_topic_with_their_offset():
 
 def test_a_round_gives_the_rows_its_frames_would_one_by_one():
     update = message(2 * S, change("a", 11, "BUY", "0.41", "7", "0.41", "0.42"))
-    frames = [("c0", snap("a", 1 * S), 1 * S), ("c0", update, 2 * S), ("c4", b"{not json", 2 * S)]
+    frames = [("c0", snap("a", 1 * S), 1 * S), ("c0", update, 2 * S), ("c0", b"{not json", 2 * S)]
     frames += [("c0", trade(3 * S), 3 * S), ("c0", trade(3 * S), 3 * S)]  # two fills alike
     alone, together = FakeProducer(), FakeProducer()
     one_by_one, _ = run([Raw(*frame, n) for n, frame in enumerate(frames)], alone)
@@ -213,6 +218,24 @@ def test_offsets_behind_a_row_the_broker_refused_are_never_committed():
     normalizer = Normalizer(consumer, producer, commit_every_s=0)
     with pytest.raises(RuntimeError, match="1 derived rows not delivered; not committing: UNKNOWN_TOPIC"):
         normalizer.run(lambda: not consumer.records)
+    assert not consumer.commits
+
+
+def test_nor_are_they_behind_a_row_that_is_only_said_to_be_there():
+    """librdkafka's issue 5728: refused by a broker that's still starting, and reported as delivered,
+    because a later one was taken. Only the offset is missing."""
+
+    class StillStarting(FakeProducer):
+        def deliver(self, refused: str = "") -> int:
+            queued, self.queue = self.queue, []
+            for row in queued:
+                row["on_delivery"](None, NOWHERE if row is queued[0] else THERE)
+            return len(queued)
+
+    producer = StillStarting()
+    consumer = FakeConsumer(updates(3), producer)
+    with pytest.raises(RuntimeError, match=r"1 derived rows not delivered.*without an offset"):
+        Normalizer(consumer, producer, commit_every_s=0).run(lambda: not consumer.records)
     assert not consumer.commits
 
 

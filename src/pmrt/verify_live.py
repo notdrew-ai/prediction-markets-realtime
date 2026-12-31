@@ -3,7 +3,8 @@
 ``verify_store`` does that for a whole test run. The server's raw topic only goes back 6 hours, so this
 takes 35 minutes of it with the top of an hour in them, so that every table has rows: it starts from a
 checkpoint the normalizer saved before them, replays both lanes, and compares the rows with the ones in
-ClickHouse, table by table. They must be the same rows, none missing and none too many.
+ClickHouse, table by table. They must be the same rows, none missing and none too many. And no record may
+be missing on the way before that: capture numbers them all (ADR 0041).
 
     python -m pmrt.verify_live                              # the service: every day at 08:20 UTC
     python -m pmrt.verify_live --start 2027-01-08T06:55Z    # a window within the last 6 hours, now
@@ -119,8 +120,9 @@ class CheckError(Exception):
     """Why a check couldn't be done, fit for a public log."""
 
 
-def replay(brokers: str, topic: str, saved: dict[str, Any], lane: int, rows: Rows) -> int:
-    """From the checkpoint to a while after the window; returns how many records that was."""
+def replay(brokers: str, topic: str, saved: dict[str, Any], lane: int, rows: Rows) -> tuple[int, int]:
+    """From the checkpoint to a while after the window; returns how many records that was, and how many
+    were missing, by the numbers capture gave them."""
     from confluent_kafka import Consumer, TopicPartition
 
     processor = Processor(rows, lane=lane)
@@ -156,8 +158,8 @@ def replay(brokers: str, topic: str, saved: dict[str, Any], lane: int, rows: Row
                 records += count
                 offset = msg.offset() + 1
                 if received >= until_ns:
-                    return records
-        return records
+                    return records, processor.records_missing
+        return records, processor.records_missing
     finally:
         consumer.close()
 
@@ -201,7 +203,7 @@ def check(
     end_s = start_s + minutes * 60
     if time.time() < end_s + AFTER_S:
         raise CheckError(f"that window is over {AFTER_S // 60} minutes after {utc(end_s)}")
-    rows, records, began = Rows(start_s * 1000, end_s * 1000), 0, time.monotonic()
+    rows, records, missing, began = Rows(start_s * 1000, end_s * 1000), 0, 0, time.monotonic()
     for lane in range(lane_count):
         newest = checkpoints / str(lane) / "normalizer.ckpt.json.gz"
         path = checkpoint.newest_before(newest, start_s - BEFORE_S)
@@ -209,7 +211,8 @@ def check(
         saved = checkpoint.load(path, topic) if path else None
         if saved is None:
             raise CheckError(f"lane {lane} has no checkpoint from before {utc(start_s)}")
-        records += replay(brokers, topic, saved, lane, rows)
+        replayed, lost = replay(brokers, topic, saved, lane, rows)
+        records, missing = records + replayed, missing + lost
     tables = {}
     for table, want in rows.tables().items():
         got = stored(clickhouse, table, rows.start_ms, rows.end_ms)
@@ -223,7 +226,8 @@ def check(
         "finished": int(time.time()),
         "seconds": round(time.monotonic() - began),
         "records": records,
-        "ok": all(table["same"] for table in tables.values()),
+        "missing": missing,
+        "ok": not missing and all(table["same"] for table in tables.values()),
         "tables": tables,
     }
 
@@ -248,7 +252,10 @@ def printed(result: dict[str, Any]) -> list[str]:
             )
             for table, found in result["tables"].items()
         ),
-        "No difference." if result["ok"] else "THE STORE DIFFERS from what was received.",
+        "No difference."
+        if all(found["same"] for found in result["tables"].values())
+        else "THE STORE DIFFERS from what was received.",
+        f"Records that capture sent and that never arrived, by their numbers: {result['missing']:,}",
     ]
 
 
@@ -297,13 +304,16 @@ class Results:
         out = [f"Checked every day at {daily} UTC since {utc(self.since)}"]
         for result in self.all()[-21:]:
             rows = sum(table["implied"] for table in result["tables"].values())
-            wrong = [
+            different = [
                 name.removeprefix("pm.") for name, table in result["tables"].items() if not table["same"]
             ]
+            wrong = [f"DIFFERENT in {', '.join(different)}"] if different else []
+            if missing := result.get("missing"):  # not counted before ADR 0041
+                wrong.append(f"{missing:,} RECORDS NEVER ARRIVED")
             out.append(
                 f"{utc(result['start'])} UTC, {result['minutes']} minutes"
                 f"{'' if result.get('daily') else ' (by hand)'}: {rows:,} rows, "
-                + ("no difference" if result["ok"] else f"DIFFERENT in {', '.join(wrong)}")
+                + (" and ".join(wrong) or "no difference")
             )
         days = self.in_a_row()
         return [*out, f"Days in a row without a difference: {days}"]

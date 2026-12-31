@@ -109,6 +109,7 @@ FORBIDDEN = {
     "HourlyViewsFailing",
     "NormalizerDeadLetters",
     "NormalizerStalled",
+    "RawRecordsMissing",
     "ResultsOverdue",
     "RedpandaDiskSpace",
     "RulesFailing",
