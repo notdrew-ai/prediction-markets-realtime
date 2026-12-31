@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# A new producer sends to partitions that are only just coming up: new ones (many short rounds), and
-# old ones while the broker starts after a kill -9, short of CPU
+# The broker starts after a kill -9 with a long log behind it and little CPU, so that its partitions need
+# a while, and a new producer is already sending to each
 set -uo pipefail
 set -a; source ./.env; set +a
 docker compose up -d --wait --wait-timeout 300 redpanda
-docker update --cpus "${CPUS:-0.3}" pmrt-redpanda-1 >/dev/null
-echo "== new partitions"
-uv run python scratch/race.py "$1" new
-echo "== the broker starts"
-uv run python scratch/race.py "$1" starts
-docker logs pmrt-redpanda-1 2>&1 | grep -cE "Accepting batch from unknown"
+uv run python scratch/race.py "$1" fill
+for cpus in 1.0 0.5 0.3 0.2 0.15 0.1; do
+  echo "== $cpus of a CPU"
+  docker update --cpus "$cpus" pmrt-redpanda-1 >/dev/null
+  timeout 900 uv run python scratch/race.py "$1" starts
+done
+docker logs pmrt-redpanda-1 2>&1 | grep -E "sync timeout" | grep -oE "\{kafka/[^}]*\} \([a-z_.]*\)" | sort | uniq -c | head -20
 docker logs pmrt-redpanda-1 2>&1 | grep -oE "Accepting batch.*first_seq: [0-9]+" | grep -oE "first_seq: [0-9]+" | sort | uniq -c

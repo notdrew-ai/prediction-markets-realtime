@@ -43,7 +43,7 @@ class Sender(threading.Thread):
             if sink.broken or now - began > 120 or (first and now - first > 1.5):
                 break
             time.sleep(0.01)
-        self.left = sink.flush(60)
+        self.first, self.left = first, sink.flush(60)
 
     def there(self):
         c = Consumer(client_config(BROKERS) | {"group.id": "scratch", "enable.auto.commit": False})
@@ -77,32 +77,38 @@ def judge(senders, tally):
             print(f"  lost {missing[0]}..{missing[-1]} ({len(missing)}) of {s.session.last_seq}, without an offset {s.no_offset}, broken {s.sink.broken}", flush=True)
 
 
-admin = AdminClient(client_config(BROKERS))
-tally = Counter()
-if what == "new":
-    for n in range(40):
-        names = [f"t.{uuid.uuid4().hex[:8]}" for _ in range(4)]
-        senders = [Sender(name) for name in names]
-        for s in senders:
-            s.start()
-        time.sleep(0.3)
-        for f in admin.create_topics([NewTopic(name, num_partitions=1, replication_factor=1) for name in names]).values():
-            f.result(timeout=60)
-        judge(senders, tally)
-        for f in admin.delete_topics(names).values():
-            f.result(timeout=60)
-else:
-    names = [f"old.{i}" for i in range(4)] + [f"more.{i}" for i in range(6)]
-    for f in admin.create_topics([NewTopic(name, num_partitions=1 if name[0] == "o" else 6, replication_factor=1) for name in names]).values():
+names = [f"old.{i}" for i in range(4)]
+if what == "fill":
+    from confluent_kafka import Producer
+    admin = AdminClient(client_config(BROKERS))
+    for f in admin.create_topics([NewTopic(name, num_partitions=1, replication_factor=1) for name in names]).values():
         f.result(timeout=60)
-    run = lambda *c: subprocess.run(c, check=True, capture_output=True)
-    for n in range(25):
-        run("docker", "kill", "-s", "KILL", "pmrt-redpanda-1")
-        senders = [Sender(name) for name in names[:4]]
-        for s in senders:
-            s.start()
-        time.sleep(0.5)
-        run("docker", "start", "pmrt-redpanda-1")
-        judge(senders, tally)
+    p = Producer(client_config(BROKERS, **{"acks": "1", "linger.ms": 0, "batch.num.messages": 1, "queue.buffering.max.messages": 200000}))
+    began = time.time()
+    body = os.urandom(1000)
+    for n in range(800_000):
+        while True:
+            try:
+                p.produce(names[n % 4], value=body, partition=0)
+                break
+            except BufferError:
+                p.poll(0.05)
+        p.poll(0)
+    print("not sent:", p.flush(300), f"800,000 batches in {time.time() - began:.0f} s", flush=True)
+    raise SystemExit
+
+tally, answered = Counter(), []
+run = lambda *c: subprocess.run(c, check=True, capture_output=True)
+for n in range(5):
+    run("docker", "kill", "-s", "KILL", "pmrt-redpanda-1")
+    senders = [Sender(name) for name in names]
+    for s in senders:
+        s.start()
+    time.sleep(0.5)
+    began = time.monotonic()
+    run("docker", "start", "pmrt-redpanda-1")
+    judge(senders, tally)
+    answered += [round(s.first - began, 1) for s in senders if s.first]
+print("seconds from its start to its first answer:", sorted(answered))
 for name, n in tally.items():
     print(f"{n:>8}  {name}")
