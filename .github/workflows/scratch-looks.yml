@@ -1,0 +1,17 @@
+name: Scratch (is a closed market's 12-hour point its first look too?)
+on:
+  push:
+    branches: [scratch/history-closed]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv sync --frozen --no-dev
+      - run: uv run --no-sync --with clickhouse-cityhash python scratch/history_closed.py
