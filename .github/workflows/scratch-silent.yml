@@ -1,0 +1,28 @@
+name: Scratch (do a token's updates ever just stop?)
+on:
+  push:
+    branches: [scratch/silent-books]
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {minutes: 30, lane: 3}
+          - {minutes: 120, lane: 1}
+          - {minutes: 315, lane: 2}
+    name: ${{ matrix.minutes }} minutes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv sync --frozen --no-dev
+      - run: uv run --no-sync python scratch/silent_books.py
+        env:
+          MINUTES: ${{ matrix.minutes }}
+          LANE: ${{ matrix.lane }}
