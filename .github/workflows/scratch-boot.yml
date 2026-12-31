@@ -1,0 +1,38 @@
+name: Scratch (what the first records after a boot go through)
+on:
+  push:
+    branches: [scratch/boot]
+permissions:
+  contents: read
+jobs:
+  boot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        how: [daemon, late-broker]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv sync --frozen
+      - run: |
+          umask 077
+          {
+            echo "KAFKA_SASL_USERNAME=pmrt"
+            echo "KAFKA_SASL_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_USER=pmrt"
+            echo "CLICKHOUSE_PASSWORD=$(openssl rand -hex 24)"
+            echo "CLICKHOUSE_GRAFANA_PASSWORD=$(openssl rand -hex 24)"
+            echo "LANES=2"
+          } > .env
+          docker compose build capture
+      - run: scratch/boot.sh "${{ matrix.how }}"
+      - if: always()
+        run: |
+          set -a; source ./.env; set +a
+          for lane in 0 1; do uv run python scratch/sessions.py "pm.raw.v1.lane$lane"; done
+      - if: failure()
+        run: docker compose --profile lanes logs --no-color --tail 60
