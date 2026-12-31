@@ -70,6 +70,12 @@ for token in tokens:
     found[f"a history that stands still: {why.reason}"] += 1
     if why.reason == prices.OLD:
         ages.append(round(why.seconds))
+    else:
+        rel = sorted((p["timestamp"] - mark, round(float(p["price"]) * prices.SCALE)) for p in frozen if p["resolution_seconds"] == 60)
+        near = [(t, p - theirs) for t, p in rel if -3000 <= t <= 1200]
+        late = next((t for t, _ in rel if t >= 0), None)
+        print("  not old:", why, "first look after the mark:", late, "looks from -3000 to 1200:", len(near),
+              "not theirs:", [x for x in near if x[1]][:4], "widths:", Counter(p["resolution_seconds"] for p in looks))
     # A store that stood still while Polymarket's price went on
     stale = [(mark - 80_000, (theirs + 200_000) % 1_000_000)]
     why = prices.explain(Store(stale), token, theirs, looks, mark)
