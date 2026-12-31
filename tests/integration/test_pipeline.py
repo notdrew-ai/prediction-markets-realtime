@@ -720,7 +720,7 @@ def test_the_checks_against_polymarket_find_their_rows():
             rows["pm.outcomes"].append(derived.outcome(asset, index, outcome, info, 1))
             rows["pm.liquidity_1h"].append(derived.liquidity_1h(market, book, mark, synced=live, **quiet))
             rows["pm.books_15m"].append(derived.book_15m(market, book, mark))
-            for minutes, bid in ((1, "0.03"), (2, "0.50")):
+            for minutes, bid in ((-30, "0.01"), (-20, "0.02"), (1, "0.03"), (2, "0.50"), (11, "0.60")):
                 book.seq += 1
                 book.load([{"price": bid, "size": "5"}], [{"price": "0.97", "size": "5"}])
                 rows["pm.tob"].append(derived.tob(market, book, mark + minutes * MIN))
@@ -737,8 +737,10 @@ def test_the_checks_against_polymarket_find_their_rows():
         {"kind": "moneyline", "asset": f"yes-0-{tag}", "bid": None, "ask": 970_000, "price": 485_000},
     ]
     asset = f"over-0-{tag}"
-    assert prices.changes(ch, [asset], mark // 1000) == {asset: [(1.0, 500_000), (2.0, 735_000)]}
-    assert prices.changes(ch, [asset], mark // 1000 + 43_200) == {}
+    # What it had ten minutes before, and every change until ten minutes after
+    around = [(-1200.0, 495_000), (60.0, 500_000), (120.0, 735_000)]
+    assert prices.changes(ch, [asset], mark // 1000) == {asset: around}
+    assert prices.changes(ch, [asset], mark // 1000 + 7 * 86_400) == {}
 
 
 def test_a_days_completeness_is_counted_per_lane_and_matches_the_gaps_table():
