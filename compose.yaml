@@ -30,6 +30,7 @@ x-capture-env: &capture-env
   UNIVERSE_CACHE: /var/lib/pmrt/universe.json # a restart reconnects from the last listing
   READ_PAUSE_MS: ${READ_PAUSE_MS:-10} # frames wait this long to be read together (ADR 0021)
   METRICS_PORT: "9108"
+  FIXED: ${FIXED:-0}
   LANES: ${LANES:-1}
 
 x-normalizer-env: &normalizer-env

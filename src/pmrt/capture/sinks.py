@@ -142,6 +142,8 @@ class KafkaSink:
             "linger.ms": 0,  # the records did their waiting here
             "message.max.bytes": 4 << 20,
         }
+        if __import__("os").environ.get("FIXED") == "1":
+            config |= {"message.timeout.ms": 0, "topic.metadata.propagation.max.ms": 3_600_000}
         if username:
             config |= {
                 "security.protocol": "SASL_PLAINTEXT",
