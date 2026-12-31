@@ -1,86 +1,73 @@
-"""Senders like capture's, each to a topic that its first message creates (librdkafka's issue 5728)"""
-import logging, sys, threading, time, uuid
+"""librdkafka's issue 5728 as it was reported: what do the delivery reports of the lost messages say?
+Then the same with each partition's first message alone."""
+import sys, threading, time, uuid
 from collections import Counter
 import confluent_kafka
-from confluent_kafka import Consumer, TopicPartition
-from pmrt.capture.frames import Session, read
-from pmrt.capture import sinks
-from pmrt.capture.sinks import KafkaSink
+from confluent_kafka import Consumer, Producer, TopicPartition
 
-BROKERS = "127.0.0.1:9092"
-together = sys.argv[1] == "together"
-logging.disable(logging.CRITICAL)
-if together:  # as before the change
-    KafkaSink._room = lambda self: self.on_the_way < sinks.ON_THE_WAY
-
-
-class Sender(threading.Thread):
-    def __init__(self):
-        super().__init__()
-        self.topic, self.session = f"t.{uuid.uuid4().hex[:8]}", Session("c000")
-        self.nowhere, self.numbers_nowhere = 0, []
-
-    def run(self):
-        self.sink = sink = KafkaSink.connect(BROKERS, self.topic)
-        delivered = sink._delivered
-
-        def look(first, records, error, message):
-            if error is None and message.offset() is None:
-                self.numbers_nowhere += range(first.seq, first.seq + records)
-                if together:  # what it did with them before the change: nothing
-                    sink.on_the_way -= 1
-                    sink.delivered += records
-                    return
-            delivered(first, records, error, message)
-
-        sink._delivered = look
-        began, first = time.monotonic(), None
-        while True:
-            sink.send(self.session.data(b"x" * 1000))
-            sink.end_round()
-            now = time.monotonic()
-            if sink.delivered and first is None:
-                first = now
-            if sink.broken or now - began > 25 or (first and now - first > 1.5):
-                break
-            time.sleep(0.01)
-        self.left = sink.flush(10)
-
-    def there(self):
-        c = Consumer({"bootstrap.servers": BROKERS, "group.id": "scratch", "enable.auto.commit": False})
-        at, high = c.get_watermark_offsets(TopicPartition(self.topic, 0), timeout=60)
-        c.assign([TopicPartition(self.topic, 0, at)])
-        numbers = []
-        while at < high:
-            for m in c.consume(500, 0.3):
-                if not m.error():
-                    at = m.offset() + 1
-                    numbers += [seq for *_, seq in read(m)]
-        c.close()
-        return numbers
-
-
+BROKERS, PARTITIONS = "127.0.0.1:9092", 3
+alone = sys.argv[1] == "alone"
 print("==", sys.argv[1], confluent_kafka.version(), confluent_kafka.libversion()[0])
+
+
+def send(producer, topic, reports):
+    if alone:  # until the broker has it, nothing else goes to that partition
+        for partition in range(PARTITIONS):
+            producer.produce(topic, value=f"first-{partition}".encode(), partition=partition, on_delivery=lambda e, m: reports.append((m.value(), e, m.offset())))
+        while len(reports) < PARTITIONS:
+            time.sleep(0.005)
+    for n in range(400):
+        producer.produce(topic, value=b"%d" % n, partition=n % PARTITIONS, on_delivery=lambda e, m: reports.append((m.value(), e, m.offset())))
+
+
+def there(topic):
+    c = Consumer({"bootstrap.servers": BROKERS, "group.id": "scratch", "enable.auto.commit": False})
+    values, waiting = Counter(), {}
+    for partition in range(PARTITIONS):
+        low, high = c.get_watermark_offsets(TopicPartition(topic, partition), timeout=60)
+        if high > low:
+            waiting[partition] = high
+    c.assign([TopicPartition(topic, p, 0) for p in waiting])
+    while waiting:
+        for m in c.consume(500, 0.2):
+            if not m.error():
+                values[m.value()] += 1
+                if m.offset() + 1 >= waiting.get(m.partition(), 0):
+                    waiting.pop(m.partition(), None)
+    c.close()
+    return values
+
+
 tally, t0 = Counter(), time.time()
-for n in range(30):
-    print(f'round {n}, {time.time() - t0:.0f} s', dict(tally) if n % 5 == 0 else '', flush=True)
-    senders = [Sender() for _ in range(8)]
-    for s in senders:
-        s.start()
-    for s in senders:
-        s.join()
-        numbers = s.there()
-        missing = sorted(set(range(1, s.session.last_seq + 1)) - set(numbers))
-        tally["starts"] += 1
-        tally["starts with something left to send"] += bool(s.left)
-        tally["records"] += s.session.last_seq
-        tally["starts that lost records and went on as if nothing had happened"] += bool(missing) and not s.sink.broken
-        tally["records lost that way"] += len(missing) if not s.sink.broken else 0
-        tally["starts that stopped, " + str(s.sink.broken)] += bool(s.sink.broken)
-        tally["records reported as delivered without an offset"] += len(s.numbers_nowhere)
-        tally["... that were there all the same"] += len(set(s.numbers_nowhere) & set(numbers))
-        tally["... and lost ones that weren't reported like that"] += len(set(missing) - set(s.numbers_nowhere)) if not s.sink.broken else 0
-        tally["out of order or twice"] += numbers != sorted(set(numbers))
-print(f'done in {time.time() - t0:.0f} s')
+for n in range(60):
+    producer = Producer({"bootstrap.servers": BROKERS, "enable.idempotence": True, "acks": "all", "linger.ms": 0, "batch.num.messages": 3})
+    stop = threading.Event()
+    poller = threading.Thread(target=lambda: [producer.poll(0.01) for _ in iter(stop.is_set, True)])
+    poller.start()
+    topics = {f"t.{uuid.uuid4().hex[:8]}": [] for _ in range(8)}
+    threads = [threading.Thread(target=send, args=(producer, *item)) for item in topics.items()]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    left = producer.flush(60)
+    stop.set()
+    poller.join()
+    lost_now = 0
+    for topic, reports in topics.items():
+        values = there(topic)
+        lost = {v for v, e, o in reports if e is None and not values[v]}
+        nowhere = {v for v, e, o in reports if e is None and o is None}
+        lost_now += len(lost)
+        tally["messages"] += len(reports)
+        tally["reported as failed"] += sum(e is not None for _, e, _ in reports)
+        tally["reported as delivered, and not there"] += len(lost)
+        tally["... of them without an offset"] += len(lost & nowhere)
+        tally["reported as delivered without an offset, and there"] += len(nowhere - lost)
+        tally["there twice"] += sum(c > 1 for c in values.values())
+    tally["rounds"] += 1
+    tally["rounds that lost messages"] += bool(lost_now)
+    tally["left"] += left
+print(f"done in {time.time() - t0:.0f} s")
 for name, count in tally.items():
     print(f"{count:>8}  {name}")
