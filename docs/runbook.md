@@ -371,7 +371,8 @@ usually that's the whole server. Nothing is captured while it's down.
   up (Prometheus, Alertmanager and the alert log carry the heartbeat); `deploy` starts them.
 - If it doesn't answer, open the VPS in Contabo's control panel: is it running? Start it, or
   restart it there. Docker starts every service again at boot, capture reconnects from its
-  saved market list, and the normalizer resumes from its checkpoint.
+  saved market list, and the normalizer resumes from its checkpoint. If Power Off there does nothing, tick
+  its box for a forced shutdown: that's a power cut, and the platform copes with one.
 - After a power cut there's nothing to repair by hand. ClickHouse may have lost the last half minute, and
   the sink reads the last 15 minutes before it stopped again: `docker compose logs sink | grep restarted`
   says from when ([ADR 0036](adr/0036-after-a-power-cut.md)).

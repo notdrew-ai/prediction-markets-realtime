@@ -68,6 +68,20 @@ messages a second, half of the answers took 36 ms and 1% over 0.87 s
 In the next 24 hours, half of the answers took 25 ms and 1% over 0.63 s, and 99% of what came in had all its rows in
 the broker within 3.8 and 4.1 s ([52862053740](../../measurements/runs/52862053740.md)).
 
+## The real one
+*Added on 2026-12-31.* On December 31 at 01:18 UTC the server was switched off in the provider's panel, with the box "I
+want a forced shutdown", and on again 20 seconds later. `status` says "without a shutdown before it"
+([52877564074](../../measurements/runs/52877564074.md)). 24 seconds after the start all 14 services were up again, by
+themselves. The connections were away for about a minute and a half ([52985895052](../../measurements/runs/52985895052.md)). The check
+of the store from 01:10 to 01:45 UTC found no difference in 9.9 million rows
+([52881953207](../../measurements/runs/52881953207.md)).
+
+Without that box, the panel's Power Off is a clean shutdown ([52876394974](../../measurements/runs/52876394974.md)).
+
+The provider had done it before, on December 29 at 22:19 UTC: its restart for a security update had no shutdown before
+it either ([52766530425](../../measurements/runs/52766530425.md)). I only saw that 16 hours later, and the check goes
+back 6.
+
 ## Alternatives
 - **`fsync_after_insert` in ClickHouse:** closes that gap at the source. ClickHouse's documentation advises
   against it, and the disk has the broker's flushes to do.
