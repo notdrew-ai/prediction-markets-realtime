@@ -29,8 +29,7 @@ print("books:", dict(Counter(r["kind"] for r in chosen)))
 wanted = ", ".join(f"'{r['asset']}'" for r in chosen)
 books = defaultdict(list)
 for r in rows(f"SELECT asset_id AS asset, ts, bid, ask FROM pm.tob WHERE asset_id IN ({wanted}) ORDER BY asset_id, ts, seq"):
-    books[r["asset"]].append((r["ts"], r["bid"], r["ask"]))
-first, last = rows("SELECT min(ts) AS a, max(ts) AS b FROM pm.tob WHERE _inserted > now() - 86400 AND ts > toUnixTimestamp64Milli(now64(3)) - 7200000")[0].values()
+    books[r["asset"]].append((int(r["ts"]), *(None if v is None else int(v) for v in (r["bid"], r["ask"]))))
 now = time.time()
 begin, stop = max(int(now) - 2700 + 420, 0) // 60 * 60, int(now - 420) // 60 * 60
 print(f"looks from {datetime.fromtimestamp(begin, UTC):%H:%M} to {datetime.fromtimestamp(stop, UTC):%H:%M} UTC")
