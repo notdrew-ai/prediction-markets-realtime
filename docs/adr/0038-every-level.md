@@ -30,6 +30,23 @@ both should be the same book. The normalizer loaded the new one over its own wit
   December 29 at 21:00 UTC all 1,244,278 whole books were the same on every level, and so were the best prices,
   1,238,501,312 times ([52862053740](../../measurements/runs/52862053740.md)).
 
+## Quiet books too
+*Added on 2026-12-31.* Polymarket sends a whole book after a trade. So the books that nobody trades were only compared
+when their connection came back, and those thin ones are what the question is about. Worse, if a book's changes had just
+stopped coming, nothing would have said so: it would only have looked quiet. 13 prices without a reason
+([ADR 0034](0034-the-price-of-the-history.md)) made me ask whether that happens.
+
+- **Not by itself,** as far as five hours can tell: 242,968 copies on new connections, and no change missed
+  ([53026423240](../../measurements/runs/53026423240.md)).
+- **On the server it's counted from now on.** When a connection comes back, every book on it comes again, with the time of
+  its last change. If that was more than 5 seconds before the gap and the rebuilt book hasn't got it, a change was missed.
+  `measure` and `status` show how many (`pmrt_normalizer_books_until_gaps_total`).
+- **Tried on the live feed,** with the changes of 400 markets thrown away on purpose, three times. It found 1,164 of the
+  1,256 books that had missed one. Of the others, 84 had changed again during the gap, and then it can't tell, and 8 never
+  came again, because their market had closed. With nothing thrown away, it counted none of 12,988
+  ([53051934810](../../measurements/runs/53051934810.md)). In the chaos test 128,745 books came again, and none had missed
+  a change ([53054277596](../../measurements/runs/53054277596.md)).
+
 ## Consequences
-- A book that Polymarket never sends again after subscribing isn't compared. Those are the ones nobody trades.
+- A book that nobody trades is only compared when its connection comes back.
 - A book is compared at most once per whole book it sends, so a wrong level counts once, not on every change.

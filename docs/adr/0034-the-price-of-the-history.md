@@ -42,8 +42,24 @@ Without a price they'd have dropped out of the analysis, and they're what it's a
   Polymarket looks some 20 seconds later. To see that, a run kept 1,000 soccer books for half an hour and compared them
   with the history minute by minute. 20 seconds into the minute, 95% of 20,938 looks had exactly the store's price and
   98% were within a cent. For every other one, the book had that price at most 40 seconds before or after
-  ([52994041675](../../measurements/runs/52994041675.md)). So `data` now looks for a price that differs in the book's
-  changes around that moment, and says how many it finds there.
+  ([52994041675](../../measurements/runs/52994041675.md)).
+- **That explained 16 of the 29 that weren't the same, and 13 were left** ([53020816355](../../measurements/runs/53020816355.md)).
+  Either the history was off for those, or the server's books were. What's known so far:
+  - **The history is off now and then, but rarely.** Of 428,330 looks that were compared with books rebuilt on runners, 52
+    had a price that the book hadn't had within a minute of it. For one book it was the same old price 24 minutes in a row,
+    and for another 26 ([53034181498](../../measurements/runs/53034181498.md)). Its first look can also come late: a minute
+    for 36 of 1,238 books, and hours for 4 more ([53024216155](../../measurements/runs/53024216155.md)).
+  - **A rebuilt book doesn't go wrong by itself.** For half an hour, two hours and five, runs rebuilt a quarter of all books
+    each, the way the server does, and asked for every one of them again on a new connection each half hour. 242,968 copies
+    came, and none had a change that hadn't reached the rebuilt book too
+    ([53026423240](../../measurements/runs/53026423240.md)). But those connections were never cut, and the server's are,
+    hundreds of times a day.
+
+  So `data` now looks at the last three times, and at Polymarket's looks in the minutes before and after. It names a
+  reason for each price that differs: a moment away, one odd look, or an old price in the history. What's none of these is
+  listed, because then the store's book may be the old one. On Polymarket's real answers, with a made-up store for each of 82
+  books, it told an old history from an old store every time ([53042392780](../../measurements/runs/53042392780.md)). And the
+  server now counts the books that had missed a change ([ADR 0038](0038-every-level.md)).
 
 ## Alternatives
 - **Computing it in the analysis:** then the check against Polymarket's history would test another
@@ -52,6 +68,6 @@ Without a price they'd have dropped out of the analysis, and they're what it's a
 
 ## Consequences
 - The Server workflow's `data` compares the store with Polymarket's history again on every run
-  (`pmrt.prices`), for the newest 00:00 or 12:00 UTC that the history has. That's one to two days back: the
-  price of 12 hours only gets there long after they're over.
+  (`pmrt.prices`), for the last three times, 00:00 or 12:00 UTC, that the history has. The newest is one to two
+  days back: the price of 12 hours only gets there long after they're over.
 - `shown` stays. It's what someone looking at the site would have seen.
