@@ -125,6 +125,23 @@ def ours(processor, token):
     return track.book
 
 
+cutting = asyncio.Event()
+cuts = Counter()
+
+
+async def cutter(service, stop):
+    """One connection after the other is cut, like the server's, which lose hundreds a day."""
+    n = 0
+    while not stop.is_set():
+        await asyncio.sleep(20)
+        if cutting.is_set():
+            conn = service.connections[n % len(service.connections)]
+            n += 1
+            if conn.ws is not None and not conn.ws.is_disconnected:
+                conn.ws.disconnect(graceful=False)
+                cuts[conn.name] += 1
+
+
 async def check(service, processor, label):
     groups = [list(c.tokens) for c in service.connections if c.tokens]
     wanted = sum(len(g) for g in groups)
@@ -218,17 +235,24 @@ async def amain():
     await started.wait()
     began = time.time()
     say("every connection is open:", len(service.connections))
-    watching = asyncio.create_task(watch(processor, stop))
+    watching = asyncio.create_task(cutter(service, stop))
+    cutting.set()
     n = 0
     while time.time() - began < MINUTES * 60:
         due = began + FIRST_S + n * EVERY_S
         if due > began + MINUTES * 60:
             await asyncio.sleep(max(0, began + MINUTES * 60 - time.time()))
             break
-        await asyncio.sleep(max(0, due - time.time()))
+        await asyncio.sleep(max(0, due - 60 - time.time()))
+        cutting.clear()  # not while looking, nor in the minute before
+        await asyncio.sleep(60)
         n += 1
         await check(service, processor, f"look {n}")
+        cutting.set()
+        say("  cuts so far:", sum(cuts.values()), "on", len(cuts), "connections")
         say("  closes so far:", dict(events.closes), "numbers:", dict(processor.seq), "missing:", processor.missing, "levels:", dict(processor.levels))
+    cutting.clear()
+    await asyncio.sleep(60)
     await check(service, processor, "last look")
     ended = time.time()
     stop.set()
@@ -314,4 +338,4 @@ def compare(began, ended):
 
 
 if __name__ == "__main__":
-    compare(*run_loop(amain()))
+    run_loop(amain())

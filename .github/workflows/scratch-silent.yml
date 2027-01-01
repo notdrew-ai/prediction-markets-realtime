@@ -1,7 +1,7 @@
-name: Scratch (do a token's updates ever just stop?)
+name: Scratch (do a token's updates stop after its connection was cut?)
 on:
   push:
-    branches: [scratch/silent-books]
+    branches: [scratch/silent-after-cuts]
 permissions:
   contents: read
 jobs:
@@ -10,10 +10,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {minutes: 30, lane: 3}
-          - {minutes: 120, lane: 1}
-          - {minutes: 315, lane: 2}
-    name: ${{ matrix.minutes }} minutes
+          - {minutes: 20, lane: 0}
+          - {minutes: 160, lane: 1}
+          - {minutes: 160, lane: 2}
+    name: lane ${{ matrix.lane }}, ${{ matrix.minutes }} minutes
     runs-on: ubuntu-24.04
     timeout-minutes: 358
     steps:
