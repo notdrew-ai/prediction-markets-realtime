@@ -250,3 +250,34 @@ def test_a_whole_book_at_the_same_number_is_compared_on_every_level():
     send(snapshot("a", seq=12), snapshot("a", seq=12, epoch="another"), snapshot("b"))
     assert sum(p.levels.values()) == 5
     assert p.summary()["every_level_check"] == dict(p.levels)
+
+
+def test_a_book_that_comes_again_says_whether_a_change_had_been_missed():
+    """Every copy says when the book last changed. The connection was cut at 100 s."""
+    p = Processor()
+
+    def book(asset, seq, changed_s, epoch="e1"):
+        return snapshot(asset, seq=seq, epoch=epoch) | {"timestamp": str(changed_s * 1000)}
+
+    def control(at_s, event, **fields):
+        p.record("c000", CONTROL, orjson.dumps({"event": event, **fields}), at_s * 10**9)
+
+    first = [
+        book(asset, 10, 20) for asset in ("quiet", "changed-meanwhile", "stopped", "just-before", "anew")
+    ]
+    p.record("c000", DATA, orjson.dumps(first), 30 * 10**9)
+    control(130, "closed", reason="4000 no PONG", last_recv_ns=100 * 10**9)
+    control(131, "connected")
+    control(131, "subscribed", assets=[b["asset_id"] for b in first])
+    again = [
+        book("quiet", 10, 20),
+        book("changed-meanwhile", 17, 120),
+        book("stopped", 11, 60),  # that change was sent while the connection was up, and never came
+        book("just-before", 11, 98),  # this one may have been on its way
+        book("anew", 3, 60, epoch="e2"),  # numbers of another epoch don't compare
+    ]
+    p.record("c000", DATA, orjson.dumps(again), 132 * 10**9)
+    assert dict(p.until_gaps) == {"nothing missed": 3, "a change missed": 1}
+    # Whole books that come after trades aren't from after a gap
+    p.record("c000", DATA, orjson.dumps([book("quiet", 12, 60)]), 140 * 10**9)
+    assert p.summary()["books_until_gaps"] == {"nothing missed": 3, "a change missed": 1}

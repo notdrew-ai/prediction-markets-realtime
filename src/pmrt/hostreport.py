@@ -516,7 +516,8 @@ def stretches(values: dict[int, float]) -> list[dict[str, Any]]:
 
 def _books(window: Window) -> dict[str, Any]:
     """The rebuilt books against what Polymarket says of the same moment: the best prices after every
-    update, and every level whenever it sends a whole book."""
+    update, and every level whenever it sends a whole book. And of the books that came again after a gap,
+    how many had missed a change from before it."""
 
     def compared(metric: str, label: str, same: str) -> dict[str, Any]:
         counted = window.total(f"sum by ({label}) (increase({metric}[$]))", label)
@@ -532,6 +533,7 @@ def _books(window: Window) -> dict[str, Any]:
     return {
         "best_prices": compared(checks, "outcome", "match"),
         "every_level": compared("pmrt_normalizer_snapshots_compared_total", "result", "same"),
+        "until_a_gap": compared("pmrt_normalizer_books_until_gaps_total", "result", "nothing missed"),
     }
 
 

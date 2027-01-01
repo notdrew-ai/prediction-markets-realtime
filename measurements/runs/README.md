@@ -138,3 +138,11 @@ What each run that the docs link to printed ([ADR 0030](../../docs/adr/0030-what
 | [52994041675](52994041675.md) | Scratch (the price history's looks against the store's books) | 2026-12-31 15:50 UTC, 50 minutes | success |
 | [53003093409](53003093409.md) | Chaos test | 2026-12-31 16:51 UTC, 36 minutes | success |
 | [53014012951](53014012951.md) | Scratch (what librdkafka's issue 5728 does to capture's sender) | 2026-12-31 18:07 UTC, 3 minutes | success |
+| [53020317593](53020317593.md) | Chaos test | 2026-12-31 18:51 UTC, 35 minutes | success |
+| [53020816355](53020816355.md) | Server: data | 2026-12-31 19:03 UTC, 13 minutes | success |
+| [53024216155](53024216155.md) | Scratch (is a closed market's 12-hour point its first look too?) | 2026-12-31 19:19 UTC, 12 minutes | success |
+| [53026423240](53026423240.md) | Scratch (do a token's updates ever just stop?) | 2026-12-31 19:35 UTC, 339 minutes | success |
+| [53034181498](53034181498.md) | Scratch (are the looks at midnight different?) | 2026-12-31 20:34 UTC, 259 minutes | success |
+| [53042392780](53042392780.md) | Scratch (the new price check on Polymarket's real answers) | 2026-12-31 21:38 UTC, 1 minute | success |
+| [53051934810](53051934810.md) | Scratch (does a book that comes again tell what was missed?) | 2026-12-31 22:57 UTC, 20 minutes | success |
+| [53054277596](53054277596.md) | Chaos test | 2026-12-31 23:17 UTC, 36 minutes | success |

@@ -13,7 +13,9 @@ the new total size; 0 removes the level). Two independent checks run on each one
   they describe (live: 100% against the book after the token's next change).
 
 A third compares every level: when Polymarket sends a whole book with the epoch and number the
-rebuilt one is at, the two must be the same.
+rebuilt one is at, the two must be the same. And a fourth asks whether a quiet book was quiet: after a
+gap every book comes again, and says when it last changed. If that was before the gap, and that change
+never came, the connection had stopped getting this book without a word.
 
 Derived events (``derived``) go to ``emit``: trades; top-of-book changes, once per
 message; depth at the end of each minute in which a token changed; every book every
@@ -59,6 +61,8 @@ BEST_BID_ASK = b'"event_type":"best_bid_ask"}'  # how such a frame ends
 UNREAD: Any = object()  # a size at the top that no change has touched
 ASK_EMPTY = {None, 0, 1_000_000}  # how an empty ask side is written: absent, "0" or "1"
 BID_EMPTY = {None, 0}
+ON_TIME_MS = 5_000  # a change from this long before a gap should have come before it
+COMPLETE, INCOMPLETE = "nothing missed", "a change missed"  # a book until a gap, by its next copy
 
 
 @dataclass(slots=True)
@@ -114,6 +118,8 @@ class Processor:
         self.missing = 0
         self.check: Counter[str] = Counter()
         self.levels: Counter[str] = Counter(dict.fromkeys(LEVELS, 0))  # snapshots against rebuilt books
+        self.cut_ms: dict[str, int] = {}  # conn -> when its last gap began
+        self.until_gaps: Counter[str] = Counter({COMPLETE: 0, INCOMPLETE: 0})  # books that came again
         self.empty_forms: Counter[str] = Counter()  # how empty sides are written, to learn the convention
         # Bounded: a service runs for weeks. Lifecycle events reach every connection within
         # seconds, so recent markets are enough to keep one of each.
@@ -352,8 +358,7 @@ class Processor:
             self._closed(conn, since, recv_ns, control.get("reason"))
         elif event == "subscribed":
             if conn in self.closed_at:
-                since, reason = self.closed_at.pop(conn)
-                self._emit("gap", derived.session_gap(conn, since, recv_ns, reason))
+                self._gap(conn, recv_ns)
             assets = control.get("assets")  # the connection's whole set (older records: counts only)
             if isinstance(assets, list):
                 now = set(assets)
@@ -393,8 +398,13 @@ class Processor:
                 return  # it has no books: the listing, with names and results
             last = self.last_recv_ns.get(conn, recv_ns)
             self._closed(conn, last, last, "records lost before the broker")
+        self._gap(conn, recv_ns)
+
+    def _gap(self, conn: str, until: int) -> None:
+        """The connection is subscribed again, and its books come again right after this."""
         since, reason = self.closed_at.pop(conn)
-        self._emit("gap", derived.session_gap(conn, since, recv_ns, reason))
+        self.cut_ms[conn] = since // 1_000_000
+        self._emit("gap", derived.session_gap(conn, since, until, reason))
 
     def _markets(self, markets: Any, listed_ms: int) -> None:
         """Capture's listing (see ``pmrt.capture.listing``): one row per outcome token,
@@ -581,6 +591,11 @@ class Processor:
             self.seq["snapshot_same"] += 1
             if seq == book.seq:
                 rebuilt = book.bids, book.asks
+        if asset in self.unsynced and epoch == book.epoch and seq is not None and book.seq is not None:
+            changed, cut = as_int(event.get("timestamp")), self.cut_ms.get(self.asset_conn.get(asset, ""))
+            if changed is not None and cut is not None:
+                missed = seq > book.seq and changed < cut - ON_TIME_MS
+                self.until_gaps[INCOMPLETE if missed else COMPLETE] += 1
         self.counts["bad_levels"] += book.load(event.get("bids") or [], event.get("asks") or [])
         if rebuilt is not None:
             self.levels[_levels_against(rebuilt, (book.bids, book.asks))] += 1
@@ -897,6 +912,7 @@ class Processor:
             "late_price_changes": self._late_summary(),
             "seq_in_order_share": round(self.seq["in_order"] / checked, 6) if checked else None,
             "every_level_check": dict(self.levels),
+            "books_until_gaps": dict(self.until_gaps),
             "best_bid_ask_check": dict(sorted(self.check.items())),
             "change_match_rate_synced": rate("change.synced"),
             "message_match_rate_synced": rate("message.synced"),

@@ -115,10 +115,10 @@ packets get lost on the way to capture. `data` counts what's stored:
 how complete each of the last days is, how many resolved markets the analysis can use, and where
 their results came from. Then it compares the store with Polymarket: how many of the soccer markets it
 lists for the next 6 days have a book, and whether the analysis can tell them from other sports'
-(`pmrt.soccer`), how close the one query's price is to its price history (`pmrt.prices`), and how many
-of the markets that closed yesterday it missed, and why (`pmrt.missed`). `analysis` does the calculation of
-[ADR 0035](../docs/adr/0035-the-method.md): on shuffled results until every match has been played,
-and then on the real ones.
+(`pmrt.soccer`), how close the one query's price is to its price history, and why where it isn't the same
+(`pmrt.prices`), and how many of the markets that closed yesterday it missed, and why (`pmrt.missed`).
+`analysis` does the calculation of [ADR 0035](../docs/adr/0035-the-method.md): on shuffled results until
+every match has been played, and then on the real ones.
 `verify` prints what the daily checks of the store found, or, with a start such as `2027-01-08T06:55Z`
 within the last 6 hours, checks the 35 minutes from then on, which takes up to an hour
 ([ADR 0037](../docs/adr/0037-the-daily-check.md)).
