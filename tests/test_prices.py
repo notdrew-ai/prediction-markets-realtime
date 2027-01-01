@@ -174,7 +174,27 @@ def test_a_book_that_never_moved_says_nothing_about_who_is_right():
 def test_nothing_from_that_time_is_said_and_no_one_is_asked(monkeypatch, capsys):
     monkeypatch.setattr(prices, "ClickHouseHttp", lambda *a: type("Empty", (), {"query": lambda s, q: ""})())
     assert prices.main([], ask=pytest.fail, look=pytest.fail) == 0
-    assert "0 first outcomes" in capsys.readouterr().out
+    assert capsys.readouterr().out.count("0 first outcomes") == 3
+
+
+def test_the_last_three_times_are_compared_and_each_token_is_asked_for_once(monkeypatch, capsys):
+    clickhouse, asked = ClickHouse(), []
+    monkeypatch.setattr(prices, "ClickHouseHttp", lambda *args: clickhouse)
+    monkeypatch.setattr(prices.time, "time", lambda: MARK + 50_000)
+
+    def ask(asset):
+        asked.append(asset)
+        return [bucket(0.425, MARK - n * 43_200) for n in range(4)] if asset == "same" else []
+
+    assert prices.main([], ask=ask, look=pytest.fail) == 0
+    out = capsys.readouterr().out
+    assert re.findall(r"from (\S+ \S+) UTC", out) == [
+        "2026-12-29 12:00",
+        "2026-12-30 00:00",
+        "2026-12-30 12:00",
+    ]
+    assert out.count("all of them") == 3
+    assert sorted(asked) == sorted({name for _, name, _, _ in ROWS})
 
 
 def test_it_goes_back_to_the_newest_time_that_polymarket_has():

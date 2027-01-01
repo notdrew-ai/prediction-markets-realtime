@@ -20,12 +20,14 @@ usual reason (ADR 0034), and for each price that isn't the same this finds out w
   hadn't changed
 
 The points come late: on 2026-12-28 at 20:41 UTC the newest ones were from the day before at 12:00. So
-without ``--at`` it goes back until it finds a time that Polymarket has.
+without ``--at`` it goes back until it finds a time that Polymarket has, and takes that one and the two
+before it.
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
 import os
 import sys
 import time
@@ -46,6 +48,7 @@ from pmrt.sink.clickhouse import ClickHouseHttp
 HISTORY_URL = "https://data-api.polymarket.com/v2/prices-history"
 BUCKET_S = 43_200  # 12 hours
 MARKS_BACK = 6  # how many of them it goes back at most: three days
+MARKS = 3  # how many it compares. Each token's history is asked for once, and has them all
 PROBE = 4  # books of each kind that show whether Polymarket has a time yet
 EACH = 250  # books of each kind
 LOOK_S = 20  # when in the minute Polymarket looks (ADR 0034)
@@ -287,6 +290,36 @@ def newest_mark(clickhouse: ClickHouseHttp, now_s: float, ask: Callable[[str], P
     return at_s
 
 
+def check(
+    clickhouse: ClickHouseHttp,
+    at_s: int,
+    each: int,
+    ask: Callable[[str], Points],
+    look: Callable[[str, int], Points],
+) -> list[str]:
+    """What one of those times comes to, in lines."""
+    rows = books(clickhouse, at_s, each)
+    lines = [
+        f"Soccer books in the store from {datetime.fromtimestamp(at_s, UTC):%Y-%m-%d %H:%M} UTC, and the",
+        f"price Polymarket's own history has for then: {len(rows)} first outcomes",
+    ]
+    if not rows:
+        return lines
+    points = asked([row["asset"] for row in rows], at_s, ask)
+    differ = {}
+    for row in rows:
+        theirs = points[row["asset"]]
+        if theirs is not None and row["price"] is not None and abs(theirs - row["price"]) > CENT:
+            differ[row["asset"]] = theirs
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        seen = pool.map(look, differ, [at_s] * len(differ))
+        whys = {
+            asset: explain(clickhouse, asset, theirs, looks, at_s)
+            for (asset, theirs), looks in zip(differ.items(), seen, strict=True)
+        }
+    return [*lines, *table(compare(rows, points, whys)), *notes(clickhouse, rows, whys, at_s)]
+
+
 def main(
     argv: list[str] | None = None,
     ask: Callable[[str], Points] = history,
@@ -306,25 +339,10 @@ def main(
         os.environ.get("CLICKHOUSE_USER", "pmrt"),
         os.environ.get("CLICKHOUSE_PASSWORD", ""),
     )
-    at_s = at_s or newest_mark(clickhouse, time.time(), ask)
-    rows = books(clickhouse, at_s, args.each)
-    print(f"Soccer books in the store from {datetime.fromtimestamp(at_s, UTC):%Y-%m-%d %H:%M} UTC, and the")
-    print(f"price Polymarket's own history has for then: {len(rows)} first outcomes")
-    if not rows:
-        return 0
-    points = asked([row["asset"] for row in rows], at_s, ask)
-    differ = {}
-    for row in rows:
-        theirs = points[row["asset"]]
-        if theirs is not None and row["price"] is not None and abs(theirs - row["price"]) > CENT:
-            differ[row["asset"]] = theirs
-    with ThreadPoolExecutor(AT_ONCE) as pool:
-        seen = pool.map(look, differ, [at_s] * len(differ))
-        whys = {
-            asset: explain(clickhouse, asset, theirs, looks, at_s)
-            for (asset, theirs), looks in zip(differ.items(), seen, strict=True)
-        }
-    print("\n".join([*table(compare(rows, points, whys)), *notes(clickhouse, rows, whys, at_s)]))
+    ask = functools.cache(ask)
+    newest = at_s or newest_mark(clickhouse, time.time(), ask)
+    for at in range(newest - (0 if at_s else MARKS - 1) * BUCKET_S, newest + 1, BUCKET_S):
+        print("\n".join(check(clickhouse, at, args.each, ask, look)))
     return 0
 
 
