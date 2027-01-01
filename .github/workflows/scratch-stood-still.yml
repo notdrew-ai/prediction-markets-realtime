@@ -1,7 +1,7 @@
-name: Scratch (did the price history stand still?)
+name: Scratch (did something happen to the price history before noon?)
 on:
   push:
-    branches: [scratch/stood-still]
+    branches: [scratch/history-events]
 permissions:
   contents: read
 jobs:
@@ -14,4 +14,4 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv sync --frozen --no-dev
-      - run: uv run --no-sync --with clickhouse-cityhash python scratch/stood_still.py
+      - run: uv run --no-sync --with clickhouse-cityhash python scratch/history_events.py
