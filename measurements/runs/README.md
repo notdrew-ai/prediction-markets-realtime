@@ -146,3 +146,6 @@ What each run that the docs link to printed ([ADR 0030](../../docs/adr/0030-what
 | [53042392780](53042392780.md) | Scratch (the new price check on Polymarket's real answers) | 2026-12-31 21:38 UTC, 1 minute | success |
 | [53051934810](53051934810.md) | Scratch (does a book that comes again tell what was missed?) | 2026-12-31 22:57 UTC, 20 minutes | success |
 | [53054277596](53054277596.md) | Chaos test | 2026-12-31 23:17 UTC, 36 minutes | success |
+| [53068199137](53068199137.md) | Scratch (do a token's updates stop after its connection was cut?) | 2027-01-01 01:19 UTC, 171 minutes | success |
+| [53073271207](53073271207.md) | Scratch (did something happen to the price history before noon?) | 2027-01-01 02:04 UTC, 28 minutes | success |
+| [53086834267](53086834267.md) | Chaos test | 2027-01-01 04:12 UTC, 33 minutes | success |
