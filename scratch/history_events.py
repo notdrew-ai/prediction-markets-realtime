@@ -51,7 +51,7 @@ def listed(mark):
                     tokens = measure.market_tokens(market)
                     kickoff = datetime.fromisoformat(market["endDate"].replace("Z", "+00:00"))
                     if begun < mark and (over is None or over > mark) and tokens:
-                        match = soccer.match_of(market) if hasattr(soccer, "match_of") else market.get("slug", "")[:40]
+                        match = soccer.match_of(market.get("slug") or "")
                         found[market["sportsMarketType"]][tokens[0]] = (round((kickoff - mark).total_seconds() / 60), match)
     return [
         (kind, t, *tokens[t]) for kind, tokens in found.items() for t in sorted(tokens, key=lambda t: CityHash64(t.encode()))[:EACH]
