@@ -78,6 +78,11 @@ def test_each_job_has_a_heading_if_there_are_more() -> None:
     assert "\n## lanes\n\n### Services: success\n" in page
 
 
+def test_a_job_whose_machine_was_lost_has_no_log() -> None:
+    page = keep_runs.page(RUN, [(job(*STEPS), LOG), (job(*STEPS) | {"name": "lanes"}, None)])
+    assert page.endswith("\n## lanes\n\nNo log: GitHub lost the machine that this job ran on.\n")
+
+
 def test_a_step_that_is_missing_in_the_log_is_an_error() -> None:
     with pytest.raises(ValueError, match="4 steps ran, but the log shows 3"):
         keep_runs.page(RUN, [(job(*STEPS, step("Summary")), LOG)])

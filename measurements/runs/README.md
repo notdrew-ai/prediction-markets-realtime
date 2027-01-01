@@ -148,4 +148,8 @@ What each run that the docs link to printed ([ADR 0030](../../docs/adr/0030-what
 | [53054277596](53054277596.md) | Chaos test | 2026-12-31 23:17 UTC, 36 minutes | success |
 | [53068199137](53068199137.md) | Scratch (do a token's updates stop after its connection was cut?) | 2027-01-01 01:19 UTC, 171 minutes | success |
 | [53073271207](53073271207.md) | Scratch (did something happen to the price history before noon?) | 2027-01-01 02:04 UTC, 28 minutes | success |
+| [53076670071](53076670071.md) | Scratch (are the looks at 12:00 UTC different?) | 2027-01-01 02:35 UTC, 686 minutes | failure |
 | [53086834267](53086834267.md) | Chaos test | 2027-01-01 04:12 UTC, 33 minutes | success |
+| [53148866793](53148866793.md) | Server: deploy | 2027-01-01 14:05 UTC, 2 minutes | success |
+| [53149445321](53149445321.md) | Server: status | 2027-01-01 14:16 UTC, 1 minute | success |
+| [53150593708](53150593708.md) | Server: data | 2027-01-01 14:20 UTC, 11 minutes | success |

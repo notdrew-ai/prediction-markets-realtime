@@ -122,7 +122,7 @@ def printed(lines: list[str]) -> list[str]:
     return left
 
 
-def page(run: dict[str, Any], jobs: list[tuple[dict[str, Any], str]]) -> str:
+def page(run: dict[str, Any], jobs: list[tuple[dict[str, Any], str | None]]) -> str:
     started = min(datetime.fromisoformat(job["started_at"]) for job, _ in jobs)
     ended = max(datetime.fromisoformat(job["completed_at"]) for job, _ in jobs)
     minutes = max(1, round((ended - started).total_seconds() / 60))
@@ -142,6 +142,9 @@ def page(run: dict[str, Any], jobs: list[tuple[dict[str, Any], str]]) -> str:
     for job, log in jobs:
         if len(jobs) > 1:
             out += ["", f"## {job['name']}"]
+        if log is None:
+            out += ["", "No log: GitHub lost the machine that this job ran on."]
+            continue
         for name, conclusion, command, lines in steps(job, log):
             if SETUP.match(command):
                 continue
@@ -183,6 +186,16 @@ def github(path: str) -> str:
     return subprocess.run(asked, check=True, capture_output=True, encoding="utf-8").stdout  # noqa: S603
 
 
+def log_of(job: dict[str, Any]) -> str | None:
+    """What a job printed. A job whose machine was lost has no log, and failed."""
+    try:
+        return github(f"jobs/{job['id']}/logs")
+    except subprocess.CalledProcessError:
+        if job["conclusion"] != "failure":
+            raise
+        return None
+
+
 def keep(run_id: int, root: Path = ROOT) -> Path:
     run = json.loads(github(f"runs/{run_id}"))
     if run["status"] != "completed":
@@ -190,7 +203,7 @@ def keep(run_id: int, root: Path = ROOT) -> Path:
     jobs = json.loads(github(f"runs/{run_id}/jobs?per_page=100"))["jobs"]
     file = root / KEPT / f"{run_id}.md"
     file.parent.mkdir(exist_ok=True)
-    file.write_text(page(run, [(job, github(f"jobs/{job['id']}/logs")) for job in jobs]), encoding="utf-8")
+    file.write_text(page(run, [(job, log_of(job)) for job in jobs]), encoding="utf-8")
     return file
 
 

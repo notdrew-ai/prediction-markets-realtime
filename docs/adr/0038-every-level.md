@@ -37,10 +37,16 @@ stopped coming, nothing would have said so: it would only have looked quiet. 13 
 ([ADR 0034](0034-the-price-of-the-history.md)) made me ask whether that happens.
 
 - **Not by itself,** as far as five hours can tell: 242,968 copies on new connections, and no change missed
-  ([53026423240](../../measurements/runs/53026423240.md)).
-- **On the server it's counted from now on.** When a connection comes back, every book on it comes again, with the time of
-  its last change. If that was more than 5 seconds before the gap and the rebuilt book hasn't got it, a change was missed.
+  ([53026423240](../../measurements/runs/53026423240.md)). Nor after a cut: with 844 connections cut on purpose,
+  203,924 copies came, and none had a change that the rebuilt book hadn't
+  ([53068199137](../../measurements/runs/53068199137.md)).
+- **On the server it's counted.** When a connection comes back, every book on it comes again, with the time of its
+  last change. If that was more than 5 seconds before the gap and the rebuilt book hasn't got it, a change was missed.
   `measure` and `status` show how many (`pmrt_normalizer_books_until_gaps_total`).
+- **The first count: none.** The deploy on January 1 at 14:06 UTC cut all 108 connections, most of them open for 19
+  hours. 46,562 books came again once the new normalizers were running, and none had missed a change before that
+  ([53149445321](../../measurements/runs/53149445321.md)). Of the 13 prices, 11 were old ones in the history, and for 2
+  nothing says which side was old.
 - **Tried on the live feed,** with the changes of 400 markets thrown away on purpose, three times. It found 1,164 of the
   1,256 books that had missed one. Of the others, 84 had changed again during the gap, and then it can't tell, and 8 never
   came again, because their market had closed. With nothing thrown away, it counted none of 12,988
