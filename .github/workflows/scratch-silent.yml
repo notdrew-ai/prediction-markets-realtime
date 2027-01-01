@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 355
     steps:
       - run: |
-          wait=$(( $(date -u -d "2027-01-01 06:30" +%s) - $(date -u +%s) ))
+          wait=$(( $(date -u -d "2027-01-01 06:00" +%s) - $(date -u +%s) ))
           ((wait <= 0)) || sleep "$wait"
   wait-2:
     needs: wait-1
@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 355
     steps:
       - run: |
-          wait=$(( $(date -u -d "2027-01-01 11:10" +%s) - $(date -u +%s) ))
+          wait=$(( $(date -u -d "2027-01-01 10:48" +%s) - $(date -u +%s) ))
           ((wait <= 0)) || sleep "$wait"
   look:
     needs: wait-2
@@ -28,12 +28,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {minutes: 75, lane: 0}
-          - {minutes: 75, lane: 1}
-          - {minutes: 75, lane: 2}
+          - {minutes: 170, lane: 0}
+          - {minutes: 170, lane: 1}
+          - {minutes: 170, lane: 2}
     name: lane ${{ matrix.lane }}, ${{ matrix.minutes }} minutes
     runs-on: ubuntu-24.04
-    timeout-minutes: 200
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

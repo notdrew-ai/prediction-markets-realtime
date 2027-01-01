@@ -1,4 +1,7 @@
-"""Why 13 of 1,243 prices of the server's check have no reason (run 53020816355). Two candidates:
+"""Why 13 of 1,243 prices of the server's check have no reason (run 53020816355). On each of four days nearly
+every book had no look for a minute or two between 11:20 and 12:45 UTC, then a tenth of the prices had moved,
+and some stood still for hours (run 53073271207). This is there while it happens, if it happens again. Two
+candidates:
 
 - a token's updates just stop, and nothing says so: every half hour this asks for all books again on new
   connections. A book whose number is still behind the new one's a minute and a half later has missed changes.
@@ -197,6 +200,20 @@ async def watch(processor, stop):
         await asyncio.sleep(1)
 
 
+async def by_minute(processor, events, stop):
+    """What came in each minute besides ordinary changes: new epochs, whole books, closed connections."""
+    before, closed = Counter(processor.seq), Counter(events.closes)
+    frames = processor.counts["frames"]
+    while not stop.is_set():
+        await asyncio.sleep(60 - time.time() % 60)
+        now, closes = Counter(processor.seq), Counter(events.closes)
+        news = {k: n for k, n in (now - before).items() if k not in ("in_order", "repeat", "behind", "snapshot_same")}
+        gone = dict(closes - closed)
+        if gone or any("epoch" in k or "gap" in k for k in news) or sum(news.values()) > 50:
+            say("  in the last minute:", processor.counts["frames"] - frames, "frames;", news, "closed:", gone)
+        before, closed, frames = now, closes, processor.counts["frames"]
+
+
 def on_row(kind, row):
     """Every change of a best price, with Polymarket's own time."""
     if kind == "tob" and row["asset_id"] in firsts:
@@ -228,6 +245,7 @@ async def amain():
     began = time.time()
     say("every connection is open:", len(service.connections))
     watching = asyncio.create_task(watch(processor, stop))
+    minutes = asyncio.create_task(by_minute(processor, events, stop))
     n = 0
     while time.time() - began < MINUTES * 60:
         due = began + FIRST_S + n * EVERY_S
@@ -241,7 +259,8 @@ async def amain():
     await check(service, processor, "last look")
     ended = time.time()
     stop.set()
-    await asyncio.gather(running, watching, return_exceptions=True)
+    minutes.cancel()
+    await asyncio.gather(running, watching, minutes, return_exceptions=True)
     summary = processor.summary()
     say("best prices:", {k: v for k, v in summary.items() if "best" in k or "match" in k or "check" in k})
     return began, ended
@@ -275,11 +294,17 @@ def compare(began, ended):
         got = dict(zip(tokens, pool.map(looks, tokens), strict=True))
     total, by_minute, seen_by_minute, distance = Counter(), Counter(), Counter(), Counter()
     lengths, per_book, detail = [], Counter(), Counter()
+    verdict, no_look, stretches = Counter(), Counter(), []
     for token, points in got.items():
         # Every change, and what a poll a second saw as well: a book that came anew has no change
         had = sorted([*exact.get(token, []), *mids[token]], key=lambda x: x[0])
         times = [t for t, _ in had]
         run, before = 0, None
+        there = {ts for ts, _ in points}
+        if points:
+            for ts in range(points[0][0], points[-1][0], 60):
+                no_look[ts] += ts not in there
+        odd = []
         for ts, theirs in points:
             at = ts + prices.LOOK_S + 0.5
             i = bisect_right(times, at) - 1
@@ -298,6 +323,11 @@ def compare(began, ended):
             else:
                 total["odd"] += 1
                 run += 1
+                if odd and odd[-1][1] == len(odd[-1][2]) and ts - odd[-1][2][-1][0] <= 180:
+                    odd[-1][2].append((ts, theirs, had[i][1]))
+                    odd[-1][1] += 1
+                else:
+                    odd.append([ts, 1, [(ts, theirs, had[i][1])]])
                 by_minute[ts] += 1
                 per_book[token] += 1
                 away = [
@@ -318,7 +348,26 @@ def compare(began, ended):
             lengths += [run] if run else []
             run, before = 0, theirs
         lengths += [run] if run else []
+        for begin, n, which in odd:
+            if n < 3:
+                continue
+            last = which[-1][0]
+            changed = sum(begin <= t <= last + 60 for t, _ in exact.get(token, []))
+            sides = Counter()
+            for at, top in fresh_tops[token]:
+                if begin <= at <= last + 60 and top is not None:
+                    theirs, own = min(which, key=lambda x: abs(x[0] + prices.LOOK_S - at))[1:]
+                    sides["ours" if abs(top - own) <= CENT else "theirs" if abs(top - theirs) <= CENT else "neither"] += 1
+            verdict.update(sides)
+            stretches.append((begin, last, n, firsts[token], len({x[1] for x in which}), changed, dict(sides)))
     say("history asked for", len(got), "books, failed:", dict(failed))
+    say("minutes in which a tenth of the books or more had no look:",
+        [(f"{datetime.fromtimestamp(ts, UTC):%H:%M}", n) for ts, n in sorted(no_look.items()) if n > len(got) / 10])
+    say("books whose history was off three looks in a row or more:", len(stretches),
+        "; a new copy of the book, asked for meanwhile, was like:", dict(verdict))
+    say("from, to, looks that were off, kind, prices the history had then, changes our book had then, new copies like")
+    for begin, last, n, kind, had_then, changed, sides in sorted(stretches):
+        print(f"  {datetime.fromtimestamp(begin, UTC):%H:%M} {datetime.fromtimestamp(last, UTC):%H:%M} {n:>4}  {kind:<20} {had_then:>3} {changed:>5}  {sides}")
     say(dict(total))
     say("odd ones, when the book had that price:", dict(distance.most_common()))
     say("  ", dict(detail), "on", len(per_book), "books; looks in a row:", Counter(lengths).most_common(8))
